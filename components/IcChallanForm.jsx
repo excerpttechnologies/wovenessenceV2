@@ -766,6 +766,28 @@ export default function IcChallanForm({ cfg, id }) {
     if (!term) return;
     setFlash(null);
 
+    /* Validate required fields before attempting lookup to provide clearer error messages */
+    if (!data.toBusinessId) {
+      setFlash({ type: 'err', msg: 'Please select "To Business" (Customer) first before scanning items.' });
+      setScan('');
+      return;
+    }
+    if (!data.stockPointId) {
+      setFlash({ type: 'err', msg: 'Please select "Stock Point" first before scanning items.' });
+      setScan('');
+      return;
+    }
+    if (!scope.business) {
+      setFlash({ type: 'err', msg: 'Business scope is not set. Please refresh the page.' });
+      setScan('');
+      return;
+    }
+    if (!scope.location) {
+      setFlash({ type: 'err', msg: 'Location scope is not set. Please refresh the page.' });
+      setScan('');
+      return;
+    }
+
     const qs = new URLSearchParams({
       code: term,
       business: scope.business || '',
