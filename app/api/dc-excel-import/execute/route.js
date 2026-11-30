@@ -116,11 +116,26 @@ export async function POST(req) {
       netAmount: num(row.unitRate || 0) * num(row.transferQty || row.qty),
     }));
 
-    // Validate DC data
+    /* stockPointId is a required DC field and must be inside the data handed
+       to validate() - setting it on `doc` afterwards is too late, the
+       required check has already failed. Resolve it BEFORE validation:
+       the wizard's pick when present, otherwise the location's first active
+       stock point (the same single-point branch most challans run on). */
+    let stockPointId = String(sessionData.sourceStockPoint || '').trim();
+    if (!stockPointId && scope.locationId) {
+      const sp = await StockPoint.findOne({
+        locationId: new Types.ObjectId(String(scope.locationId)),
+        status: 'Active',
+      }).sort({ createdAt: 1 }).lean();
+      if (sp) stockPointId = String(sp._id);
+    }
+
+    // Validate DC data - stockPointId included so the required check sees it
     const { errors, doc, ok } = validate(FIELDS, {
       toBusinessId: sessionData.destBusiness,
       toLocationId: sessionData.destLocation,
       dcDate: new Date().toISOString().slice(0, 10),
+      stockPointId,
       items,
     });
 
@@ -135,19 +150,7 @@ export async function POST(req) {
     if (scope.businessId) doc.businessId = scope.businessId;
     if (scope.locationId) doc.locationId = scope.locationId;
     if (sessionData.finYear) doc.finYear = sessionData.finYear;
-
-    /* stockPointId is a required DC field. The wizard marks it optional, so
-       when none was picked, take the location's first active stock point -
-       the same single-point branch most challans run on. */
-    if (sessionData.sourceStockPoint) {
-      doc.stockPointId = sessionData.sourceStockPoint;
-    } else if (scope.locationId) {
-      const sp = await StockPoint.findOne({
-        locationId: new Types.ObjectId(String(scope.locationId)),
-        status: 'Active',
-      }).sort({ createdAt: 1 }).lean();
-      if (sp) doc.stockPointId = String(sp._id);
-    }
+    doc.stockPointId = stockPointId;
 
     // Check route
     const badRoute = await checkRoute(doc.businessId, doc.toBusinessId);
