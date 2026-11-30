@@ -224,9 +224,9 @@ ok('serialFloorKey: "b" + the Bill Sl No., with "." and "$" made safe',
 const perLine = { lastSerialByBill: { b1: 4, b12: 7 }, lastBarcodeSeq: 40 };
 ok('a GRC that numbers per line: its line\'s highest', serialFloorOf(perLine, '1') === 4 && serialFloorOf(perLine, '12') === 7);
 ok('...0 for a line it has not numbered, whatever lastBarcodeSeq says', serialFloorOf(perLine, '2') === 0);
-ok('...never below serialFloorBase, the older GRC-wide floor it started from',
-  serialFloorOf({ ...perLine, serialFloorBase: 5 }, '1') === 5 && serialFloorOf({ ...perLine, serialFloorBase: 5 }, '12') === 7
-  && serialFloorOf({ lastSerialByBill: {}, serialFloorBase: 5 }, '3') === 5);
+ok('...serialFloorBase is ignored when per-line tracking exists (each line resets to 1)',
+  serialFloorOf({ ...perLine, serialFloorBase: 5 }, '1') === 4 && serialFloorOf({ ...perLine, serialFloorBase: 5 }, '12') === 7
+  && serialFloorOf({ lastSerialByBill: {}, serialFloorBase: 5 }, '3') === 0);
 const seqs = (...list) => list.map((seq) => ({ seq: String(seq) }));
 ok('legacySerialFloor: no lastBarcodeSeq, no floor', legacySerialFloor(seqs(1, 2), 0) === 0 && legacySerialFloor(seqs(1, 2), undefined) === 0);
 ok('legacySerialFloor: every SEQ up to it still live -> nothing to protect', legacySerialFloor(seqs(1, 2, 3), 3) === 0 && legacySerialFloor(seqs(3, 1, 2, 4), '3') === 0);
