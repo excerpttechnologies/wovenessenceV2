@@ -104,6 +104,7 @@ export const ACTIONS = [
   { k: 'update', label: 'Update' },
   { k: 'download', label: 'Download' },
   { k: 'delete', label: 'Delete' },
+  { k: 'adjustStock', label: 'Adjust Stock' },
 ];
 
 /* ------------------------------------------------------------ resources --
@@ -252,7 +253,7 @@ const RULES = {
       Reports: READ,
     },
     resources: {
-      '/admin/transaction/sell/pos': WRITE,
+      '/admin/transaction/sell/pos': [...WRITE, 'adjustStock'],
       '/admin/transaction/sell/pos-return': WRITE,
       '/admin/cashregister': READ,
       '/admin/cashregister/open': ['create', 'read', 'update'],

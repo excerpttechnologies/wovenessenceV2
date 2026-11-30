@@ -898,6 +898,19 @@ export const POST = handler(async (req) => {
       }], dbSession ? { session: dbSession } : {});
     };
 
+    /* Check adjustStock permission if any line has stock adjustment flags */
+    const hasStockAdjustment = (doc.items || []).some((l) => l.stockIssue === true || l.stockAddition === true);
+    if (hasStockAdjustment) {
+      const stockDenied = await screenDenial({
+        session,
+        screen: SCREENS.POS,
+        label: 'POS bills',
+        action: PERM.ADJUST_STOCK,
+        businessId: doc.businessId || scope.businessId || body.business,
+      });
+      if (stockDenied) return json({ error: stockDenied.message, code: stockDenied.code }, 403);
+    }
+
     /* Each tick files its own document, so a bill carrying both produces one
        of each rather than a mixed one that neither screen could read. */
     await registerEntry(
