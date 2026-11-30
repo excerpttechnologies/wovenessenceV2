@@ -86,9 +86,16 @@ async function parseExcelFile(buffer, fileName) {
   let headerRow = null;
   let barcodeCol = -1;
   let qtyCol = -1;
+  let itemCol = -1;
   let itemCodeCol = -1;
   let itemNameCol = -1;
   let uomCol = -1;
+
+  const BARCODE_HEADERS = ['barcode', 'barcode no', 'barcode number', 'barcode no.', 'generated barcode', 'item barcode'];
+  const QTY_HEADERS = ['qty', 'quantity', 'qty.', 'quantity.', 'qty '];
+  /* one ITEM column is the current template; the legacy pair
+     (ITEM CODE / ITEM NAME) is still recognised for files saved earlier */
+  const ITEM_HEADERS = ['item', 'item code', 'itemcode', 'code', 'item name', 'itemname', 'name', 'description', 'particulars'];
 
   // Find header row (first row with data)
   worksheet.eachRow((row, rowNumber) => {
@@ -97,15 +104,18 @@ async function parseExcelFile(buffer, fileName) {
       // Detect columns
       row.eachCell((cell, colNumber) => {
         const value = String(cell.value || '').toLowerCase().trim();
-        if (['barcode', 'barcode no', 'barcode number', 'generated barcode', 'item barcode'].includes(value)) {
+        if (BARCODE_HEADERS.includes(value)) {
           barcodeCol = colNumber;
-        } else if (['qty', 'quantity', 'qty.', 'quantity.'].includes(value)) {
+        } else if (QTY_HEADERS.includes(value)) {
           qtyCol = colNumber;
+        } else if (value === 'item') {
+          /* the single template column wins outright */
+          itemCol = colNumber;
         } else if (['item code', 'itemcode', 'code'].includes(value)) {
-          itemCodeCol = colNumber;
-        } else if (['item name', 'itemname', 'name', 'description'].includes(value)) {
-          itemNameCol = colNumber;
-        } else if (['uom', 'unit'].includes(value)) {
+          if (itemCol === -1) itemCodeCol = colNumber;
+        } else if (['item name', 'itemname', 'name', 'description', 'particulars'].includes(value)) {
+          if (itemCol === -1 && itemNameCol === -1) itemNameCol = colNumber;
+        } else if (value === 'uom') {
           uomCol = colNumber;
         }
       });
@@ -113,10 +123,10 @@ async function parseExcelFile(buffer, fileName) {
   });
 
   if (barcodeCol === -1) {
-    throw new Error('Could not find barcode column in Excel file. Expected columns: Barcode, Qty');
+    throw new Error('Could not find barcode column in Excel file. Expected columns: Barcode, Qty, Item');
   }
   if (qtyCol === -1) {
-    throw new Error('Could not find quantity column in Excel file. Expected columns: Barcode, Qty');
+    throw new Error('Could not find quantity column in Excel file. Expected columns: Barcode, Qty, Item');
   }
 
   // Extract data rows
@@ -125,8 +135,9 @@ async function parseExcelFile(buffer, fileName) {
 
     const barcode = row.getCell(barcodeCol).value;
     const qty = row.getCell(qtyCol).value;
-    const itemCode = itemCodeCol > 0 ? row.getCell(itemCodeCol).value : '';
-    const itemName = itemNameCol > 0 ? row.getCell(itemNameCol).value : '';
+    const itemValue = itemCol > 0
+      ? row.getCell(itemCol).value
+      : (itemCodeCol > 0 ? row.getCell(itemCodeCol).value : (itemNameCol > 0 ? row.getCell(itemNameCol).value : ''));
     const uom = uomCol > 0 ? row.getCell(uomCol).value : '';
 
     if (barcode && String(barcode).trim()) {
@@ -134,8 +145,10 @@ async function parseExcelFile(buffer, fileName) {
         rowNumber,
         barcode: String(barcode).trim(),
         qty: num(qty),
-        itemCode: itemCode ? String(itemCode).trim() : '',
-        itemName: itemName ? String(itemName).trim() : '',
+        /* one item value serves as both code and name - the database
+           resolves the real item fields from the barcode row anyway */
+        itemCode: itemValue ? String(itemValue).trim() : '',
+        itemName: itemValue ? String(itemValue).trim() : '',
         uom: uom ? String(uom).trim() : '',
       });
     }
@@ -146,6 +159,7 @@ async function parseExcelFile(buffer, fileName) {
     columnMapping: {
       barcode: barcodeCol,
       qty: qtyCol,
+      item: itemCol > 0 ? itemCol : (itemCodeCol > 0 ? itemCodeCol : itemNameCol),
       itemCode: itemCodeCol,
       itemName: itemNameCol,
       uom: uomCol,
@@ -244,9 +258,20 @@ export async function POST(req) {
 
     // Second pass: validate against database
     const barcodes = [...barcodeSet];
-    const barcodeRegexes = barcodes.map(codeMatch);
+    /* Real RegExp objects, NOT { $regex, $options } query operators.
 
-    const barcodeRows = await BarcodeLabel.find({
+       codeMatch() returns a query-operator object, and dropping those inside
+       `$in` makes Mongoose try to cast each one to a String for fields like
+       oldBarcode - "Cast to string failed for value { $regex: ... }". The
+       raw collection driver applies no schema casting, so the regexes go in
+       as real RegExp values, which MongoDB's $in accepts natively. Same
+       anchored, case-insensitive, whitespace-tolerant match the normal DC
+       item-lookup uses. */
+    const barcodeRegexes = barcodes.map((b) =>
+      new RegExp('^\\s*' + String(b).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i')
+    );
+
+    const barcodeRows = await BarcodeLabel.collection.find({
       $and: [
         {
           $or: [
@@ -258,7 +283,7 @@ export async function POST(req) {
         { status: BARCODE_STATUS.IN_STOCK },
         scopeOf(sourceBusiness),
       ],
-    }).lean();
+    }).toArray();
 
     // Group barcode rows by barcode number
     const barcodeMap = new Map();

@@ -6,14 +6,12 @@ export async function GET(req) {
   const workbook = new ExcelJS.Workbook();
   const worksheet = workbook.addWorksheet('DC Import');
 
-  // Set columns
+  // Set columns - one ITEM column only; the value is the item code/name
   worksheet.columns = [
     { header: 'SL NO', key: 'slNo', width: 10 },
     { header: 'BARCODE', key: 'barcode', width: 20 },
     { header: 'QTY', key: 'qty', width: 10 },
-    { header: 'ITEM CODE', key: 'itemCode', width: 15 },
-    { header: 'ITEM NAME', key: 'itemName', width: 30 },
-    { header: 'UOM', key: 'uom', width: 10 },
+    { header: 'ITEM', key: 'item', width: 20 },
   ];
 
   // Style header
@@ -29,20 +27,16 @@ export async function GET(req) {
   // Add sample data
   worksheet.addRow({
     slNo: 1,
-    barcode: '11A2972',
+    barcode: '11A2979',
     qty: 1,
-    itemCode: 'ITEM001',
-    itemName: 'Sample Item',
-    uom: 'PCS',
+    item: '15-S-TSR',
   });
 
   worksheet.addRow({
     slNo: 2,
-    barcode: '11A2999',
-    qty: 5,
-    itemCode: 'ITEM002',
-    itemName: 'Another Item',
-    uom: 'PCS',
+    barcode: '11A2980',
+    qty: 2,
+    item: 'CRB',
   });
 
   // Generate buffer
