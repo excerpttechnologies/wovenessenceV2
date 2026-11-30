@@ -229,6 +229,8 @@ export default function FrequentlyPagesNav({ collapsed, onExpandRail }) {
               <Link
                 key={item.href}
                 href={item.href}
+                target="_blank"
+                rel="noopener noreferrer"
                 tabIndex={open ? undefined : -1}
                 onClick={() => onLinkClick(item.href)}
                 title={[

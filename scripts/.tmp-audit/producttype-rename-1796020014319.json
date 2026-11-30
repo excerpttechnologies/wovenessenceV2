@@ -1,0 +1,30 @@
+{
+  "generatedAt": "2026-11-30T06:26:54.331Z",
+  "from": "READY BITS",
+  "to": "PRE-CUT FABRICS",
+  "productTypes": [
+    {
+      "_id": "6aed7dcab852e6eca9570547",
+      "value": "READY BITS",
+      "businessId": "6a853cdefb266c4358beb548",
+      "createdAt": "2026-11-06T07:12:10.233Z",
+      "displayOrder": 13,
+      "isActive": true,
+      "label": "ready bits",
+      "updatedAt": "2026-11-28T14:00:05.622Z",
+      "filters": [
+        "byWeave",
+        "byCraft",
+        "byOccasion",
+        "byColour"
+      ],
+      "filterConfig": []
+    }
+  ],
+  "productsBefore": [
+    {
+      "productType": "READY BITS",
+      "count": 5
+    }
+  ]
+}

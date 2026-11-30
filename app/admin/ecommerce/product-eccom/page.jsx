@@ -279,15 +279,61 @@ const CLASSIFICATION_FILTERS = [
   ['byColour', 'By Colour'],
 ];
 
-const selectedFiltersFor = (row) => CLASSIFICATION_FILTERS
-  .map(([key, label]) => {
-    const value = String(row[`${key}Display`] || '').trim();
-    return value ? `${label}: ${value}` : '';
-  })
-  .filter(Boolean)
-  .join('; ');
+const CLASSIFICATION_FILTER_LABELS = new Map(CLASSIFICATION_FILTERS);
 
-function columnFor({ k, type }, productTypeLabels) {
+/* The filter columns the table shows after the built-in five: every filter
+   assigned to a Product Type on E-commerce -> Product Type. The ERP is the
+   source of truth - assigning BY DESIGN to a group makes a "By Design"
+   column available here, and removing it takes the column away again. The
+   stored field is the filter key; its values arrive as `<key>Display`. */
+const mergeConfiguredFilters = (types) => {
+  const byKey = new Map();
+
+  const add = (rawKey, rawLabel, rawOrder) => {
+    const key = String(rawKey || '').trim();
+    if (!key) return;
+    const label = String(rawLabel || '').trim()
+      || CLASSIFICATION_FILTER_LABELS.get(key)
+      || labelOf(key);
+    const order = Number.isFinite(Number(rawOrder)) ? Number(rawOrder) : 999;
+    const current = byKey.get(key);
+    if (!current) {
+      byKey.set(key, { key, label, order });
+      return;
+    }
+    if (!current.label) current.label = label;
+    if (order < current.order) current.order = order;
+  };
+
+  (Array.isArray(types) ? types : []).forEach((type) => {
+    (Array.isArray(type?.filterConfig) ? type.filterConfig : []).forEach((entry) => {
+      if (!entry || entry.isVisible === false) return;
+      add(entry.key || entry.field, entry.displayLabel || entry.label, entry.displayOrder);
+    });
+    (Array.isArray(type?.filters) ? type.filters : []).forEach((entry, index) => {
+      if (entry && typeof entry === 'object') add(entry.key || entry.field, entry.displayLabel || entry.label, entry.displayOrder ?? index);
+      else add(entry, '', index);
+    });
+  });
+
+  return [...byKey.values()].sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
+};
+
+const selectedFiltersFor = (row, filters = []) => {
+  const labels = new Map([
+    ...CLASSIFICATION_FILTERS,
+    ...filters.map((filter) => [filter.key, filter.label]),
+  ]);
+  return [...labels.entries()]
+    .map(([key, label]) => {
+      const value = String(row[`${key}Display`] || '').trim();
+      return value ? `${label}: ${value}` : '';
+    })
+    .filter(Boolean)
+    .join('; ');
+};
+
+function columnFor({ k, type }, productTypeLabels, filterLabels) {
   if (k === 'barcode') {
     return {
       k,
@@ -355,10 +401,11 @@ function columnFor({ k, type }, productTypeLabels) {
       value: (r) => r.businessName || r.businessId || '',
     };
   }
-  if (CLASSIFICATION_COLUMNS.has(k)) {
+  const configuredFilterLabel = filterLabels?.get(k);
+  if (configuredFilterLabel || CLASSIFICATION_COLUMNS.has(k)) {
     return {
       k,
-      t: labelOf(k),
+      t: configuredFilterLabel || labelOf(k),
       thClass: 'whitespace-nowrap !px-2',
       tdClass: '!px-2 !py-1',
       value: (r) => r[`${k}Display`] || '',
@@ -415,7 +462,21 @@ const VIEW_FIELDS = [
   ['Updated At', (r) => (r.updatedAt ? new Date(r.updatedAt).toLocaleString('en-IN') : '')],
 ];
 
-function ProductView({ row }) {
+/* The View popup's rows: the saved fields, plus one row per filter assigned
+   to a Product Type that is not one of the built-in five. */
+function viewFieldsFor(filters = []) {
+  const extra = filters
+    .filter((filter) => !CLASSIFICATION_FILTER_LABELS.has(filter.key))
+    .map((filter) => [filter.label, (row) => row[`${filter.key}Display`] || null]);
+  const selectedAt = VIEW_FIELDS.findIndex(([label]) => label === 'Selected Filters');
+  const rows = [...VIEW_FIELDS];
+  rows.splice(selectedAt >= 0 ? selectedAt : rows.length, 0, ...extra);
+  const selectedIndex = rows.findIndex(([label]) => label === 'Selected Filters');
+  if (selectedIndex >= 0) rows[selectedIndex] = ['Selected Filters', (row) => selectedFiltersFor(row, filters)];
+  return rows;
+}
+
+function ProductView({ row, filters = [] }) {
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-[160px_1fr]">
       <div>
@@ -424,7 +485,7 @@ function ProductView({ row }) {
           : <div className="flex h-40 items-center justify-center rounded border border-line text-[12px] text-inkmuted">No image</div>}
       </div>
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-[13px] sm:grid-cols-2">
-        {VIEW_FIELDS.map(([label, get]) => {
+        {viewFieldsFor(filters).map(([label, get]) => {
           const value = get(row);
           /* skip fields that explicitly returned null (e.g. empty collection arrays) */
           if (value === null) return null;
@@ -445,6 +506,8 @@ export default function ProductEccomPage() {
   const { business, location, businessReady } = useScope();
   const [fields, setFields] = useState(null);
   const [productTypeLabels, setProductTypeLabels] = useState(() => new Map());
+  /* filters assigned to the Product Types in ERP -> extra table columns */
+  const [configuredFilters, setConfiguredFilters] = useState(() => []);
   const [viewing, setViewing] = useState(null);
   const [previewImage, setPreviewImage] = useState(null);
   /* Map<_id, { barcode, itemId }>: the listing row is a barcode, not the
@@ -612,6 +675,7 @@ export default function ProductEccomPage() {
   useEffect(() => {
     if (!business) {
       setProductTypeLabels(new Map());
+      setConfiguredFilters([]);
       return undefined;
     }
     let off = false;
@@ -626,25 +690,33 @@ export default function ProductEccomPage() {
           if (val && lbl) map.set(val, lbl);
         });
         setProductTypeLabels(map);
+        setConfiguredFilters(mergeConfiguredFilters(d.types));
       })
-      .catch(() => { if (!off) setProductTypeLabels(new Map()); });
+      .catch(() => { if (!off) { setProductTypeLabels(new Map()); setConfiguredFilters([]); } });
     return () => { off = true; };
   }, [business]);
 
   const cfg = useMemo(() => {
     const list = fields || [];
+    const filterKeys = configuredFilters.map((filter) => filter.key);
+    const filterLabels = new Map(configuredFilters.map((filter) => [filter.key, filter.label]));
     const fieldOf = (k) => list.find((f) => f.k === k)
-      || (CORE_FIELD_KEYS.includes(k)
+      || (CORE_FIELD_KEYS.includes(k) || filterKeys.includes(k)
         ? {
           k,
-          type: k === 'barcodeQtyOverride'
-            ? 'number'
-            : k === 'isPublished'
-              ? 'boolean'
-              : 'text',
+          type: filterKeys.includes(k)
+            ? 'array'
+            : k === 'barcodeQtyOverride'
+              ? 'number'
+              : k === 'isPublished'
+                ? 'boolean'
+                : 'text',
         }
         : null);
-    const gridFields = GRID_FIELD_KEYS.map(fieldOf).filter(Boolean);
+    const gridFields = [
+      ...GRID_FIELD_KEYS,
+      ...filterKeys.filter((key) => !GRID_FIELD_KEYS.includes(key)),
+    ].map(fieldOf).filter(Boolean);
     return {
       title: 'E-commerce Products',
       basePath: '/admin/ecommerce/',
@@ -911,7 +983,7 @@ export default function ProductEccomPage() {
             />
           ),
         },
-        ...gridFields.map((field) => columnFor(field, productTypeLabels)),
+        ...gridFields.map((field) => columnFor(field, productTypeLabels, filterLabels)),
       ],
     };
   }, [
@@ -919,6 +991,7 @@ export default function ProductEccomPage() {
     bulkSaving,
     business,
     clearProductSelection,
+    configuredFilters,
     disableSelectedProducts,
     enableSelectedProducts,
     fields,
@@ -954,7 +1027,7 @@ export default function ProductEccomPage() {
           </>
         )}
       >
-        {viewing && <ProductView row={viewing} />}
+        {viewing && <ProductView row={viewing} filters={configuredFilters} />}
       </Modal>
       <Modal
         open={Boolean(previewImage)}

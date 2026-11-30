@@ -654,6 +654,8 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                 >
                 <Link
                   href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className={'sb-item ' + (isActive ? 'sb-item-active' : '')}
                 >
                   <span className="sb-item-ico">
@@ -766,6 +768,8 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                                       <Link
                                         key={nested.href}
                                         href={nested.href}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
                                         tabIndex={isOpen ? undefined : -1}
                                         className={'sb-sub-link ' + (nestedActive ? 'sb-sub-link-active' : '')}
                                       >
@@ -784,6 +788,8 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                           <Link
                             key={c.href}
                             href={c.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             tabIndex={isOpen ? undefined : -1}
                             className={
                               'sb-sub-link ' +
@@ -835,6 +841,8 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                                 <Link
                                   key={nested.href}
                                   href={nested.href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
                                   onClick={hideFlyout}
                                   className={'sb-fly-link ' + (nestedActive ? 'sb-fly-link-active' : '')}
                                 >
@@ -851,6 +859,8 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                         <Link
                           key={c.href}
                           href={c.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           onClick={hideFlyout}
                           className={
                             'sb-fly-link ' +
