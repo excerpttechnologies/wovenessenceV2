@@ -6612,13 +6612,10 @@ function AddItemModal({ open, onClose, onSubmit, barcodeFormat, business = "", m
 
     await onSubmit(generatedRows);
 
-    /* Recalculate the next Bill Sl No. from the updated Item Summary rows.
-       After submitting a bill, the next bill entry should automatically get
-       the next sequential number. This includes the rows just submitted so
-       the calculation is based on the latest data. */
-    const updatedItemSummaryRows = [...itemSummaryRows, ...generatedRows].filter((row) => String(row.itemCode || row.itemName || "").trim());
-    const nextSerial = nextBillSlNo(updatedItemSummaryRows, initialBillSlNo);
-    console.log('After submit: generatedRows count:', generatedRows.length, ', updated rows count:', updatedItemSummaryRows.length, ', nextSerial:', nextSerial);
+    /* The Bill Sl No. is not bumped after an Add. It is the supplier's line
+       number, not a counter of ours: several items can sit on one bill line,
+       and the operator moves it on when the bill does. */
+    const nextSerial = baseSerial;
     /* the next row is a different physical piece, so its Old Barcode starts
        empty - createBlankForm already clears it, this just clears the
        matching lookup state so the old "loaded" note does not linger */
