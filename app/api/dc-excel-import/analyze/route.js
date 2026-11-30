@@ -388,6 +388,12 @@ export async function POST(req) {
       JSON.stringify(sessionData)
     );
 
+    /* distinct barcodes among usable rows, and how many of those rows are
+       batch barcodes - the Confirm step reports these, not pattern names */
+    const usableRows = analysis.rows.filter((r) => r.status === 'valid' || r.status === 'warning');
+    const uniqueBarcodes = new Set(usableRows.map((r) => String(r.barcode).toLowerCase()));
+    const batchRows = usableRows.filter((r) => String(r.batchType || '').toLowerCase() === 'batch');
+
     return json({
       token,
       summary: {
@@ -396,6 +402,8 @@ export async function POST(req) {
         invalidRows: analysis.invalidRows,
         duplicateRows: analysis.duplicateRows,
         totalQty: analysis.totalQty,
+        uniqueCount: uniqueBarcodes.size,
+        batchCount: batchRows.length,
       },
       patternSummary: analysis.patterns,
       warnings: analysis.warnings,

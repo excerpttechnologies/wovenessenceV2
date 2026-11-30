@@ -1,9 +1,10 @@
-import { isValidObjectId } from 'mongoose';
+import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import IcDeliveryChallan from '@/models/IcDeliveryChallan';
+import StockPoint from '@/models/StockPoint';
 import { validate } from '@/lib/validate';
 import { checkRoute } from '@/lib/icRouting';
 import { shipChallanStock, IcStockError } from '@/lib/icStock';
@@ -124,14 +125,29 @@ export async function POST(req) {
     });
 
     if (!ok) {
-      return json({ errors }, 422);
+      const detail = Object.entries(errors || {})
+        .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
+        .join('; ');
+      return json({ error: 'Delivery Challan validation failed - ' + (detail || 'check the header fields'), errors }, 422);
     }
 
     // Set scope
     if (scope.businessId) doc.businessId = scope.businessId;
     if (scope.locationId) doc.locationId = scope.locationId;
     if (sessionData.finYear) doc.finYear = sessionData.finYear;
-    if (sessionData.sourceStockPoint) doc.stockPointId = sessionData.sourceStockPoint;
+
+    /* stockPointId is a required DC field. The wizard marks it optional, so
+       when none was picked, take the location's first active stock point -
+       the same single-point branch most challans run on. */
+    if (sessionData.sourceStockPoint) {
+      doc.stockPointId = sessionData.sourceStockPoint;
+    } else if (scope.locationId) {
+      const sp = await StockPoint.findOne({
+        locationId: new Types.ObjectId(String(scope.locationId)),
+        status: 'Active',
+      }).sort({ createdAt: 1 }).lean();
+      if (sp) doc.stockPointId = String(sp._id);
+    }
 
     // Check route
     const badRoute = await checkRoute(doc.businessId, doc.toBusinessId);

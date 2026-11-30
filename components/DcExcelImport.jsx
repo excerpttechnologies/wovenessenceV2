@@ -7,7 +7,6 @@ import {
 import Icon from './Icon';
 import ImportProgressPanel from './ImportProgressPanel';
 import { useScope } from './ScopeContext';
-import { readImportProgressStream } from '@/lib/importProgressClient';
 
 /* ==========================================================================
    DC EXCEL IMPORT - Inter Company Delivery Challan from Excel.
@@ -288,6 +287,9 @@ export default function DcExcelImport() {
     });
 
     try {
+      /* the execute endpoint answers plain JSON, not the NDJSON progress
+         stream the item-wise import uses - read it directly so real API
+         errors (validation, stock, routing) reach the operator verbatim */
       const response = await fetch('/api/dc-excel-import/execute', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -297,18 +299,10 @@ export default function DcExcelImport() {
         }),
       });
 
-      const data = await readImportProgressStream(response, (event) => {
-        if (event.type === 'progress') {
-          setProgress({
-            step: event.step || 'working',
-            done: Number(event.done || 0),
-            total: Number(event.total || 0),
-            unit: event.unit || 'rows',
-            message: event.message || 'Working...',
-            status: 'active',
-          });
-        }
-      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || 'The Delivery Challan could not be created.');
+      }
 
       setResult(data);
       setStep('result');
@@ -767,7 +761,10 @@ export default function DcExcelImport() {
                 <Stat label="Total Rows" value={num(analysisSummary.totalRows)} />
                 <Stat label="Valid Rows" value={num(analysisSummary.validRows)} tone="text-okgreen" />
                 <Stat label="Total Qty" value={num(analysisSummary.totalQty)} />
-                <Stat label="Unique Barcodes" value={num(patternSummary.unique?.count || 0)} />
+                <Stat label="Unique Barcodes" value={num(analysisSummary.uniqueCount || 0)} />
+              </div>
+              <div className="text-[12px] text-inkmuted">
+                Batch barcode rows: {num(analysisSummary.batchCount || 0)}
               </div>
 
               <div className="rounded-lg border border-line p-4">
