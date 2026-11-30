@@ -1,5 +1,6 @@
 'use client';
 import ListView from '@/components/ListView';
+import { useState } from 'react';
 
 /* Inter Company Delivery Challans - list.
    Columns declared here, not fetched from a registry.
@@ -87,6 +88,78 @@ const PENDING = {
   showCsv: false,
 };
 
+/* Receive All button for pending challans */
+function ReceiveAllButton({ onSuccess }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function receiveAll() {
+    setBusy(true);
+    setError('');
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const business = sp.get('business');
+      const location = sp.get('location');
+      const finYear = sp.get('finYear');
+
+      // Fetch all pending challans
+      const pendingRes = await fetch('/api/ic-receive-delivery-challan?view=incoming&received=no' +
+        (business ? '&business=' + business : '') +
+        (location ? '&location=' + location : '') +
+        (finYear ? '&finYear=' + finYear : '') +
+        '&perPage=1000');
+      const pendingData = await pendingRes.json();
+      const pendingChallans = pendingData.rows || [];
+
+      if (pendingChallans.length === 0) {
+        setError('No pending challans to receive.');
+        setBusy(false);
+        return;
+      }
+
+      // Receive each challan
+      const results = await Promise.allSettled(
+        pendingChallans.map((challan) =>
+          fetch('/api/ic-receive-delivery-challan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: challan._id,
+              business,
+              location,
+            }),
+          }).then((r) => r.json())
+        )
+      );
+
+      const failed = results.filter((r) => r.status === 'rejected' || !r.value?.ok);
+      if (failed.length > 0) {
+        setError(`Failed to receive ${failed.length} of ${pendingChallans.length} challans.`);
+      } else {
+        onSuccess && onSuccess();
+      }
+    } catch (e) {
+      setError('Failed to receive challans: ' + e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        className="btn btn-primary"
+        onClick={receiveAll}
+        disabled={busy}
+      >
+        {busy ? 'Receiving...' : 'Receive All'}
+      </button>
+      {error && <span className="text-[12px] text-danger">{error}</span>}
+    </div>
+  );
+}
+
 const CONFIG = {
   ...SHARED,
   title: 'Inter Company Delivery Challans',
@@ -105,7 +178,15 @@ const CONFIG = {
   ],
   /* slotted in below the boxes and the filter, above this section's own
      table - see the `beforeTable` note in components/ListView.jsx */
-  beforeTable: <ListView cfg={PENDING} />,
+  beforeTable: (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-sm font-semibold">Pending Delivery Challans</span>
+        <ReceiveAllButton onSuccess={() => window.location.reload()} />
+      </div>
+      <ListView cfg={PENDING} />
+    </div>
+  ),
 };
 
 export default function IcDeliveryChallanListPage() {
