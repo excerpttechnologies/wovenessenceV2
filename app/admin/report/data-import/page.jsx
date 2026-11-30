@@ -1,6 +1,7 @@
 'use client';
 import ItemWiseSummaryImport from '@/components/ItemWiseSummaryImport';
 import BarcodeMasterImport from '@/components/BarcodeMasterImport';
+import DcExcelImport from '@/components/DcExcelImport';
 
 export default function MainReportDataImportPage() {
   return (
@@ -17,6 +18,7 @@ export default function MainReportDataImportPage() {
           <div className="flex flex-wrap items-center justify-end gap-2">
             <ItemWiseSummaryImport />
             <BarcodeMasterImport />
+            <DcExcelImport />
           </div>
         </div>
       </div>
