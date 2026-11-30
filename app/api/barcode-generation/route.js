@@ -1574,7 +1574,8 @@ export const POST = handler(async (req) => {
         if (('billSlNo' in set || 'qty' in set) && hasComposedBarcode(unit, valueParts)) {
           const newBill = billSlNoForBarcode(set.billSlNo ?? unit.billSlNo);
           const rowQty = set.qty ?? unit.qty ?? '';
-          const valueAt = (serial) => composeBarcodeValue({ ...valueParts, billSlNo: newBill, serialNo: serial, qty: rowQty });
+          const batchType = saveBatchTypeOf(unit);
+          const valueAt = (serial) => composeBarcodeValue({ ...valueParts, billSlNo: newBill, serialNo: serial, qty: rowQty, batchType });
           let serial = Number(parseBarcodeValue(composedValueOf(unit))?.serialNo) || 0;
           if (!newBill) {
             throw new InventoryError('BARCODE_VALUE', billSlNoProblem({ ...unit, billSlNo: newBill }), { status: 400 });
@@ -1988,7 +1989,14 @@ async function buildDocs({ rows, startSeq = 1, takenValues = new Set(), units = 
   return rows.map((r, index) => {
     const billSlNo = billSlNoForBarcode(r.billSlNo);
     const rowQty = r.qty ?? r.quantity ?? '';
-    const valueAt = (serial) => composeBarcodeValue({ ...valueParts, billSlNo, serialNo: serial, qty: rowQty });
+    const batchType = saveBatchTypeOf(r);  // Determine if unique or batch
+    const valueAt = (serial) => composeBarcodeValue({ 
+      ...valueParts, 
+      billSlNo, 
+      serialNo: serial, 
+      qty: rowQty,
+      batchType  // Pass batchType to determine 4th part logic
+    });
 
     /* after every serial the line carries, after every serial the GRC ever
        gave on it, and after the ones this save has already given */
@@ -2044,7 +2052,8 @@ function assertCompleteBarcode(doc, { supplierCode, grcNumber }) {
   if (!grcNumberForBarcode(grcNumber)) refuse('the GRC has no GRC number.');
   if (!billSlNoForBarcode(doc.billSlNo)) refuse('Bill Sl No is required for barcode generation.');
   if (!/^\d+$/.test(String(doc.serialNo ?? '')) || Number(doc.serialNo) < 1) refuse('the barcode has no Serial No.');
-  const expected = composeBarcodeValue({ supplierCode, grcNumber, billSlNo: doc.billSlNo, serialNo: doc.serialNo, qty: doc.qty });
+  const batchType = saveBatchTypeOf(doc);
+  const expected = composeBarcodeValue({ supplierCode, grcNumber, billSlNo: doc.billSlNo, serialNo: doc.serialNo, qty: doc.qty, batchType });
   if (!doc.barcodeGenerated || doc.barcodeGenerated !== expected) refuse('the barcode value could not be generated.');
   if (!String(doc.barcodeNo ?? '').trim() || isComposedBarcodeValue(doc.barcodeNo) || barcodeKey(doc.barcodeNo) === barcodeKey(doc.barcodeGenerated)) {
     refuse('the barcode has no number of its own.');
