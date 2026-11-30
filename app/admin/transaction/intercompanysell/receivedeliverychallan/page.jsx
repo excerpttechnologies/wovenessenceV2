@@ -145,6 +145,38 @@ export default function ReceiveDeliveryChallanPage() {
     }
   }
 
+  /* Receive All pending challans at once */
+  async function approveAll() {
+    if (pending.length === 0) {
+      setFlash({ type: 'err', msg: 'No pending challans to receive.' });
+      return;
+    }
+    setBusy('all');
+    setFlash(null);
+    try {
+      const results = await Promise.allSettled(
+        pending.map((row) =>
+          fetch('/api/ic-receive-delivery-challan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: row._id, business: scope.business }),
+          }).then((r) => r.json())
+        )
+      );
+      const failed = results.filter((r) => r.status === 'rejected' || !r.value?.ok);
+      if (failed.length > 0) {
+        setFlash({ type: 'err', msg: `Failed to receive ${failed.length} of ${pending.length} challans.` });
+      } else {
+        setFlash({ type: 'ok', msg: `All ${pending.length} challans received successfully.` });
+        load();
+      }
+    } catch {
+      setFlash({ type: 'err', msg: 'Could not receive challans.' });
+    } finally {
+      setBusy('');
+    }
+  }
+
   /* A confirmation is about the action just taken, so it should not sit on
      screen afterwards - it read as if every tab had just returned something.
      Errors stay until the next action, since they need acting on. */
@@ -372,12 +404,24 @@ export default function ReceiveDeliveryChallanPage() {
           tab: a return is not something to approve. */}
       {tab === 'received' && (
         <div className="mb-5">
-          <div className="mb-2 flex items-center border-b border-line pb-2">
-            <span className="card-title">Pending Delivery Challans</span>
+          <div className="mb-2 flex items-center justify-between border-b border-line pb-2">
+            <div className="flex items-center gap-2">
+              <span className="card-title">Pending Delivery Challans</span>
+              {pending.length > 0 && (
+                <span className="rounded bg-[#fff3cd] px-2 py-0.5 text-[11.5px] font-semibold text-warnyellow">
+                  {pending.length} awaiting approval
+                </span>
+              )}
+            </div>
             {pending.length > 0 && (
-              <span className="ml-2 rounded bg-[#fff3cd] px-2 py-0.5 text-[11.5px] font-semibold text-warnyellow">
-                {pending.length} awaiting approval
-              </span>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={approveAll}
+                disabled={busy === 'all'}
+              >
+                {busy === 'all' ? 'Receiving...' : 'Receive All'}
+              </button>
             )}
           </div>
           {grid(pending, 'Nothing waiting for approval.', pendingView)}
