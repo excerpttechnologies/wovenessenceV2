@@ -414,7 +414,9 @@ export default function StockTransferForm({
                 <th style={{ minWidth: 140 }}>Barcode / Item Code</th>
                 <th style={{ minWidth: 220 }}>Description</th>
                 <th style={{ width: 80 }}>UOM</th>
-                <th style={{ width: 90 }} className="text-right">QTY</th>
+                <th style={{ width: 90 }} className="text-right">Available Stock</th>
+                <th style={{ width: 90 }} className="text-right">Transfer QTY</th>
+                <th style={{ width: 90 }} className="text-right">Balance QTY</th>
                 <th style={{ width: 100 }} className="text-right">RSP</th>
                 <th style={{ minWidth: 110 }}>GRC</th>
                 <th style={{ width: 52 }} />
@@ -422,10 +424,15 @@ export default function StockTransferForm({
             </thead>
             <tbody>
               {lines.length === 0 && (
-                <tr><td colSpan={8} className="dt-empty">Nothing scanned yet.</td></tr>
+                <tr><td colSpan={10} className="dt-empty">Nothing scanned yet.</td></tr>
               )}
               {lines.map((l, i) => {
                 const problem = qtyProblem(l);
+                const transferQty = Number(l.qty) || 0;
+                const availQty = Number(l.availQty) || 0;
+                const balanceQty = availQty - transferQty;
+                const balanceClass = balanceQty < 0 ? 'text-danger font-semibold' : balanceQty === 0 ? 'text-warning font-semibold' : '';
+                
                 return (
                 <tr key={l.barcodeNo} className={i === 0 ? 'bg-[#f0f7ff]' : ''}>
                   <td>{lines.length - i}</td>
@@ -435,6 +442,7 @@ export default function StockTransferForm({
                   </td>
                   <td className="max-w-[320px] truncate" title={l.itemName || l.description}>{l.itemName || l.description || '-'}</td>
                   <td>{l.uom || l.uomType}</td>
+                  <td className="text-right font-medium">{qtyText(availQty)}</td>
                   <td className="text-right">
                     <input
                       type="number"
@@ -452,6 +460,9 @@ export default function StockTransferForm({
                       }}
                     />
                     {problem && <div className="pt-0.5 text-[11px] text-danger">{problem}</div>}
+                  </td>
+                  <td className={'text-right font-medium ' + balanceClass}>
+                    {qtyText(balanceQty)}
                   </td>
                   <td className="text-right">{money(l.rsp)}</td>
                   <td>{l.grcNo || '-'}</td>
