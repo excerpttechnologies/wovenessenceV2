@@ -4958,7 +4958,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
                                 }}
                               >
                                 <Icon name={actIcon || 'eye'} size={verticalActions ? 10 : (cfg.compact ? 13 : 15)} />
-                                {verticalActions && <span>{actLabel}</span>}
+                                {verticalActions && !cfg.actionIconOnly && <span>{actLabel}</span>}
                               </button>
                               );
                             })}

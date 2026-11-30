@@ -28,6 +28,7 @@
     "test:website-analytics": "node --env-file=.env scripts/verifyWebsiteAnalytics.mjs",
     "backfill:history": "node --env-file=.env scripts/backfillMovementHistory.mjs",
     "backfill:history:apply": "node --env-file=.env scripts/backfillMovementHistory.mjs --apply",
+    "update:barcode-4A1085": "node --env-file=.env scripts/update-barcode-4A1085.mjs",
     "test:grc": "node --env-file=.env scripts/testGrcPipeline.mjs",
     "test:barcode-preserve": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/testBarcodePreserve.mjs",
     "test:items-sheet": "node --import ./scripts/aliasRegister.mjs scripts/testItemsSheetLib.mjs",

@@ -893,6 +893,7 @@ export default function ProductEccomPage() {
          column gives its width back to the product data. Each entry keeps the
          icon, colour and tooltip it already declares in actionMenu. */
       actionLayout: 'vertical',
+      actionIconOnly: true,
       nowrapHead: true,
       compact: true,
       actionMenu: [
