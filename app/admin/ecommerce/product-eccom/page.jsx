@@ -259,21 +259,18 @@ const GRID_FIELD_KEYS = [
   'barcodeQtyOverride',
   'productType',
   'byWeave',
-  'byFabric',
   'byCraft',
   'byOccasion',
-  'businessId',
 ];
-const CORE_FIELD_KEYS = GRID_FIELD_KEYS;
+const CORE_FIELD_KEYS = [...GRID_FIELD_KEYS, 'businessId'];
 const PRODUCT_LIST_FIXED_QUERY = { allErpBarcodes: '1' };
 
 /* camelCase -> "Camel Case" */
 const labelOf = (k) => k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
 const isId = (v) => /^[0-9a-f]{24}$/i.test(String(v || ''));
-const CLASSIFICATION_COLUMNS = new Set(['byFabric', 'byColour', 'byCraft', 'byOccasion', 'byWeave']);
+const CLASSIFICATION_COLUMNS = new Set(['byColour', 'byCraft', 'byOccasion', 'byWeave']);
 const CLASSIFICATION_FILTERS = [
   ['byWeave', 'By Weave'],
-  ['byFabric', 'By Fabric'],
   ['byCraft', 'By Craft'],
   ['byOccasion', 'By Occasion'],
   ['byColour', 'By Colour'],
@@ -383,8 +380,8 @@ function columnFor({ k, type }, productTypeLabels, filterLabels) {
     return {
       k,
       t: 'Product Type',
-      thClass: 'whitespace-nowrap !px-2',
-      tdClass: 'whitespace-nowrap !px-2 !py-1',
+      thClass: 'w-auto whitespace-nowrap !px-2',
+      tdClass: 'w-auto whitespace-nowrap !px-2 !py-1',
       value: (r) => {
         const raw = String(r.productType || '').trim();
         if (!raw) return '';
@@ -396,8 +393,8 @@ function columnFor({ k, type }, productTypeLabels, filterLabels) {
     return {
       k,
       t: 'Business',
-      thClass: 'whitespace-nowrap !px-2',
-      tdClass: '!px-2 !py-1',
+      thClass: 'w-auto whitespace-nowrap !px-2',
+      tdClass: 'w-auto !px-2 !py-1',
       value: (r) => r.businessName || r.businessId || '',
     };
   }
@@ -406,8 +403,8 @@ function columnFor({ k, type }, productTypeLabels, filterLabels) {
     return {
       k,
       t: configuredFilterLabel || labelOf(k),
-      thClass: 'whitespace-nowrap !px-2',
-      tdClass: '!px-2 !py-1',
+      thClass: 'w-auto whitespace-nowrap !px-2',
+      tdClass: 'w-auto !px-2 !py-1',
       value: (r) => r[`${k}Display`] || '',
     };
   }
@@ -448,7 +445,6 @@ const VIEW_FIELDS = [
   ['E-Comm Off (%)', (r) => r.ecommOffPercent],
   /* Collection fields — only shown when the array is non-empty */
   ['By Weave', (r) => r.byWeaveDisplay || null],
-  ['By Fabric', (r) => r.byFabricDisplay || null],
   ['By Craft', (r) => r.byCraftDisplay || null],
   ['By Occasion', (r) => r.byOccasionDisplay || null],
   ['By Colour', (r) => r.byColourDisplay || null],
@@ -715,7 +711,8 @@ export default function ProductEccomPage() {
         : null);
     const gridFields = [
       ...GRID_FIELD_KEYS,
-      ...filterKeys.filter((key) => !GRID_FIELD_KEYS.includes(key)),
+      ...filterKeys.filter((key) => !GRID_FIELD_KEYS.includes(key) && key !== 'businessId'),
+      'businessId',
     ].map(fieldOf).filter(Boolean);
     return {
       title: 'E-commerce Products',
