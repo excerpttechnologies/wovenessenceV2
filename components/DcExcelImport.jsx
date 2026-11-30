@@ -95,6 +95,8 @@ export default function DcExcelImport() {
   const [destBusinesses, setDestBusinesses] = useState([]);
   const [destLocations, setDestLocations] = useState([]);
   const [stockPoints, setStockPoints] = useState([]);
+  const [sourceLocations, setSourceLocations] = useState([]);
+  const [loadingSourceLocations, setLoadingSourceLocations] = useState(false);
 
   // Load destination businesses
   useEffect(() => {
@@ -123,11 +125,36 @@ export default function DcExcelImport() {
       setStockPoints([]);
       return;
     }
-    fetch('/api/options?ref=stockPoint&location=' + sourceLocation)
+    fetch('/api/options?ref=stockpoint&location=' + sourceLocation + '&business=' + sourceBusiness)
       .then((r) => r.json())
       .then((d) => setStockPoints(d.options || []))
       .catch(() => setStockPoints([]));
-  }, [sourceLocation]);
+  }, [sourceLocation, sourceBusiness]);
+
+  // Load source locations when source business changes
+  useEffect(() => {
+    if (!sourceBusiness) {
+      setSourceLocations([]);
+      setSourceLocation('');
+      setSourceStockPoint('');
+      return;
+    }
+    setLoadingSourceLocations(true);
+    setSourceLocation('');
+    setSourceStockPoint('');
+    fetch('/api/options?ref=companylocations&transferTarget=1&business=' + sourceBusiness)
+      .then((r) => r.json())
+      .then((d) => {
+        const options = d.options || [];
+        setSourceLocations(options);
+        // Auto-select first location if only one exists
+        if (options.length === 1) {
+          setSourceLocation(options[0].value);
+        }
+      })
+      .catch(() => setSourceLocations([]))
+      .finally(() => setLoadingSourceLocations(false));
+  }, [sourceBusiness]);
 
   function reset() {
     setStep('source');
@@ -465,13 +492,18 @@ export default function DcExcelImport() {
                         setSourceLocation(e.target.value);
                         setSourceStockPoint('');
                       }}
-                      disabled={!sourceBusiness || busy}
+                      disabled={!sourceBusiness || busy || loadingSourceLocations}
                     >
-                      <option value="">Select location</option>
-                      {(locations || []).filter((loc) => !sourceBusiness || loc.businessId === sourceBusiness).map((option) => (
+                      <option value="">
+                        {loadingSourceLocations ? 'Loading locations...' : sourceLocations.length === 0 ? 'No locations available' : 'Select location'}
+                      </option>
+                      {sourceLocations.map((option) => (
                         <option key={option.value} value={option.value}>{option.label}</option>
                       ))}
                     </select>
+                    {sourceLocations.length === 0 && !loadingSourceLocations && sourceBusiness && (
+                      <div className="mt-1 text-[11px] text-danger">No locations found for this business</div>
+                    )}
                   </label>
                   <label className="block">
                     <span className="mb-1 block text-[13px] text-ink">Stock Point</span>
