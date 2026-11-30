@@ -259,13 +259,14 @@ export default function StockTransferDetail({ id }) {
 
           {/* ------------------------------------------------ actions ---- */}
           <div className="mt-4 flex flex-wrap items-center gap-2">
+            {/* SIMPLIFIED WORKFLOW: Transfers are now auto-completed on dispatch.
+                The "Receive All Pending" button is no longer needed since stock
+                is automatically received at destination during the dispatch process. */}
             {can.receive && groups.open.length > 0 && (
-              <button type="button" className="btn btn-primary" disabled={Boolean(busy)} onClick={receive}>
-                {busy === 'receive' ? <span className="spin" /> : <Icon name="check" size={14} />}
-                {picked.length && mode === 'open'
-                  ? ' Receive ' + picked.length + ' selected'
-                  : ' Receive all ' + groups.open.length + ' pending'}
-              </button>
+              <div className="flash flash-info">
+                <Icon name="info" size={14} /> This transfer was automatically completed when dispatched. 
+                Stock has been updated at both locations.
+              </div>
             )}
 
             {can.returnItems && picked.length > 0 && (mode === 'open' || mode === 'received') && (

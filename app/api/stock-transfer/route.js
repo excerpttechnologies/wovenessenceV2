@@ -8,7 +8,7 @@ import { escapeRegex } from '@/lib/validate';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { withLocationPairLock } from '@/lib/locks';
 import {
-  withTransaction, loadUnits, despatchTransfer, InventoryError, shape, unitsByCode,
+  withTransaction, loadUnits, despatchTransfer, receiveTransfer, InventoryError, shape, unitsByCode,
 } from '@/lib/inventory';
 import { barcodeSearchPattern, unitAnswersTo, barcodeKey } from '@/lib/barcodeValue';
 import { sortedPage } from '@/lib/listSort';
@@ -250,6 +250,34 @@ export const POST = handler(async (req) => {
       doc.lines = moved.map(lineFrom);
       doc.recalc();
 
+      /* SIMPLIFIED WORKFLOW: Immediately receive at destination in same transaction.
+         Stock is dispatched from source AND received at destination atomically.
+         No separate "Receive All Pending" step required. */
+      const { moved: received } = await receiveTransfer({
+        units: moved,
+        transfer: doc,
+        toLocationId: doc.toLocationId,
+        toBusinessId: doc.businessId,
+        toStockPointId: doc.toStockPointId,
+        user: session,
+        session: dbSession,
+      });
+
+      /* Mark all lines as received immediately */
+      const now = new Date();
+      const who = session.name || session.email || '';
+      doc.lines.forEach((l) => {
+        l.received = true;
+        l.receivedAt = now;
+        l.receivedBy = who;
+      });
+
+      /* Recalculate quantities and derive final status (will be RECEIVED) */
+      doc.recalc();
+      doc.deriveStatus();
+      doc.receivedAt = now;
+      doc.receivedBy = who;
+
       await doc.save(dbSession ? { session: dbSession } : {});
 
       return doc;
@@ -260,8 +288,11 @@ export const POST = handler(async (req) => {
     ok: true,
     id: String(result._id),
     transferNo: result.transferNo,
+    status: result.status,
     sentQty: result.sentQty,
     sentCount: result.sentCount,
+    receivedQty: result.receivedQty,
+    receivedCount: result.receivedCount,
   }, 201);
 });
 

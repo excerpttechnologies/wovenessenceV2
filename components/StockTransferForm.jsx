@@ -255,6 +255,19 @@ export default function StockTransferForm({
       });
     }
 
+    /* Confirmation dialog before processing the transfer */
+    const destinationName = destinations.find(d => String(d.value) === String(toLocationId))?.label || 'the destination';
+    const confirmed = window.confirm(
+      `Confirm Stock Transfer\n\n` +
+      `Transfer ${lines.length} item${lines.length === 1 ? '' : 's'} to ${destinationName}?\n` +
+      `Total Quantity: ${qtyText(totals.qty)}\n` +
+      `Total PC: ${qtyText(totals.pc)}\n` +
+      `Total MTR: ${qtyText(totals.mtr)}\n\n` +
+      `Stock will be immediately updated at both locations.`
+    );
+    
+    if (!confirmed) return;
+
     setSaving(true);
     try {
       const r = await fetch('/api/stock-transfer', {
@@ -281,6 +294,14 @@ export default function StockTransferForm({
         });
         beep('err');
         return;
+      }
+
+      /* Show success message with transfer details */
+      if (d.status === 'RECEIVED') {
+        setFlash({
+          type: 'ok',
+          msg: `Stock Transfer Completed Successfully! Transfer No: ${d.transferNo}. Stock has been updated at both locations.`
+        });
       }
 
       router.push(returnPath + '/' + d.id);
@@ -495,7 +516,7 @@ export default function StockTransferForm({
 
         <button type="button" className="btn btn-primary btn-submit" onClick={submit} disabled={!ready || saving || badQtyLines.length > 0}>
           {saving ? <span className="spin" /> : <Icon name="save" size={14} />}
-          {saving ? ' Despatching...' : ' Despatch Transfer'}
+          {saving ? ' Processing Transfer...' : ' Confirm & Complete Transfer'}
         </button>
       </div>
     </div>
