@@ -191,6 +191,7 @@ import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { imageUrl } from '@/lib/inventory';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
 /* /api/ic-delivery-challan/item-lookup?code=<item code>&business=&location=&finYear=
    &stockPoint=&toBusiness=
