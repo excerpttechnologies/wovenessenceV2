@@ -2,7 +2,7 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import Grc from '@/models/Grc';
 import Grt from '@/models/Grt';
-import { BarcodeLabel } from '@/lib/barcodeLabel';
+import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { requireSession } from '@/lib/session';
 import { screenDenialAny, SCREENS, ACTIONS as PERM, BARCODE_LIST_SCREENS } from '@/lib/screenPermission';
 import { escapeRegex } from '@/lib/validate';
@@ -147,6 +147,81 @@ export async function GET(req) {
 
     const matches = await Grc.find(grcFilter).select('_id').lean();
     filter.grcId = { $in: matches.map((g) => String(g._id)) };
+  }
+
+  /* groupBy=barcode (POS search only): ONE row per barcode NUMBER. Splits
+     and partial transfers leave several barcodeLabel records answering to
+     the same number, so the plain list shows the same barcode once per
+     record. Here they are folded into a single result whose quantity is the
+     sum of every IN_STOCK record at the selected business/location - the
+     same rows scanBarcode would sell from. The Inventory > Barcode Item
+     list does not pass this and keeps its per-record rows. */
+  if (sp.get('groupBy') === 'barcode') {
+    const wantLoc = String(location || '');
+    const wantBiz = String(scope.businessFilter || business || '');
+    const cand = await BarcodeLabel.find(filter)
+      .sort({ createdAt: -1 })
+      .limit(1000)
+      .lean();
+
+    const groups = new Map();
+    for (const r of cand) {
+      const key = String(r.barcodeNo || r.barcodeGenerated || '').trim();
+      if (!key) continue;
+      const at = String(r.currentLocationId || r.locationId || '');
+      if (wantBiz && String(r.businessId || '') !== wantBiz) continue;
+      if (wantLoc && at && at !== wantLoc) continue;
+      const qty = r.status === BARCODE_STATUS.IN_STOCK
+        ? (Number(r.qtyNum ?? r.qty ?? 1) || 1)
+        : 0;
+      let g = groups.get(key);
+      if (!g) { g = { rep: null, avail: 0 }; groups.set(key, g); }
+      g.avail += qty;
+      /* the representative row carries the item's display fields; prefer a
+         row that actually holds stock so the picture/price come from live
+         stock rather than a sold twin */
+      if (!g.rep || (qty > 0 && !(Number(g.rep._qty) > 0))) { g.rep = r; g.rep._qty = qty; }
+    }
+
+    const all = [...groups.values()].filter((g) => g.rep && g.avail > 0);
+    const total = all.length;
+    const slice = all.slice((page - 1) * perPage, page * perPage);
+
+    const grcIds = [...new Set(slice.map((g) => g.rep.grcId).filter(Boolean))];
+    const grcs = grcIds.length
+      ? await Grc.find({ _id: { $in: grcIds } }).select('_id grcNumber').lean()
+      : [];
+    const grcNumberById = Object.fromEntries(grcs.map((g) => [String(g._id), g.grcNumber]));
+
+    return json({
+      rows: slice.map((g) => {
+        const r = g.rep;
+        return {
+          _id: String(r._id),
+          barcodeNo: r.barcodeNo || '',
+          barcodeGenerated: r.barcodeGenerated || '',
+          itemCode: r.itemCode || '',
+          itemId: r.printDescription || r.supplierDescription || r.itemCode || '',
+          description: r.printDescription || r.supplierDescription || '',
+          uom: r.uom || '',
+          hsn: r.hsn || '',
+          gst: Number(String(r.gst || '').match(/[\d.]+/)?.[0] || 0),
+          quantity: g.avail,
+          availableQty: g.avail,
+          rsp: Number(r.retailPrice) || 0,
+          ...(canSeeCostAndSupplier ? {
+            cp: Number(r.finalNet || r.purRate) || 0,
+            grcNo: grcNumberById[r.grcId] || '',
+          } : {}),
+          productImageUrl: imageUrl(r.imageUrl || r.filePath || '', r.barcodeGenerated || r.barcodeNo, r.oldBarcode),
+        };
+      }),
+      labels: {},
+      total,
+      page,
+      pages: Math.max(1, Math.ceil(total / perPage)),
+      perPage,
+    });
   }
 
   const total = await BarcodeLabel.countDocuments(filter);
