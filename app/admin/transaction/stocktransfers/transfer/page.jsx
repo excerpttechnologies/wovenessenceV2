@@ -26,8 +26,11 @@ const CONFIG = {
   actionVariant: 'buttons',
   nowrapHead: true,
   actionMenu: [
-    { label: 'Open', icon: 'eye', to: (row) => `/admin/transaction/stocktransfers/transfer/${row._id}` },
-    { label: 'Delivery Challan', icon: 'printer', to: (row) => `/admin/transaction/stocktransfers/transfer/${row._id}/challan` },
+    { label: 'View', icon: 'eye', to: (row) => `/admin/transaction/stocktransfers/transfer/${row._id}` },
+    /* Print opens the Stock Transfer Packet for THIS row id. The old printer
+       action went to the Delivery Challan; that document stays available from
+       the packet/challan screens, it is no longer the row's print action. */
+    { label: 'Print', icon: 'printer', to: (row) => `/admin/transaction/stocktransfers/transfer/${row._id}/packet-print` },
   ],
   filters: [
     { k: 'search', label: 'Transfer / Barcode No', type: 'text' },
