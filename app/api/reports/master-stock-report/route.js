@@ -1478,9 +1478,9 @@ export async function GET(req) {
     filter.supplierId = { $in: [...keys] };
   }
 
-  /* The Barcode Pattern card exposes each component separately. Every filled
-     component narrows the results; Qty is matched against current stock
-     quantity, rather than the barcode's stored serial number. */
+  /* The Barcode Pattern card now exposes Supplier Code only (GRC No, SL No
+     and Qty were removed from the filter card). patternSupplierNo narrows
+     the results to the stock of the vendor carrying that supplier code. */
   const patternSupplierNo = s(sp.get('patternSupplierNo'));
   if (patternSupplierNo) {
     const vendorFilter = {
@@ -1493,22 +1493,6 @@ export async function GET(req) {
       patternSuppliers.flatMap((vendor) => [String(vendor._id), s(vendor.contactId)]).filter(Boolean)
     )];
     ands.push({ supplierId: { $in: supplierKeys } });
-  }
-  const patternGrcNo = s(sp.get('patternGrcNo')).replace(/^GRC\s*/i, '').trim();
-  if (patternGrcNo) {
-    filter.grcNo = { $regex: '^\\s*' + escapeRegex(patternGrcNo) + '\\s*$', $options: 'i' };
-  }
-  const patternSlNo = s(sp.get('patternSlNo'));
-  if (patternSlNo) {
-    filter.billSlNo = { $regex: '^\\s*' + escapeRegex(patternSlNo) + '\\s*$', $options: 'i' };
-  }
-  const patternQtyRaw = s(sp.get('patternQty'));
-  if (patternQtyRaw) {
-    const patternQty = Number(patternQtyRaw);
-    if (!Number.isFinite(patternQty)) {
-      return json({ error: 'Qty must be a number.' }, 400);
-    }
-    exprs.push({ $eq: [asNum('$qtyNum'), patternQty] });
   }
 
   /* CITY narrows to the vendors based there: barcodeLabel carries no city of
