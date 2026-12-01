@@ -1071,7 +1071,7 @@ export default function PosTill() {
          the server just validated - what prints as "Closing: n" and caps the
          QTY stepper. Kept separate from `qty` above, which is the quantity
          being SOLD and is edited by the operator. */
-      closing: Number(unit.qty) || 0,
+      closing: Number(unit.availableQty || unit.qty) || 0,
       /* whole rupees - the paise are dropped, as everywhere on the till */
       rsp: Math.trunc(Number(unit.offerPrice || unit.rsp || 0)),
       discountPct: 0,
