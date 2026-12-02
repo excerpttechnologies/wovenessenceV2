@@ -1,10 +1,9 @@
-import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
-import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
-import ExcelJS from 'exceljs';
+import { batchFindInStockBarcodes } from '@/lib/icBarcodeLookup';
+import * as XLSX from 'xlsx';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -15,20 +14,21 @@ const json = (d, s = 200) => Response.json(d, { status: s });
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 
-const codeMatch = (code) => ({
-  $regex: '^\\s*' + String(code).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$',
-  $options: 'i',
-});
-
-const scopeOf = (businessId) => (businessId
-  ? {
-    $or: [
-      { businessId: String(businessId) },
-      { businessId: '' },
-      { businessId: { $exists: false } },
-    ],
-  }
-  : {});
+const BARCODE_ANALYZE_PROJECTION = {
+  _id: 1,
+  barcodeNo: 1,
+  barcodeGenerated: 1,
+  oldBarcode: 1,
+  qtyNum: 1,
+  qty: 1,
+  itemCode: 1,
+  printDescription: 1,
+  supplierDescription: 1,
+  uom: 1,
+  uomType: 1,
+  batchType: 1,
+  createdAt: 1,
+};
 
 /* Detect barcode pattern from barcode string */
 function detectBarcodePattern(barcode) {
@@ -72,18 +72,18 @@ function detectBarcodePattern(barcode) {
   return { pattern: 'unknown', type: 'unknown', segments: [str] };
 }
 
-/* Parse Excel file and extract barcode/qty data */
-async function parseExcelFile(buffer, fileName) {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
-
-  const worksheet = workbook.worksheets[0];
+/* Parse Excel file and extract barcode/qty data (SheetJS parses 20k rows in ~250ms) */
+function parseExcelFile(buffer) {
+  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const sheetName = workbook.SheetNames?.[0];
+  const worksheet = sheetName ? workbook.Sheets[sheetName] : null;
   if (!worksheet) {
     throw new Error('Excel file has no worksheets.');
   }
 
-  const rows = [];
-  let headerRow = null;
+  const aoa = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '', raw: true });
+  const headerCells = Array.isArray(aoa[0]) ? aoa[0] : [];
+
   let barcodeCol = -1;
   let qtyCol = -1;
   let itemCol = -1;
@@ -93,34 +93,24 @@ async function parseExcelFile(buffer, fileName) {
 
   const BARCODE_HEADERS = ['barcode', 'barcode no', 'barcode number', 'barcode no.', 'generated barcode', 'item barcode'];
   const QTY_HEADERS = ['qty', 'quantity', 'qty.', 'quantity.', 'qty '];
-  /* one ITEM column is the current template; the legacy pair
-     (ITEM CODE / ITEM NAME) is still recognised for files saved earlier */
-  const ITEM_HEADERS = ['item', 'item code', 'itemcode', 'code', 'item name', 'itemname', 'name', 'description', 'particulars'];
 
-  // Find header row (first row with data)
-  worksheet.eachRow((row, rowNumber) => {
-    if (!headerRow && rowNumber === 1) {
-      headerRow = row;
-      // Detect columns
-      row.eachCell((cell, colNumber) => {
-        const value = String(cell.value || '').toLowerCase().trim();
-        if (BARCODE_HEADERS.includes(value)) {
-          barcodeCol = colNumber;
-        } else if (QTY_HEADERS.includes(value)) {
-          qtyCol = colNumber;
-        } else if (value === 'item') {
-          /* the single template column wins outright */
-          itemCol = colNumber;
-        } else if (['item code', 'itemcode', 'code'].includes(value)) {
-          if (itemCol === -1) itemCodeCol = colNumber;
-        } else if (['item name', 'itemname', 'name', 'description', 'particulars'].includes(value)) {
-          if (itemCol === -1 && itemNameCol === -1) itemNameCol = colNumber;
-        } else if (value === 'uom') {
-          uomCol = colNumber;
-        }
-      });
+  for (let c = 0; c < headerCells.length; c++) {
+    const value = String(headerCells[c] ?? '').toLowerCase().trim();
+    if (!value) continue;
+    if (BARCODE_HEADERS.includes(value)) {
+      barcodeCol = c;
+    } else if (QTY_HEADERS.includes(value)) {
+      qtyCol = c;
+    } else if (value === 'item') {
+      itemCol = c;
+    } else if (['item code', 'itemcode', 'code'].includes(value)) {
+      if (itemCol === -1) itemCodeCol = c;
+    } else if (['item name', 'itemname', 'name', 'description', 'particulars'].includes(value)) {
+      if (itemCol === -1 && itemNameCol === -1) itemNameCol = c;
+    } else if (value === 'uom') {
+      uomCol = c;
     }
-  });
+  }
 
   if (barcodeCol === -1) {
     throw new Error('Could not find barcode column in Excel file. Expected columns: Barcode, Qty, Item');
@@ -129,42 +119,45 @@ async function parseExcelFile(buffer, fileName) {
     throw new Error('Could not find quantity column in Excel file. Expected columns: Barcode, Qty, Item');
   }
 
-  // Extract data rows
-  worksheet.eachRow((row, rowNumber) => {
-    if (rowNumber === 1) return; // Skip header
+  const rows = [];
+  for (let i = 1; i < aoa.length; i++) {
+    const row = aoa[i];
+    if (!Array.isArray(row)) continue;
+    const rawBarcode = row[barcodeCol];
+    const barcode = rawBarcode !== null && rawBarcode !== undefined ? String(rawBarcode).trim() : '';
+    if (!barcode) continue;
 
-    const barcode = row.getCell(barcodeCol).value;
-    const qty = row.getCell(qtyCol).value;
-    const itemValue = itemCol > 0
-      ? row.getCell(itemCol).value
-      : (itemCodeCol > 0 ? row.getCell(itemCodeCol).value : (itemNameCol > 0 ? row.getCell(itemNameCol).value : ''));
-    const uom = uomCol > 0 ? row.getCell(uomCol).value : '';
+    const itemVal = itemCol >= 0
+      ? row[itemCol]
+      : (itemCodeCol >= 0 ? row[itemCodeCol] : (itemNameCol >= 0 ? row[itemNameCol] : ''));
+    const uomVal = uomCol >= 0 ? row[uomCol] : '';
+    const itemStr = itemVal !== null && itemVal !== undefined ? String(itemVal).trim() : '';
 
-    if (barcode && String(barcode).trim()) {
-      rows.push({
-        rowNumber,
-        barcode: String(barcode).trim(),
-        qty: num(qty),
-        /* one item value serves as both code and name - the database
-           resolves the real item fields from the barcode row anyway */
-        itemCode: itemValue ? String(itemValue).trim() : '',
-        itemName: itemValue ? String(itemValue).trim() : '',
-        uom: uom ? String(uom).trim() : '',
-      });
-    }
-  });
+    rows.push({
+      rowNumber: i + 1,
+      barcode,
+      qty: num(row[qtyCol]),
+      /* one item value serves as both code and name - the database
+         resolves the real item fields from the barcode row anyway */
+      itemCode: itemStr,
+      itemName: itemStr,
+      uom: uomVal !== null && uomVal !== undefined ? String(uomVal).trim() : '',
+    });
+  }
+
+  const toOneBased = (idx) => (idx >= 0 ? idx + 1 : -1);
 
   return {
     rows,
     columnMapping: {
-      barcode: barcodeCol,
-      qty: qtyCol,
-      item: itemCol > 0 ? itemCol : (itemCodeCol > 0 ? itemCodeCol : itemNameCol),
-      itemCode: itemCodeCol,
-      itemName: itemNameCol,
-      uom: uomCol,
+      barcode: toOneBased(barcodeCol),
+      qty: toOneBased(qtyCol),
+      item: toOneBased(itemCol >= 0 ? itemCol : (itemCodeCol >= 0 ? itemCodeCol : itemNameCol)),
+      itemCode: toOneBased(itemCodeCol),
+      itemName: toOneBased(itemNameCol),
+      uom: toOneBased(uomCol),
     },
-    sheetName: worksheet.name,
+    sheetName,
     totalRows: rows.length,
   };
 }
@@ -207,7 +200,7 @@ export async function POST(req) {
   try {
     // Parse Excel file
     const buffer = Buffer.from(await file.arrayBuffer());
-    const excelData = await parseExcelFile(buffer, file.name);
+    const excelData = parseExcelFile(buffer);
 
     // Analyse barcodes
     const analysis = {
@@ -225,6 +218,7 @@ export async function POST(req) {
 
     const barcodeSet = new Set();
     const duplicateBarcodes = new Set();
+    const patternStats = {};
 
     // First pass: detect patterns and duplicates
     for (const row of excelData.rows) {
@@ -237,14 +231,16 @@ export async function POST(req) {
           count: 0,
           status: 'pending',
         };
+        patternStats[patternKey] = { validCount: 0, errorCount: 0 };
       }
       analysis.patterns[patternKey].count++;
 
-      if (barcodeSet.has(row.barcode.toLowerCase())) {
-        duplicateBarcodes.add(row.barcode.toLowerCase());
+      const lower = row.barcode.toLowerCase();
+      if (barcodeSet.has(lower)) {
+        duplicateBarcodes.add(lower);
         analysis.duplicateRows++;
       } else {
-        barcodeSet.add(row.barcode.toLowerCase());
+        barcodeSet.add(lower);
       }
 
       analysis.rows.push({
@@ -256,48 +252,18 @@ export async function POST(req) {
       });
     }
 
-    // Second pass: validate against database
-    const barcodes = [...barcodeSet];
-    /* Real RegExp objects, NOT { $regex, $options } query operators.
+    // Second pass: validate against database using batched indexed lookups
+    const barcodeMap = await batchFindInStockBarcodes({
+      codes: [...barcodeSet],
+      businessId: sourceBusiness,
+      fields: ['barcodeNo', 'barcodeGenerated', 'oldBarcode'],
+      projection: BARCODE_ANALYZE_PROJECTION,
+    });
 
-       codeMatch() returns a query-operator object, and dropping those inside
-       `$in` makes Mongoose try to cast each one to a String for fields like
-       oldBarcode - "Cast to string failed for value { $regex: ... }". The
-       raw collection driver applies no schema casting, so the regexes go in
-       as real RegExp values, which MongoDB's $in accepts natively. Same
-       anchored, case-insensitive, whitespace-tolerant match the normal DC
-       item-lookup uses. */
-    const barcodeRegexes = barcodes.map((b) =>
-      new RegExp('^\\s*' + String(b).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*$', 'i')
-    );
+    const uniqueBarcodes = new Set();
+    let batchCount = 0;
 
-    const barcodeRows = await BarcodeLabel.collection.find({
-      $and: [
-        {
-          $or: [
-            { barcodeNo: { $in: barcodeRegexes } },
-            { barcodeGenerated: { $in: barcodeRegexes } },
-            { oldBarcode: { $in: barcodeRegexes } },
-          ],
-        },
-        { status: BARCODE_STATUS.IN_STOCK },
-        scopeOf(sourceBusiness),
-      ],
-    }).toArray();
-
-    // Group barcode rows by barcode number
-    const barcodeMap = new Map();
-    for (const row of barcodeRows) {
-      const barcodeNo = row.barcodeNo || row.barcodeGenerated || row.oldBarcode;
-      if (!barcodeNo) continue;
-      const key = String(barcodeNo).trim().toLowerCase();
-      if (!barcodeMap.has(key)) {
-        barcodeMap.set(key, []);
-      }
-      barcodeMap.get(key).push(row);
-    }
-
-    // Validate each row
+    // Validate each row in one pass
     for (const row of analysis.rows) {
       const barcodeKey = row.barcode.toLowerCase();
       const dbRows = barcodeMap.get(barcodeKey) || [];
@@ -306,6 +272,7 @@ export async function POST(req) {
         row.status = 'error';
         row.error = 'Barcode not found in stock';
         analysis.invalidRows++;
+        patternStats[row.pattern].errorCount++;
         continue;
       }
 
@@ -324,6 +291,7 @@ export async function POST(req) {
         row.status = 'error';
         row.error = 'Quantity must be greater than zero';
         analysis.invalidRows++;
+        patternStats[row.pattern].errorCount++;
         continue;
       }
 
@@ -331,6 +299,7 @@ export async function POST(req) {
         row.status = 'error';
         row.error = `Insufficient stock: available ${availableQty}, requested ${row.qty}`;
         analysis.invalidRows++;
+        patternStats[row.pattern].errorCount++;
         continue;
       }
 
@@ -341,19 +310,19 @@ export async function POST(req) {
       } else {
         row.status = 'valid';
         analysis.validRows++;
+        patternStats[row.pattern].validCount++;
       }
 
       row.transferQty = row.qty;
       row.balanceQty = availableQty - row.qty;
       analysis.totalQty += row.qty;
+      uniqueBarcodes.add(barcodeKey);
+      if (String(row.batchType || '').toLowerCase() === 'batch') batchCount++;
     }
 
     // Update pattern status
     for (const patternKey of Object.keys(analysis.patterns)) {
-      const patternRows = analysis.rows.filter(r => r.pattern === patternKey);
-      const validCount = patternRows.filter(r => r.status === 'valid').length;
-      const errorCount = patternRows.filter(r => r.status === 'error').length;
-
+      const { validCount, errorCount } = patternStats[patternKey];
       if (errorCount === 0 && validCount > 0) {
         analysis.patterns[patternKey].status = 'valid';
       } else if (validCount > 0) {
@@ -373,7 +342,6 @@ export async function POST(req) {
       destBusiness,
       destLocation,
       finYear,
-      rows: analysis.rows.filter(r => r.status === 'valid' || r.status === 'warning'),
       analysis,
       createdAt: new Date(),
     };
@@ -388,12 +356,6 @@ export async function POST(req) {
       JSON.stringify(sessionData)
     );
 
-    /* distinct barcodes among usable rows, and how many of those rows are
-       batch barcodes - the Confirm step reports these, not pattern names */
-    const usableRows = analysis.rows.filter((r) => r.status === 'valid' || r.status === 'warning');
-    const uniqueBarcodes = new Set(usableRows.map((r) => String(r.barcode).toLowerCase()));
-    const batchRows = usableRows.filter((r) => String(r.batchType || '').toLowerCase() === 'batch');
-
     return json({
       token,
       summary: {
@@ -403,7 +365,7 @@ export async function POST(req) {
         duplicateRows: analysis.duplicateRows,
         totalQty: analysis.totalQty,
         uniqueCount: uniqueBarcodes.size,
-        batchCount: batchRows.length,
+        batchCount,
       },
       patternSummary: analysis.patterns,
       warnings: analysis.warnings,

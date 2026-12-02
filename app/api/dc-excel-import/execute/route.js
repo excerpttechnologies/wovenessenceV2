@@ -196,15 +196,15 @@ export async function POST(req) {
       doc.dcNo = await nextDcNo({ businessId: doc.businessId, finYear: doc.finYear });
     }
 
-    // Create DC
-    const created = await IcDeliveryChallan.create(doc);
+    // Create DC shell first (avoids writing large 20k-item arrays twice)
+    const created = await IcDeliveryChallan.create({ ...doc, items: [] });
 
-    // Ship stock
+    // Ship stock and write items snapshot + stockMoves once
     let shipped = [];
     try {
       shipped = await shipChallanStock({
         challan: created,
-        lines: Array.isArray(created.items) ? created.items : [],
+        lines: Array.isArray(doc.items) ? doc.items : [],
         user: session,
       });
       await IcDeliveryChallan.collection.updateOne(
