@@ -696,6 +696,11 @@ export default function TabbedFormView({ cfg, id, slug, onSaved }) {
           if (d.doc.loyaltyPointSchemeSummary) {
             next._savedLoyaltyScheme = d.doc.loyaltyPointSchemeSummary;
           }
+          /* Page-specific metadata that lives outside the form fields (the
+             Customer form's saved Contact Type name, for one). Underscore
+             keys are stripped from the payload before saving. */
+          const extra = cfg.onLoadDoc?.(d.doc, next);
+          if (extra && typeof extra === 'object') Object.assign(next, extra);
           return next;
         });
       });
@@ -755,6 +760,12 @@ export default function TabbedFormView({ cfg, id, slug, onSaved }) {
   const wizard = cfg.wizard === true;
   const isLastStep = active === tabs.length - 1;
 
+  /* A page may hide a whole section conditionally - the Customer form does
+     this for the B2B Interstore-only setup. Hidden sections are skipped in
+     the render AND in required-field validation, so a section the user
+     cannot see can never block Submit. */
+  const sectionVisible = (s) => !cfg.isSectionVisible || cfg.isSectionVisible(s, data) !== false;
+
   /* Required fields of ONE step. Deliberately not the whole form: Next must
      not complain about a field two steps ahead that the user has not reached.
      The full check still happens server-side on Submit, and the 422 handler
@@ -763,7 +774,7 @@ export default function TabbedFormView({ cfg, id, slug, onSaved }) {
     const t = tabs[index];
     if (!t) return {};
     const found = {};
-    (t.sections || []).forEach((s) => (s.fields || []).forEach((fld) => {
+    (t.sections || []).filter(sectionVisible).forEach((s) => (s.fields || []).forEach((fld) => {
       if (!fld.req) return;
       if (cfg.isFieldVisible && !cfg.isFieldVisible(fld, data)) return;
       /* the server drops this requirement for the same callers, so the client
@@ -939,6 +950,8 @@ export default function TabbedFormView({ cfg, id, slug, onSaved }) {
 
   if (!tab) return null;
 
+  const visibleSections = (tab.sections || []).filter(sectionVisible);
+
   return (
     <>
       {quickAdd && (
@@ -999,7 +1012,13 @@ export default function TabbedFormView({ cfg, id, slug, onSaved }) {
             stays unaware of anything supplier-specific. */}
         {cfg.renderStepExtras?.({ tab, index: active, data, applyPatch })}
 
-        {(tab.sections || []).map((s, si) => (
+        {!visibleSections.length && cfg.emptyTabNote && (
+          <div className="mb-4 rounded-md border border-line bg-[#f7f9fc] px-3 py-2 text-[13px] text-inkmuted">
+            {cfg.emptyTabNote}
+          </div>
+        )}
+
+        {visibleSections.map((s, si) => (
           <div key={si} className="mb-4">
             {(s.title || s.toggle) && (
               <div className="mb-3 flex items-center border-b border-line bg-[#f7f9fc] px-3 py-2">

@@ -15,6 +15,7 @@ import {
   normalizeSchemeRow,
   validateCustomerLoyaltySettings,
 } from '@/lib/loyalty';
+import { isB2BInterstoreContactTypeName } from '@/lib/customerContactType';
 
 const CUSTOMER = { screen: SCREENS.CUSTOMER, label: 'customers' };
 
@@ -57,9 +58,10 @@ export async function GET(req, { params }) {
     : null;
 
   const ct = doc.typeId && isValidObjectId(String(doc.typeId))
-    ? await ContactType.findById(doc.typeId).select('loyaltySchemeId').lean()
+    ? await ContactType.findById(doc.typeId).select('name loyaltySchemeId').lean()
     : null;
   const contactTypeLoyaltyApplicable = ct && ct.loyaltySchemeId ? 'YES' : 'NO';
+  const contactTypeName = String(ct?.name || '');
 
   return json({
     doc: {
@@ -69,6 +71,11 @@ export async function GET(req, { params }) {
       loyaltyPointSchemeId: scheme ? String(scheme._id) : '',
       loyaltyPointSchemeSummary: scheme,
       contactTypeLoyaltyApplicable,
+      /* The stored name of the Contact Type master record `typeId` points at.
+         The form uses it to decide whether the B2B Interstore-only sections
+         apply - never a dropdown index or the picker's display alias. */
+      contactTypeName,
+      isB2BInterstore: isB2BInterstoreContactTypeName(contactTypeName),
     },
   });
 }

@@ -2,7 +2,10 @@
 import { use } from 'react';
 import TabbedFormView from '@/components/TabbedFormView';
 import { useScope } from '@/components/ScopeContext';
-import { TABS, isCustomerLoyaltyFieldReadOnly, onCustomerOptionChange } from '../tabs';
+import {
+  TABS, isCustomerLoyaltyFieldReadOnly, isCustomerB2BSectionVisible,
+  onCustomerLoadDoc, onCustomerOptionChange,
+} from '../tabs';
 
 /* Edit Customers - four tabs, one Submit per tab. */
 
@@ -24,6 +27,9 @@ export default function EditCustomerPage({ params }) {
         contactKind: "Customer",
         tabs: TABS,
         onOptionChange: onCustomerOptionChange,
+        onLoadDoc: onCustomerLoadDoc,
+        isSectionVisible: isCustomerB2BSectionVisible,
+        emptyTabNote: 'Price Setup, Agent Setup, Credit Setup and Tax Other Setup are available for B2B Interstore customers.',
         isFieldReadOnly: (f) => isCustomerLoyaltyFieldReadOnly(f, canEditLoyalty),
       }}
     />
