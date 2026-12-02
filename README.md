@@ -10,6 +10,10 @@ For the Barcode + Master Data Excel import (templates, validation, strategies,
 stock-safety rules and API), see
 [BARCODE_IMPORT_README.md](BARCODE_IMPORT_README.md).
 
+For how stock movement works — the `stockmovement` ledger, every event that
+writes to it, the barcode lifecycle, and how the stock reports read it — see
+[STOCK_MOVEMENT_README.md](STOCK_MOVEMENT_README.md).
+
 ## Latest changes - 30-09-2026
 
 ### NEW

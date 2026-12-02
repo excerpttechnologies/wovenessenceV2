@@ -35,6 +35,7 @@ import { uomTypeOf } from '@/lib/barcodeUnits';
    server. */
 
 const qty = (v) => Number(v || 0).toFixed(2);
+const money = (v) => Number(v || 0).toFixed(2);
 
 /* Pieces and metres, each totalled once.
 
@@ -108,6 +109,9 @@ export default function IcChallanPrintView({ id }) {
   const { doc, from, to, fromLoc, toLoc, stockPoint } = data;
   const items = Array.isArray(doc.items) ? doc.items : [];
   const perUom = footTotals(items);
+  const isProfitSharing = doc.priceMode === 'PROFIT_SHARING'
+    || items.some((l) => l.priceMode === 'PROFIT_SHARING');
+  const colSpanCount = isProfitSharing ? 11 : 7;
 
   const addr = (b) => [b?.addressLine1, b?.addressLine2, b?.city].filter(Boolean).join(', ');
   const place = (b) => [b?.state, b?.zipCode].filter(Boolean).join(' - ');
@@ -172,6 +176,20 @@ export default function IcChallanPrintView({ id }) {
                   <tr><td className="font-bold">DC Date</td><td>{day(doc.dcDate)}</td></tr>
                   <tr><td className="font-bold">Stock Point</td><td>{stockPoint || '-'}</td></tr>
                   <tr><td className="font-bold">Financial Year</td><td>{doc.finYear || '-'}</td></tr>
+                  {isProfitSharing && (
+                    <>
+                      <tr><td className="font-bold">Customer</td><td>{doc.customerName || '-'}</td></tr>
+                      <tr>
+                        <td className="font-bold">Pricing</td>
+                        <td>
+                          {doc.priceList || 'ON Profit Sharing'}
+                          {doc.profitSharingPercent !== null && doc.profitSharingPercent !== undefined
+                            ? ` (${doc.profitSharingPercent}%)`
+                            : ''}
+                        </td>
+                      </tr>
+                    </>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -189,13 +207,23 @@ export default function IcChallanPrintView({ id }) {
                 <th>Item Name / Description</th>
                 {/* the line's Narration (saved as remarks) - user, 30-10-2026 */}
                 <th>Narration</th>
+                {isProfitSharing && (
+                  <>
+                    <th className="w-[90px] text-right">Transfer Rate</th>
+                    <th className="w-[90px] text-right">Taxable</th>
+                    <th className="w-[80px] text-right">GST</th>
+                    <th className="w-[95px] text-right">Final Total</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody>
               {!items.length && (
-                <tr><td colSpan={7} className="text-center">No items on this challan.</td></tr>
+                <tr><td colSpan={colSpanCount} className="text-center">No items on this challan.</td></tr>
               )}
-              {items.map((l, i) => (
+              {items.map((l, i) => {
+                const lineGst = (Number(l.igstAmount) || 0) + (Number(l.cgstAmount) || 0) + (Number(l.sgstAmount) || 0);
+                return (
                 <tr key={i}>
                   <td className="text-center">{i + 1}</td>
                   <td>{l.barcodeNo || '-'}</td>
@@ -204,21 +232,64 @@ export default function IcChallanPrintView({ id }) {
                   <td className="text-center">{l.hsn || '-'}</td>
                   <td>{l.itemName || '-'}</td>
                   <td>{l.remarks || '-'}</td>
+                  {isProfitSharing && (
+                    <>
+                      <td className="text-right">{money(l.transferRate ?? l.unitRate)}</td>
+                      <td className="text-right">{money(l.beforeTax)}</td>
+                      <td className="text-right">{money(lineGst)}</td>
+                      <td className="text-right font-bold">{money(l.netAmount)}</td>
+                    </>
+                  )}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
             <tfoot>
               {/* One plain full-width row across the foot, read from the left -
                   the totals are a statement about the consignment, not a
                   value belonging under the Qty column. */}
               <tr>
-                <td colSpan={7} className="text-left font-bold">
+                <td colSpan={colSpanCount} className="text-left font-bold">
                   {Object.entries(perUom).map(([u, q]) => (
                     <div key={u}>Total Qty ({u}) : {q}</div>
                   ))}
                   {!items.length && <div>Total Qty : 0</div>}
                 </td>
               </tr>
+              {isProfitSharing && (
+                <tr>
+                  <td colSpan={colSpanCount} className="text-right">
+                    <div className="inline-block min-w-[260px] space-y-0.5 text-[12.5px]">
+                      <div className="flex justify-between gap-6">
+                        <span>Taxable Value:</span>
+                        <span className="font-semibold">₹{money(doc.taxableValue)}</span>
+                      </div>
+                      {(Number(doc.cgstTotal) > 0 || Number(doc.sgstTotal) > 0) && (
+                        <div className="flex justify-between gap-6">
+                          <span>CGST + SGST:</span>
+                          <span className="font-semibold">₹{money((Number(doc.cgstTotal) || 0) + (Number(doc.sgstTotal) || 0))}</span>
+                        </div>
+                      )}
+                      {Number(doc.igstTotal) > 0 && (
+                        <div className="flex justify-between gap-6">
+                          <span>IGST:</span>
+                          <span className="font-semibold">₹{money(doc.igstTotal)}</span>
+                        </div>
+                      )}
+                      {Number(doc.roundOff) !== 0 && (
+                        <div className="flex justify-between gap-6">
+                          <span>Round Off:</span>
+                          <span>₹{money(doc.roundOff)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between gap-6 border-t border-black pt-0.5 font-bold">
+                        <span>Net Total:</span>
+                        <span>₹{money(doc.netValue)}</span>
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              )}
             </tfoot>
           </table>
 

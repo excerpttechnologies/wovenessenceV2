@@ -4,9 +4,16 @@ import { can, PERMISSIONS } from '@/lib/rbac';
 import { requireSession } from '@/lib/session';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
+import ContactType from '@/models/ContactType';
 import Customer from '@/models/Customer';
+import IcDeliveryChallan from '@/models/IcDeliveryChallan';
 import PosInvoice from '@/models/PosInvoice';
 import { ROLES } from '@/models/User';
+import {
+  computeIcDcReportTotals,
+  filterAndSortIcDcReportRows,
+  mapIcDcDocumentsToReportRows,
+} from '@/lib/masterReportIcDc';
 
 const json = (data, status = 200) => Response.json(data, {
   status,
@@ -270,8 +277,7 @@ export async function GET(request) {
 
   const params = new URL(request.url).searchParams;
   const finYear = params.get('finYear') || '';
-  const period = financialYearRange(finYear);
-  if (!period) return json({ error: 'Select a valid financial year.' }, 422);
+  const mode = params.get('mode') || 'summary';
 
   const assignedLocationIds = (session.locationIds || []).filter(isValidObjectId);
   const hasLocationAssignments = (session.locationIds || []).some(Boolean);
@@ -279,7 +285,101 @@ export async function GET(request) {
     ? assignedLocationIds.map((id) => new Types.ObjectId(id))
     : null;
   const baseScope = { allowedLocationIds };
-  const mode = params.get('mode') || 'summary';
+
+  if (mode === 'icdc') {
+    const rawFrom = params.get('fromDate') || '';
+    const rawTo = params.get('toDate') || '';
+    const fromDate = rawFrom ? parseDate(rawFrom) : null;
+    const toDate = rawTo ? parseDate(rawTo, true) : null;
+    if ((rawFrom && !fromDate) || (rawTo && !toDate)) {
+      return json({ error: 'Select valid Date From and Date To values.' }, 422);
+    }
+    if (fromDate && toDate && fromDate > toDate) {
+      return json({ error: 'Date From must be on or before Date To.' }, 422);
+    }
+
+    await dbConnect();
+    const dcFilter = {};
+    if (finYear) dcFilter.finYear = finYear;
+    const fromBusinessId = params.get('fromBusinessId') || '';
+    const toBusinessId = params.get('toBusinessId') || '';
+    const customerId = params.get('customerId') || '';
+    const priceMode = params.get('priceMode') || '';
+    const dcNo = (params.get('dcNo') || '').trim();
+    if (fromBusinessId && isValidObjectId(fromBusinessId)) dcFilter.businessId = fromBusinessId;
+    if (toBusinessId && isValidObjectId(toBusinessId)) dcFilter.toBusinessId = toBusinessId;
+    if (customerId && isValidObjectId(customerId)) dcFilter.customerId = customerId;
+    if (priceMode === 'PROFIT_SHARING') dcFilter.priceMode = 'PROFIT_SHARING';
+    if (allowedLocationIds) {
+      dcFilter.$or = [
+        { locationId: { $in: allowedLocationIds } },
+        { toLocationId: { $in: allowedLocationIds } },
+      ];
+    }
+
+    const [challans, businesses, contactTypes] = await Promise.all([
+      IcDeliveryChallan.find(dcFilter).sort({ dcDate: -1, createdAt: -1 }).lean(),
+      Business.find({}).select('_id name businessPrintName').sort({ name: 1 }).lean(),
+      ContactType.find({ contactType: 'Customer' }).select('_id name').lean(),
+    ]);
+
+    const custIds = [...new Set(challans.map((c) => c.customerId).filter((v) => v && isValidObjectId(String(v))).map(String))];
+    const customers = custIds.length
+      ? await Customer.find({ _id: { $in: custIds } }).select('_id businessName firstName middleName lastName typeId').lean()
+      : [];
+
+    const businessNameById = new Map(businesses.map((b) => [
+      String(b._id),
+      String(b.businessPrintName || b.name || '').trim(),
+    ]));
+    const customerById = new Map(customers.map((c) => [String(c._id), c]));
+    const contactTypeById = new Map(contactTypes.map((t) => [String(t._id), String(t.name || '').trim()]));
+
+    const allRows = mapIcDcDocumentsToReportRows(challans, {
+      businessNameById,
+      customerById,
+      contactTypeById,
+    });
+
+    const filtered = filterAndSortIcDcReportRows(allRows, {
+      fromDate,
+      toDate,
+      dcNo,
+      fromBusinessId,
+      toBusinessId,
+      customerId,
+      customer: params.get('customer') || '',
+      priceList: params.get('priceList') || '',
+      priceMode,
+      search: params.get('search') || '',
+      sortBy: params.get('sortBy') || 'dcDate',
+      sortDir: params.get('sortDir') || 'desc',
+    });
+
+    const totals = computeIcDcReportTotals(filtered);
+    const isExport = params.get('export') === '1';
+    const page = Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1);
+    const perPage = Math.min(200, Math.max(1, Number.parseInt(params.get('perPage') || '25', 10) || 25));
+    const pagedRows = isExport ? filtered : filtered.slice((page - 1) * perPage, page * perPage);
+
+    return json({
+      rows: pagedRows,
+      totals,
+      total: filtered.length,
+      page,
+      pages: Math.max(1, Math.ceil(filtered.length / perPage)),
+      perPage,
+      options: {
+        businesses: businesses.map((b) => ({
+          value: String(b._id),
+          label: String(b.businessPrintName || b.name || '').trim() || String(b._id),
+        })),
+      },
+    });
+  }
+
+  const period = financialYearRange(finYear);
+  if (!period) return json({ error: 'Select a valid financial year.' }, 422);
 
   if (mode === 'summary') {
     await dbConnect();

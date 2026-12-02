@@ -339,7 +339,14 @@ async function requestReturn({ challan, body, business, session }) {
       ), { status: 422 });
     }
     wanted.delete(key);
-    logged.push({ barcodeNo: line.barcodeNo || '', itemName: line.itemName || '', qty: want });
+    const savedRate = Number(line.transferRate ?? line.unitRate) || 0;
+    logged.push({
+      barcodeNo: line.barcodeNo || '',
+      itemName: line.itemName || '',
+      qty: want,
+      unitRate: savedRate,
+      returnAmount: Math.round(savedRate * want * 100) / 100,
+    });
   }
   if (wanted.size) {
     return json({ error: 'Barcode ' + [...wanted.keys()][0] + ' is not on this challan.' }, 422);
@@ -412,7 +419,14 @@ async function approveReturn({ challan, body, business, session }) {
       ), { status: 409 });
     }
     wanted.delete(key);
-    logged.push({ barcodeNo: line.barcodeNo || '', itemName: line.itemName || '', qty: want });
+    const savedRate = Number(line.transferRate ?? line.unitRate) || 0;
+    logged.push({
+      barcodeNo: line.barcodeNo || '',
+      itemName: line.itemName || '',
+      qty: want,
+      unitRate: savedRate,
+      returnAmount: Math.round(savedRate * want * 100) / 100,
+    });
     return { ...line, returnedQty: already + want };
   });
   if (wanted.size) {

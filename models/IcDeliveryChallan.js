@@ -27,6 +27,12 @@ const IcDeliveryChallanSchema = new mongoose.Schema(
     /* destination */
     toBusinessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },
     toLocationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation', default: null },
+    customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'contact', default: null, index: true },
+    customerName: { type: String, default: '' },
+    contactTypeName: { type: String, default: '' },
+    priceList: { type: String, default: '' },
+    profitSharingPercent: { type: Number, default: null },
+    priceMode: { type: String, default: '' },
 
     customerGstn: { type: String, default: '' },
     customerAddress: { type: String, default: '' },

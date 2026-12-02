@@ -526,7 +526,7 @@ import { useOptions } from './useOptions';
 import ProductImage from './ProductImage';
 import {
   FIELDS as DC_FIELDS, GRID_COLS, INFO, BLANK_ROW,
-  computeTotals, num, money,
+  computeTotals, num, r2, money,
 } from '@/app/admin/transaction/intercompanysell/deliverychallan/fields';
 
 /* ==========================================================================
@@ -593,6 +593,11 @@ export default function IcChallanForm({ cfg, id }) {
 
   const [businesses, setBusinesses] = useState([]);
   const [locations, setLocations] = useState([]);
+  const [customerPricing, setCustomerPricing] = useState(null);
+  const [customerOptions, setCustomerOptions] = useState([]);
+  const [savedSnapshotMeta, setSavedSnapshotMeta] = useState(null);
+
+  const isIcDc = cfg.endpoint === '/api/ic-delivery-challan';
 
   const [scan, setScan] = useState('');
   /* type-ahead over the codes this branch actually holds - fed by
@@ -709,9 +714,12 @@ export default function IcChallanForm({ cfg, id }) {
 
   /* GSTIN and address follow the chosen business */
   const pickBusiness = async (v) => {
-    setData((d) => ({ ...d, toBusinessId: v, toLocationId: '' }));
+    setData((d) => ({ ...d, toBusinessId: v, toLocationId: '', customerId: '' }));
     setErrors((e) => ({ ...e, toBusinessId: undefined }));
-    if (!v) return;
+    if (!v) {
+      setCustomerPricing(null);
+      return;
+    }
     try {
       const r = await fetch('/api/business/' + v);
       const { doc } = await r.json();
@@ -724,6 +732,38 @@ export default function IcChallanForm({ cfg, id }) {
       }));
     } catch { /* leave the two boxes as they are */ }
   };
+
+  /* Fetch receiving customer pricing setup on create (or non-snapshot drafts) */
+  useEffect(() => {
+    if (!isIcDc || !scope.business || !data.toBusinessId) {
+      setCustomerPricing(null);
+      return undefined;
+    }
+    if (isEdit && savedSnapshotMeta?.priceMode === 'PROFIT_SHARING') {
+      return undefined;
+    }
+    let off = false;
+    const qs = new URLSearchParams({
+      business: scope.business,
+      toBusiness: data.toBusinessId,
+      ...(data.customerId ? { customerId: data.customerId } : {}),
+    });
+    fetch('/api/ic-delivery-challan/customer-pricing?' + qs, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (off) return;
+        setCustomerOptions(Array.isArray(d.customers) ? d.customers : []);
+        const cust = d.customer || null;
+        setCustomerPricing(cust);
+        if (cust?.customerId && !data.customerId) {
+          setData((cur) => (cur.customerId ? cur : { ...cur, customerId: cust.customerId }));
+        }
+      })
+      .catch(() => {
+        if (!off) setCustomerPricing(null);
+      });
+    return () => { off = true; };
+  }, [isIcDc, isEdit, savedSnapshotMeta?.priceMode, scope.business, data.toBusinessId, data.customerId]);
 
   /* ------------------------------------------------------- load on edit -- */
   useEffect(() => {
@@ -746,8 +786,25 @@ export default function IcChallanForm({ cfg, id }) {
         setRows(d.doc.items || []);
         setHeadDiscountPct(d.doc.discountPercent ?? 0);
         setHeadRoffDiscount(d.doc.roundOffDiscountAmt ?? 0);
+        if (d.doc.priceMode === 'PROFIT_SHARING') {
+          setSavedSnapshotMeta({
+            priceMode: 'PROFIT_SHARING',
+            customerId: d.doc.customerId ? String(d.doc.customerId) : '',
+            customerName: d.doc.customerName || '',
+            priceList: d.doc.priceList || 'ON Profit Sharing',
+            profitSharingPercent: d.doc.profitSharingPercent,
+            isProfitSharing: true,
+            validation: { enabled: true, ok: true, sharePct: d.doc.profitSharingPercent, error: '' },
+          });
+        }
       });
   }, [id, cfg.endpoint, docNoKey]);
+
+  const activePricing = savedSnapshotMeta || customerPricing;
+  const isProfitSharing = Boolean(
+    activePricing?.isProfitSharing
+    || rows.some((r) => r.priceMode === 'PROFIT_SHARING')
+  );
 
   /* ------------------------------------------------------------- rows ---- */
   const setCell = (i, k, v) =>
@@ -788,12 +845,19 @@ export default function IcChallanForm({ cfg, id }) {
       return;
     }
 
+    if (isProfitSharing && activePricing?.validation && !activePricing.validation.ok) {
+      setFlash({ type: 'err', msg: activePricing.validation.error });
+      setScan('');
+      return;
+    }
+
     const qs = new URLSearchParams({
       code: term,
       business: scope.business || '',
       location: scope.location || '',
       finYear: scope.finYear || '',
       toBusiness: data.toBusinessId || '',
+      customerId: data.customerId || '',
       stockPoint: data.stockPointId || '',
     });
 
@@ -837,7 +901,7 @@ export default function IcChallanForm({ cfg, id }) {
     } catch {
       setFlash({ type: 'err', msg: 'Item lookup failed' });
     }
-  }, [scope.business, scope.location, scope.finYear, data.toBusinessId, data.stockPointId, cfg.lookupEndpoint]);
+  }, [scope.business, scope.location, scope.finYear, data.toBusinessId, data.customerId, data.stockPointId, cfg.lookupEndpoint, isProfitSharing, activePricing]);
 
   /* Item-code suggestions.
 
@@ -882,12 +946,16 @@ export default function IcChallanForm({ cfg, id }) {
 
   /* ------------------------------------------------------------- save ---- */
   async function submit() {
+    if (isProfitSharing && activePricing?.validation && !activePricing.validation.ok) {
+      setFlash({ type: 'err', msg: activePricing.validation.error });
+      return;
+    }
     setSaving(true);
     setFlash(null);
     try {
       const lines = rows.map((r, i) => {
         const c = totals.calc[i];
-        return {
+        const baseLine = {
           /* which physical unit is being shipped - the line is meaningless
              without it now that entry is by barcode */
           barcodeNo: r.barcodeNo || '',
@@ -905,6 +973,28 @@ export default function IcChallanForm({ cfg, id }) {
           /* the line's free-text Remarks column */
           remarks: String(r.remarks || '').trim(),
         };
+        if (r.priceMode === 'PROFIT_SHARING') {
+          return {
+            ...baseLine,
+            priceMode: 'PROFIT_SHARING',
+            sharePct: num(r.sharePct),
+            netCost: num(r.netCost),
+            offerPrice: num(r.offerPrice),
+            gstRate: num(r.gstRate),
+            challanGstRate: num(r.challanGstRate ?? r.gstRate),
+            outputGst: num(r.outputGst),
+            assessableValue: num(r.assessableValue),
+            margin: num(r.margin),
+            profitShare: num(r.profitShare),
+            lineProfitShare: r2(num(r.profitShare) * num(r.qty)),
+            transferRate: num(r.transferRate ?? r.unitRate),
+            challanGst: r2(c.igst + c.cgst + c.sgst),
+            perUnitChallanGst: num(r.perUnitChallanGst),
+            receiverMargin: num(r.receiverMargin),
+            warning: r.warning || '',
+          };
+        }
+        return baseLine;
       });
 
       const payload = {
@@ -1016,7 +1106,53 @@ export default function IcChallanForm({ cfg, id }) {
           {rest.map((f) => (
             <Field key={f.k} f={f} value={data[f.k]} error={errors[f.k]} onChange={set} />
           ))}
+
+          {isIcDc && customerOptions.length > 0 && (
+            <div>
+              <label className="f-label">Customer (Price Setup)</label>
+              <select
+                className="f-input"
+                value={data.customerId || ''}
+                disabled={isEdit && savedSnapshotMeta?.priceMode === 'PROFIT_SHARING'}
+                onChange={(e) => set('customerId', e.target.value)}
+              >
+                <option value="">--Auto / Default--</option>
+                {customerOptions.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.name}{c.priceList ? ` (${c.priceList})` : ''}
+                  </option>
+                ))}
+              </select>
+              {errors.customerId && <div className="f-err">{errors.customerId}</div>}
+            </div>
+          )}
         </div>
+
+        {/* Read-only Customer Pricing Information when ON Profit Sharing */}
+        {isIcDc && isProfitSharing && activePricing && (
+          <div className="mt-4 rounded border border-blue-200 bg-[#f4f8ff] px-4 py-3 text-[13px]">
+            <div className="mb-1.5 font-bold text-[#1d4ed8]">Customer Pricing Information</div>
+            <div className="flex flex-wrap gap-x-8 gap-y-1">
+              {activePricing.customerName && (
+                <div><span className="text-inkmuted">Customer:</span> <b>{activePricing.customerName}</b></div>
+              )}
+              <div><span className="text-inkmuted">Price List:</span> <b>{activePricing.priceList || 'ON Profit Sharing'}</b></div>
+              <div>
+                <span className="text-inkmuted">Profit Sharing Percentage:</span>{' '}
+                <b>
+                  {activePricing.profitSharingPercent !== null && activePricing.profitSharingPercent !== undefined
+                    ? `${activePricing.profitSharingPercent}%`
+                    : 'Not configured'}
+                </b>
+              </div>
+            </div>
+            {activePricing.validation && !activePricing.validation.ok && (
+              <div className="mt-2 rounded border border-red-300 bg-red-50 px-3 py-1.5 font-medium text-danger">
+                {activePricing.validation.error}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ------------------------------------------------------ info --- */}
         {cfg.showInfo !== false && (
@@ -1090,7 +1226,11 @@ export default function IcChallanForm({ cfg, id }) {
         <div className="overflow-x-auto">
           <table className="dt">
             <thead>
-              <tr>{COLS.map((c) => <th key={c}>{c}</th>)}</tr>
+              <tr>
+                {COLS.map((c) => (
+                  <th key={c}>{isProfitSharing && c === 'RSP Price' ? 'Transfer Rate' : c}</th>
+                ))}
+              </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
@@ -1255,6 +1395,64 @@ export default function IcChallanForm({ cfg, id }) {
             </tbody>
           </table>
         </div>
+
+        {/* Per-line Profit Sharing Calculation Breakdown (read-only) */}
+        {isIcDc && isProfitSharing && rows.some((r) => r.priceMode === 'PROFIT_SHARING') && (
+          <div className="mt-4 overflow-x-auto rounded border border-blue-200 bg-white p-3">
+            <div className="mb-2 text-[13px] font-bold text-[#1d4ed8]">
+              Profit Sharing Calculation Breakdown
+            </div>
+            <table className="dt dt-nowrap-head">
+              <thead>
+                <tr>
+                  <th>Sl No.</th>
+                  <th>Barcode</th>
+                  <th className="text-right">Qty</th>
+                  <th className="text-right">Net Cost</th>
+                  <th className="text-right">Offer Price</th>
+                  <th className="text-right">Output GST</th>
+                  <th className="text-right">Assessable Value</th>
+                  <th className="text-right">Margin</th>
+                  <th className="text-right">Profit Share</th>
+                  <th className="text-right">Transfer Rate</th>
+                  <th className="text-right">GST Rate</th>
+                  <th className="text-right">DC GST</th>
+                  <th className="text-right">Final Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => {
+                  if (r.priceMode !== 'PROFIT_SHARING') return null;
+                  const c = totals.calc[i];
+                  const dcGstAmt = r2(c.igst + c.cgst + c.sgst);
+                  const gstPctDisplay = num(r.challanGstRate ?? r.gstRate ?? (num(r.igstPct) + num(r.cgstPct) + num(r.sgstPct)));
+                  return (
+                    <tr key={`ps-${i}`}>
+                      <td className="text-center">{i + 1}</td>
+                      <td>
+                        <div>{r.barcodeNo || '-'}</div>
+                        {r.warning && (
+                          <div className="text-[11px] font-semibold text-[#c07b2a]">{r.warning}</div>
+                        )}
+                      </td>
+                      <td className="text-right">{num(r.qty).toFixed(2)}</td>
+                      <td className="text-right">₹{money(r.netCost)}</td>
+                      <td className="text-right">₹{money(r.offerPrice)}</td>
+                      <td className="text-right">₹{money(r.outputGst)}</td>
+                      <td className="text-right">₹{money(r.assessableValue)}</td>
+                      <td className="text-right">₹{money(r.margin)}</td>
+                      <td className="text-right">₹{money(r.profitShare)}</td>
+                      <td className="text-right font-semibold">₹{money(r.transferRate ?? r.unitRate)}</td>
+                      <td className="text-right">{gstPctDisplay}%</td>
+                      <td className="text-right">₹{money(dcGstAmt)}</td>
+                      <td className="text-right font-bold">₹{money(c.netAmount)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {/* ------------------------------------------------- totals --- */}
         {/* Hidden on the Delivery Challan (cfg.showTotals === false).

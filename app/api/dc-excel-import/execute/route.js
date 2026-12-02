@@ -11,6 +11,8 @@ import { shipChallanStock, IcStockError } from '@/lib/icStock';
 import { FIELDS, computeTotals } from '@/app/admin/transaction/intercompanysell/deliverychallan/fields';
 import { reserveSequence } from '@/models/Counter';
 import Business from '@/models/Business';
+import { ProfitSharePricingError } from '@/lib/profitSharePricing';
+import { prepareIcChallanLines } from '@/lib/icProfitSharing';
 import fs from 'fs';
 import path from 'path';
 
@@ -156,13 +158,29 @@ export async function POST(req) {
     const badRoute = await checkRoute(doc.businessId, doc.toBusinessId);
     if (badRoute) return json({ error: badRoute.error, code: badRoute.code }, 422);
 
+    let preparedItems;
+    try {
+      preparedItems = await prepareIcChallanLines({
+        doc,
+        bodyItems: items,
+        fromBusinessId: doc.businessId,
+        toBusinessId: doc.toBusinessId,
+        customerId: sessionData.customerId || null,
+      });
+    } catch (err) {
+      if (err instanceof ProfitSharePricingError) {
+        return json({ error: err.message, code: err.code }, err.status);
+      }
+      throw err;
+    }
+
     // Compute totals
-    const totals = computeTotals(items, {
+    const totals = computeTotals(preparedItems, {
       discountPercent: 0,
       roundOffDiscountAmt: 0,
     });
 
-    doc.items = items;
+    doc.items = preparedItems;
     doc.discountPercent = 0;
     doc.roundOffDiscountAmt = 0;
     doc.taxableValue = totals.taxableValue;

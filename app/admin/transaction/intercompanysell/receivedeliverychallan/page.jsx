@@ -472,7 +472,7 @@ export default function ReceiveDeliveryChallanPage() {
               <th>UOM</th>
               <th>HSN</th>
               <th>Item Name / Description</th>
-              <th>RSP Price</th>
+              <th>{detailRow.priceMode === 'PROFIT_SHARING' ? 'Transfer Rate' : 'RSP Price'}</th>
               <th className="text-center">Returned</th>
               {tab === 'received' && <th className="text-center">Return Qty</th>}
             </tr>

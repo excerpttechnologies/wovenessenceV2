@@ -1110,7 +1110,8 @@ export const TABS = [
                 { "v": "ON RSP", "l": "ON RSP" },
                 { "v": "ON WSP", "l": "ON WSP" },
                 { "v": "ON DP", "l": "ON DP" },
-                { "v": "ON MRP", "l": "ON MRP" }
+                { "v": "ON MRP", "l": "ON MRP" },
+                { "v": "ON Profit Sharing", "l": "ON Profit Sharing" }
               ]
             },
             /* the customer's profit sharing share, in % (user, 30-10-2026) */

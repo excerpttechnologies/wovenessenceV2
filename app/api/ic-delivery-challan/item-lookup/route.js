@@ -192,6 +192,8 @@ import { escapeRegex } from '@/lib/validate';
 import { imageUrl } from '@/lib/inventory';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { ProfitSharePricingError } from '@/lib/profitSharePricing';
+import { computeProfitSharingChallanLine, resolveReceivingCustomer } from '@/lib/icProfitSharing';
 
 /* /api/ic-delivery-challan/item-lookup?code=<item code>&business=&location=&finYear=
    &stockPoint=&toBusiness=
@@ -421,30 +423,64 @@ export async function GET(req) {
   let sgstPct = slab ? slab.sgst : 0;
 
   const toBusiness = sp.get('toBusiness');
-  if (slab && toBusiness && isValidObjectId(toBusiness) && scope.businessId) {
+  const customerId = sp.get('customerId');
+  let fromBizDoc = null;
+  let toBizDoc = null;
+  if (toBusiness && isValidObjectId(toBusiness) && scope.businessId) {
     const [from, to] = await Promise.all([
       Business.findById(scope.businessId).select('gstin').lean(),
       Business.findById(toBusiness).select('gstin').lean(),
     ]);
-    const stateOf = (g) => String(g || '').slice(0, 2);
-    if (from?.gstin && to?.gstin && stateOf(from.gstin) !== stateOf(to.gstin)) {
-      igstPct = slab.igst;
-      cgstPct = 0;
-      sgstPct = 0;
+    fromBizDoc = from;
+    toBizDoc = to;
+    if (slab) {
+      const stateOf = (g) => String(g || '').slice(0, 2);
+      if (from?.gstin && to?.gstin && stateOf(from.gstin) !== stateOf(to.gstin)) {
+        igstPct = slab.igst;
+        cgstPct = 0;
+        sgstPct = 0;
+      }
     }
   }
 
-  /* rule 3 - unit price from the customer's pricing setup.
+  /* Profit Sharing pricing when the receiving customer has Price List = "ON Profit Sharing".
+     For every other Price List (or when no customer overrides it), the existing RSP logic runs unchanged. */
+  const customerPricing = await resolveReceivingCustomer({
+    fromBusinessId: scope.businessId,
+    toBusinessId: toBusiness && isValidObjectId(toBusiness) ? toBusiness : null,
+    customerId: customerId && isValidObjectId(customerId) ? customerId : null,
+  });
 
-     OPEN QUESTION. On this screen the customer is a BUSINESS, and the
-     Business model carries no pricing setup - markupPriceCalculation, the
-     RSP/WSP/DP markups and the round-off rules all live on Contact. The
-     item's RSP is used until that is settled.
+  let profitShareFields = null;
+  if (customerPricing.isProfitSharing) {
+    if (!customerPricing.validation.ok) {
+      return json({
+        error: customerPricing.validation.error,
+        code: 'PROFIT_SHARE_INVALID_CONFIG',
+      }, 422);
+    }
+    try {
+      profitShareFields = await computeProfitSharingChallanLine({
+        barcodeRow,
+        item,
+        qty: 1,
+        sharePct: customerPricing.validation.sharePct,
+        fromBusiness: fromBizDoc,
+        toBusiness: toBizDoc,
+        businessId: scope.businessId,
+      });
+    } catch (err) {
+      if (err instanceof ProfitSharePricingError) {
+        return json({ error: err.message, code: err.code }, err.status);
+      }
+      throw err;
+    }
+  }
 
-     To wire it up properly: decide where a branch's pricing setup lives
-     (either add those fields to Business, or map each branch to a Contact),
-     then swap the line below for the same markup calculation Contact uses. */
-  const unitRate = num(item && item.rsp) || num(barcodeRow.retailPrice);
+  /* rule 3 - unit price from the customer's pricing setup (or Profit Sharing transferRate). */
+  const unitRate = profitShareFields
+    ? profitShareFields.transferRate
+    : (num(item && item.rsp) || num(barcodeRow.retailPrice));
 
   /* How much of THIS BARCODE the branch holds.
 
@@ -495,7 +531,7 @@ export async function GET(req) {
       itemName: (item && item.name)
         || barcodeRow.printDescription || barcodeRow.supplierDescription || '',
       hsn: (hsn && hsn.code) || barcodeRow.hsn || '',
-      slabName: slab ? slab.name : '',
+      slabName: profitShareFields ? profitShareFields.slabName : (slab ? slab.name : ''),
       uom: (uom && (uom.shortName || uom.name)) || barcodeRow.uom || barcodeRow.uomType || '',
       /* The three facts the grid needs to decide whether the quantity box is
          editable - see the rule in components/IcChallanForm.jsx.
@@ -513,10 +549,28 @@ export async function GET(req) {
       unitRate,
       discountPct: 0,
       roffDiscount: 0,
-      igstPct,
-      cgstPct,
-      sgstPct,
+      igstPct: profitShareFields ? profitShareFields.igstPct : igstPct,
+      cgstPct: profitShareFields ? profitShareFields.cgstPct : cgstPct,
+      sgstPct: profitShareFields ? profitShareFields.sgstPct : sgstPct,
       maxQty: barcodeQty,
+      ...(profitShareFields ? {
+        priceMode: profitShareFields.priceMode,
+        sharePct: profitShareFields.sharePct,
+        netCost: profitShareFields.netCost,
+        offerPrice: profitShareFields.offerPrice,
+        gstRate: profitShareFields.gstRate,
+        challanGstRate: profitShareFields.challanGstRate,
+        outputGst: profitShareFields.outputGst,
+        assessableValue: profitShareFields.assessableValue,
+        margin: profitShareFields.margin,
+        profitShare: profitShareFields.profitShare,
+        lineProfitShare: profitShareFields.lineProfitShare,
+        transferRate: profitShareFields.transferRate,
+        challanGst: profitShareFields.challanGst,
+        perUnitChallanGst: profitShareFields.perUnitChallanGst,
+        receiverMargin: profitShareFields.receiverMargin,
+        warning: profitShareFields.warning,
+      } : {}),
     },
   });
 }

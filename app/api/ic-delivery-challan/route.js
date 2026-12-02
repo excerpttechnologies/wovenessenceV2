@@ -15,6 +15,8 @@ import { shipChallanStock, IcStockError } from '@/lib/icStock';
 import { FIELDS, TOTAL_KEYS, computeTotals } from '@/app/admin/transaction/intercompanysell/deliverychallan/fields';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { ProfitSharePricingError } from '@/lib/profitSharePricing';
+import { prepareIcChallanLines } from '@/lib/icProfitSharing';
 
 /* /api/ic-delivery-challan - list + create. */
 
@@ -78,8 +80,10 @@ async function nextDcNo({ businessId, finYear }) {
 /* Totals are RECOMPUTED here from the line items rather than trusted from the
    form, the way the Transport module handles freight. A request carrying its
    own taxableValue or netValue has those values ignored. */
-function applyTotals(doc, body) {
-  const items = Array.isArray(body.data?.items) ? body.data.items : [];
+function applyTotals(doc, body, preparedItems = null) {
+  const items = Array.isArray(preparedItems)
+    ? preparedItems
+    : (Array.isArray(body.data?.items) ? body.data.items : []);
   const t = computeTotals(items, {
     discountPercent: body.data?.discountPercent,
     roundOffDiscountAmt: body.data?.roundOffDiscountAmt,
@@ -283,7 +287,23 @@ export async function POST(req) {
   const badRoute = await checkRoute(doc.businessId, doc.toBusinessId);
   if (badRoute) return json({ error: badRoute.error, code: badRoute.code }, 422);
 
-  applyTotals(doc, body);
+  let preparedItems;
+  try {
+    preparedItems = await prepareIcChallanLines({
+      doc,
+      bodyItems: body.data?.items,
+      fromBusinessId: doc.businessId,
+      toBusinessId: doc.toBusinessId,
+      customerId: body.data?.customerId || doc.customerId,
+    });
+  } catch (err) {
+    if (err instanceof ProfitSharePricingError) {
+      return json({ error: err.message, code: err.code }, err.status);
+    }
+    throw err;
+  }
+
+  applyTotals(doc, body, preparedItems);
 
   /* DC/26-27/TF/1000 - see nextDcNo above */
   if (!doc.dcNo) {
