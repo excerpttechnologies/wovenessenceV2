@@ -632,8 +632,6 @@
    (Registered / Un-Registered) rather than entity types, replace `opts` below
    with that list - the screenshot only reveals the selected value. */
 
-import { isB2BInterstoreContactTypeName } from '@/lib/customerContactType';
-
 export const TABS = [
     {
       "key": "basic",
@@ -1100,8 +1098,6 @@ export const TABS = [
       "sections": [
         {
           "title": "Price Setup",
-          /* B2B Interstore only - see isCustomerB2BSectionVisible below. */
-          "b2bInterstore": true,
           "cols": 3,
           "fields": [
             {
@@ -1117,11 +1113,6 @@ export const TABS = [
                 { "v": "ON MRP", "l": "ON MRP" }
               ]
             },
-            {
-              "k": "profitSharing",
-              "label": "Profit Sharing",
-              "type": "number"
-            },
             /* the customer's profit sharing share, in % (user, 30-10-2026) */
             {
               "k": "profitSharingPercent",
@@ -1135,9 +1126,6 @@ export const TABS = [
               "placeholder": "--Select--",
               "opts": [
                 { "v": "Percentage", "l": "Percentage" },
-                { "v": "Flat", "l": "Flat" },
-                /* kept so records saved before "Flat" was offered still
-                   render their stored value instead of a blank box */
                 { "v": "Amount", "l": "Amount" }
               ]
             },
@@ -1150,7 +1138,6 @@ export const TABS = [
         },
         {
           "title": "Agent Setup",
-          "b2bInterstore": true,
           "cols": 3,
           "fields": [
             {
@@ -1175,7 +1162,6 @@ export const TABS = [
         },
         {
           "title": "Credit Setup",
-          "b2bInterstore": true,
           "cols": 3,
           /* placeholder-only on the deployed screen - no labels above these */
           "fields": [
@@ -1189,7 +1175,6 @@ export const TABS = [
         },
         {
           "title": "Tax Other Setup",
-          "b2bInterstore": true,
           "cols": 3,
           "fields": [
             {
@@ -1200,8 +1185,6 @@ export const TABS = [
               "opts": [
                 { "v": "To Pay", "l": "To Pay" },
                 { "v": "Paid", "l": "Paid" },
-                { "v": "Included in Bills", "l": "Included in Bills" },
-                /* legacy value kept so older records still display */
                 { "v": "Self Pickup", "l": "Self Pickup" }
               ]
             },
@@ -1211,10 +1194,6 @@ export const TABS = [
               "type": "select",
               "placeholder": "--Select--",
               "opts": [
-                { "v": "To Pay", "l": "To Pay" },
-                { "v": "Paid", "l": "Paid" },
-                { "v": "Included in Bills", "l": "Included in Bills" },
-                /* legacy values kept so older records still display */
                 { "v": "Yes", "l": "Yes" },
                 { "v": "No", "l": "No" }
               ]
@@ -1326,40 +1305,13 @@ export const TABS = [
     }
   ];
 
-/* The four Sales Details sections are B2B Interstore only. `_contactTypeName`
-   is the Contact Type MASTER record's stored name: set when the picker
-   changes (onOptionChange below) and, on Edit, from the saved record
-   (onCustomerLoadDoc below). The underscore keeps it out of the payload -
-   TabbedFormView strips those keys before submitting. */
-export function isCustomerB2BSectionVisible(section, data) {
-  if (!section?.b2bInterstore) return true;
-  return isB2BInterstoreContactTypeName(data?._contactTypeName);
-}
-
-/* Copy the saved Contact Type name into the form state after GET /api/customer/[id]
-   so the sections appear on an existing B2B Interstore customer without the
-   user having to touch the Type picker. */
-export function onCustomerLoadDoc(doc, current) {
-  return {
-    _contactTypeName: doc?.contactTypeName || '',
-    /* Price List is required, but its section is hidden for non-B2B types.
-       An older record with a blank priceList must not fail server validation
-       on a field the user cannot see, so fall back to the form default. */
-    ...(!current?.priceList ? { priceList: 'ON RSP' } : {}),
-  };
-}
-
 /* Auto-populate Customer Loyalty Points Applicable whenever Contact Type
    (`typeId`) changes interactively. Existing saved overrides on Edit are left
    untouched until the user explicitly changes Contact Type. */
 export function onCustomerOptionChange(f, option) {
-  if (f.k !== 'typeId') return {};
-  /* clearing the picker only hides the B2B sections - it must not rewrite
-     the loyalty settings the user already has on the form */
-  if (!option) return { _contactTypeName: '' };
+  if (f.k !== 'typeId' || !option) return {};
   const applicable = option.loyaltyPointsApplicable ? 'YES' : 'NO';
   return {
-    _contactTypeName: option.name || option.label || '',
     loyaltyPointsApplicable: applicable,
     ...(applicable === 'NO' ? { loyaltyPointSchemeId: '' } : {}),
   };

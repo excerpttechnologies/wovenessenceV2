@@ -36,19 +36,9 @@ in them; the values are simply no longer editable from this screen.
 
 ## Sales Details
 
-These four sections are shown **only when the selected Contact Type is B2B
-Interstore**. For every other Contact Type the Sales Details tab keeps its
-place but the sections are hidden; the note on the empty tab says why. A
-record's saved B2B values are never deleted when the type changes - the form
-still carries them and the Update API saves them unchanged.
-
-The type is identified from the Contact Type master record `typeId` points at
-(`lib/customerContactType.js`), not from a dropdown index or the picker label.
-The picker aliases `B2B INTERSTORES` to `B2B SALES`, so both names match.
-
 | Section | Cols | Fields |
 |---|---|---|
-| Price Setup | 3 | Price List * · Profit Sharing · Profit Sharing Percentage % · Discount Type · Discount |
+| Price Setup | 3 | Price List * · Discount Type · Discount |
 | Agent Setup | 3 | Agent Name · Commission % · Payment Ledger |
 | Credit Setup | 3 | Sale Due Date · Interest Charged if Delay · Grace Days · Invoice Credit Limit · Overdues · Overdues Days Lock |
 | Tax Other Setup | 3 | Logistics Terms · Logistics Applicable · Sales Term · Transporter Name · Remarks |
@@ -58,10 +48,6 @@ Notes:
 - **Price List** defaults to `ON RSP`, matching the deployed screen. Options are
   ON RSP / ON WSP / ON DP / ON MRP, mirroring the price fields the Item master
   already carries.
-- **Discount Type** offers Percentage / Flat; the older `Amount` value is
-  retained so records saved before Flat was offered still render correctly.
-- **Profit Sharing** is stored as a number in `profitSharing`, alongside the
-  existing `profitSharingPercent`.
 - **Agent Name** placeholder reads *"Select Supplier"* — that is what the
   deployed screen says, typo and all. It is a real `ref: 'agent'` picker.
 - **Credit Setup** fields are placeholder-only (no label above), as deployed.
@@ -94,8 +80,7 @@ Notes:
 Customer-only. Supplier and Agent leave them at their defaults.
 
 ```
-priceList  profitSharing  profitSharingPercent
-saleDueDate  interestChargedIfDelay  graceDays  invoiceCreditLimit
+priceList  saleDueDate  interestChargedIfDelay  graceDays  invoiceCreditLimit
 overdues   overduesDaysLock  logisticsApplicable  salesTermId  transporterId
 remarks    customerType  salesLedgerId  salesReturnLedgerId
 ```
