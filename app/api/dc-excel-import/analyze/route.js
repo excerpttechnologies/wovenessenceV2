@@ -261,6 +261,8 @@ export async function POST(req) {
     });
 
     const uniqueBarcodes = new Set();
+    const usedQtyByBarcode = new Map();
+    let duplicateExceedCount = 0;
     let batchCount = 0;
 
     // Validate each row in one pass
@@ -277,9 +279,11 @@ export async function POST(req) {
       }
 
       // Calculate available quantity
-      const availableQty = dbRows.reduce((sum, r) => sum + num(r.qtyNum ?? r.qty), 0);
+      const availableQty = Math.round(dbRows.reduce((sum, r) => sum + num(r.qtyNum ?? r.qty), 0) * 100) / 100;
+      const prevUsed = usedQtyByBarcode.get(barcodeKey) || 0;
+      const remainingAvailable = Math.max(0, Math.round((availableQty - prevUsed) * 100) / 100);
       row.availableQty = availableQty;
-      row.dbBarcode = dbRows[0].barcodeNo || dbRows[0].barcodeGenerated || '';
+      row.dbBarcode = dbRows[0].barcodeNo || dbRows[0].barcodeGenerated || dbRows[0].oldBarcode || '';
       row.itemCode = dbRows[0].itemCode || row.itemCode;
       row.itemName = dbRows[0].printDescription || dbRows[0].supplierDescription || row.itemName;
       row.uom = dbRows[0].uom || dbRows[0].uomType || row.uom;
@@ -295,15 +299,23 @@ export async function POST(req) {
         continue;
       }
 
-      if (row.qty > availableQty) {
+      if (row.qty > remainingAvailable) {
         row.status = 'error';
-        row.error = `Insufficient stock: available ${availableQty}, requested ${row.qty}`;
+        if (prevUsed > 0) {
+          row.error = `Insufficient stock across duplicate Excel rows: available ${availableQty}, already allocated ${prevUsed}, requested ${row.qty}`;
+          duplicateExceedCount++;
+        } else {
+          row.error = `Insufficient stock: available ${availableQty}, requested ${row.qty}`;
+        }
         analysis.invalidRows++;
         patternStats[row.pattern].errorCount++;
         continue;
       }
 
-      // Check for duplicate barcode with different qty
+      const nextUsed = Math.round((prevUsed + row.qty) * 100) / 100;
+      usedQtyByBarcode.set(barcodeKey, nextUsed);
+
+      // Check for duplicate barcode in Excel
       if (duplicateBarcodes.has(barcodeKey)) {
         row.status = 'warning';
         row.error = 'Duplicate barcode in Excel';
@@ -314,10 +326,16 @@ export async function POST(req) {
       }
 
       row.transferQty = row.qty;
-      row.balanceQty = availableQty - row.qty;
-      analysis.totalQty += row.qty;
+      row.balanceQty = Math.max(0, Math.round((availableQty - nextUsed) * 100) / 100);
+      analysis.totalQty = Math.round((analysis.totalQty + row.qty) * 100) / 100;
       uniqueBarcodes.add(barcodeKey);
       if (String(row.batchType || '').toLowerCase() === 'batch') batchCount++;
+    }
+
+    if (duplicateExceedCount > 0) {
+      analysis.warnings.push(
+        `${duplicateExceedCount} duplicate Excel row(s) exceeded available stock after counting earlier rows and were marked invalid.`
+      );
     }
 
     // Update pattern status
