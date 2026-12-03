@@ -6,6 +6,7 @@ import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { BarcodeLabel } from '@/lib/barcodeLabel';
 import { verifyBarcodeImage, setBarcodeImage, barcodeImageSrc } from '@/lib/barcodeImageService';
+import { syncEcommerceImageForTarget } from '@/lib/ecommerceImageSync';
 
 /* /api/barcode-image - ONE barcode's BARCODE IMAGE, from Barcode Report ->
    Details (components/BarcodeDetailView.jsx).
@@ -32,7 +33,7 @@ async function unitFor(body) {
   const unitId = String(body?.unitId || '');
   if (!isValidObjectId(unitId)) return { error: json({ error: 'No barcode was given for the image.' }, 422) };
   await dbConnect();
-  const unit = await BarcodeLabel.findById(unitId).select('barcodeNo barcodeGenerated imageUrl businessId currentLocationId locationId').lean();
+  const unit = await BarcodeLabel.findById(unitId).select('barcodeNo barcodeGenerated itemId itemCode imageUrl businessId currentLocationId locationId').lean();
   if (!unit) return { error: json({ error: 'That barcode no longer exists.' }, 404) };
   const business = String(body?.business || '');
   if (business && String(unit.businessId || '') !== business) {
@@ -57,7 +58,21 @@ export const POST = handler(async (req) => {
   if (!written) {
     return json({ error: 'This barcode\'s image was changed meanwhile - it was left as it is. Look at it again, then save.', code: 'IMAGE_CHANGED' }, 409);
   }
-  return json({ ok: true, barcodeNo: unit.barcodeNo || unit.barcodeGenerated || '', barcodeImageUrl: barcodeImageSrc(stored.url), barcodeImageStored: stored.url });
+  const barcodeNo = unit.barcodeNo || unit.barcodeGenerated || '';
+  try {
+    await syncEcommerceImageForTarget({
+      database: BarcodeLabel.db.db,
+      businessId: String(unit.businessId || ''),
+      itemId: unit.itemId ? String(unit.itemId) : '',
+      itemCode: unit.itemCode || '',
+      barcode: barcodeNo,
+      imageUrl: stored.url,
+      revalidate: true,
+    });
+  } catch (err) {
+    console.warn('[barcode-image] ecommerce image sync failed:', err?.message || err);
+  }
+  return json({ ok: true, barcodeNo, barcodeImageUrl: barcodeImageSrc(stored.url), barcodeImageStored: stored.url });
 });
 
 export const DELETE = handler(async (req) => {
@@ -69,5 +84,19 @@ export const DELETE = handler(async (req) => {
   if (!written) {
     return json({ error: 'This barcode\'s image was changed meanwhile - it was left as it is. Look at it again, then remove it.', code: 'IMAGE_CHANGED' }, 409);
   }
-  return json({ ok: true, barcodeNo: unit.barcodeNo || unit.barcodeGenerated || '', barcodeImageUrl: '', barcodeImageStored: '' });
+  const barcodeNo = unit.barcodeNo || unit.barcodeGenerated || '';
+  try {
+    await syncEcommerceImageForTarget({
+      database: BarcodeLabel.db.db,
+      businessId: String(unit.businessId || ''),
+      itemId: unit.itemId ? String(unit.itemId) : '',
+      itemCode: unit.itemCode || '',
+      barcode: barcodeNo,
+      imageUrl: '',
+      revalidate: true,
+    });
+  } catch (err) {
+    console.warn('[barcode-image] ecommerce image clear sync failed:', err?.message || err);
+  }
+  return json({ ok: true, barcodeNo, barcodeImageUrl: '', barcodeImageStored: '' });
 });

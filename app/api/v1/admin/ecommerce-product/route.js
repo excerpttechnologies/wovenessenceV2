@@ -1,4 +1,4 @@
-import { isValidObjectId } from 'mongoose';
+import mongoose, { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import EcommerceProduct from '@/models/EcommerceProduct';
 import Item from '@/models/Item';
@@ -7,6 +7,8 @@ import { classificationOptionsById } from '@/lib/classificationCollections';
 import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { resolveAndVerifyProductImage } from '@/lib/ecommerceImageSync';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 
 const json = (data, status = 200) => Response.json(data, { status });
 const CLASSIFICATION_FIELDS = {
@@ -150,12 +152,56 @@ export async function PATCH(req) {
     }).select('_id').lean();
     if (duplicate) return json({ error: 'That product URL slug is already in use.' }, 409);
   }
-  if (updateDoc.status === 'archived') updateDoc.isPublished = false;
+  if (updateDoc.status === 'archived' || updateDoc.isPublished === false) {
+    updateDoc.isPublished = false;
+    updateDoc.publishedBarcodes = [];
+    if (updateDoc.status !== 'archived') updateDoc.status = 'inactive';
+    updateDoc.isActive = false;
+  }
+
+  const existing = await EcommerceProduct.findOne({ businessId: business, itemId: item._id }).lean();
+  const nextPublished = updateDoc.isPublished !== undefined ? updateDoc.isPublished : existing?.isPublished === true;
+  if (nextPublished === true) {
+    const check = await resolveAndVerifyProductImage({
+      database: mongoose.connection.db,
+      product: { ...(existing || {}), ...updateDoc, itemId: item._id, ecommItemCode: updateDoc.ecommItemCode || item.itemCode },
+      explicitImage: updateDoc.image ?? existing?.image,
+      explicitGallery: updateDoc.additionalImages ?? existing?.additionalImages,
+    });
+    if (!check.valid) {
+      return json({ error: check.reason || 'Cannot publish product without a valid image.' }, 422);
+    }
+    const now = new Date();
+    updateDoc.isActive = true;
+    updateDoc.status = 'active';
+    updateDoc.imageStatus = 'valid';
+    updateDoc.imageCheckedAt = now;
+    if (!String(updateDoc.image ?? existing?.image ?? '').trim() && check.image) {
+      updateDoc.image = check.image;
+      updateDoc.imageSyncedAt = now;
+      updateDoc.imageVersion = now.getTime();
+    }
+  } else if (updateDoc.image !== undefined || updateDoc.additionalImages !== undefined) {
+    const check = await resolveAndVerifyProductImage({
+      database: mongoose.connection.db,
+      product: { ...(existing || {}), ...updateDoc, itemId: item._id, ecommItemCode: updateDoc.ecommItemCode || item.itemCode },
+      explicitImage: updateDoc.image ?? existing?.image,
+      explicitGallery: updateDoc.additionalImages ?? existing?.additionalImages,
+    });
+    const now = new Date();
+    updateDoc.imageStatus = check.status;
+    updateDoc.imageCheckedAt = now;
+    if (updateDoc.image !== existing?.image) {
+      updateDoc.imageSyncedAt = now;
+      updateDoc.imageVersion = now.getTime();
+    }
+  }
 
   const product = await EcommerceProduct.findOneAndUpdate(
     { businessId: business, itemId: item._id },
     { $set: updateDoc, $setOnInsert: { businessId: business, itemId: item._id } },
     { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
   ).lean();
+  triggerStorefrontRevalidation();
   return json({ ok: true, item, product });
 }

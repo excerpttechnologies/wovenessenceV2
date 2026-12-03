@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { bumpCatalogVersion } from '@/lib/ecommerceCatalog';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 import {
   BUILT_IN_FILTER_DEFS,
   BUILT_IN_FILTER_SLUG_SET,
@@ -128,6 +129,7 @@ export async function PUT(req, { params }) {
     },
   );
   await bumpCatalogVersion(businessId);
+  triggerStorefrontRevalidation();
   return json({ ok: true, filter: shapeFilterDefinition(updated) });
 }
 
@@ -158,5 +160,6 @@ export async function DELETE(req, { params }) {
   const now = new Date();
   await col.updateOne({ _id }, { $set: { isActive: false, deletedAt: now, updatedAt: now } });
   await bumpCatalogVersion(String(current.businessId));
+  triggerStorefrontRevalidation();
   return json({ ok: true, softDeleted: true });
 }

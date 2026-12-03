@@ -5,6 +5,29 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import ClassificationOptionsPage from '@/components/ClassificationOptionsPage';
 import { useScope } from '@/components/ScopeContext';
+import { BUILT_IN_FILTER_DEFS } from '@/lib/ecommerceFilterIcons';
+
+const BUILT_IN_SLUG_ALIASES = new Map([
+  ['by-fabrics', 'byFabric'],
+  ['by-fabric', 'byFabric'],
+  ['fabric', 'byFabric'],
+  ['fabrics', 'byFabric'],
+  ['by-weaves', 'byWeave'],
+  ['by-weave', 'byWeave'],
+  ['weave', 'byWeave'],
+  ['by-crafts', 'byCraft'],
+  ['by-craft', 'byCraft'],
+  ['craft', 'byCraft'],
+  ['by-occasions', 'byOccasion'],
+  ['by-occasion', 'byOccasion'],
+  ['occasion', 'byOccasion'],
+  ['by-colours', 'byColour'],
+  ['by-colour', 'byColour'],
+  ['by-colors', 'byColour'],
+  ['by-color', 'byColour'],
+  ['colour', 'byColour'],
+  ['color', 'byColour'],
+]);
 
 export default function DynamicCustomFilterPage() {
   const params = useParams();
@@ -33,7 +56,13 @@ export default function DynamicCustomFilterPage() {
       const matched = (Array.isArray(data.filters) ? data.filters : []).find(
         (f) => String(f.slug || '').toLowerCase() === slug || String(f.key || '').toLowerCase() === slug
       );
-      setFilterDef(matched || null);
+      if (matched) {
+        setFilterDef(matched);
+        return;
+      }
+      const builtInKey = BUILT_IN_SLUG_ALIASES.get(slug);
+      const builtIn = builtInKey ? BUILT_IN_FILTER_DEFS.find((d) => d.key === builtInKey) : null;
+      setFilterDef(builtIn ? { ...builtIn, isBuiltIn: true, isActive: true } : null);
     } catch (err) {
       setFilterDef(null);
       setError(err.message || 'Could not load custom filter.');

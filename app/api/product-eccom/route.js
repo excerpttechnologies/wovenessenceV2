@@ -3434,6 +3434,7 @@ import { Agent, Supplier } from '@/lib/contacts';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { barcodeLocationFilter } from '@/lib/reports';
 import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
+import { resolveAndVerifyProductImage } from '@/lib/ecommerceImageSync';
 
 /* /api/product-eccom - list only, read-only (19-10-2026).
 
@@ -5507,9 +5508,6 @@ export async function PATCH(req) {
   const body = await req.json().catch(() => ({}));
   await dbConnect();
 
-  const dynamicFilterKeys = await getValidFilterKeys(business, { includeInactive: true });
-  const idListFields = new Set([...ID_LIST_FIELDS, ...dynamicFilterKeys]);
-
   const scope = await resolveAuthorizedScope(session, {
     businessId: body.business,
     locationId: body.location,
@@ -5538,7 +5536,7 @@ export async function PATCH(req) {
   const col = database.collection(COLLECTION);
   const barcodeCol = database.collection('barcodeLabel');
   const itemCol = database.collection('item');
-  const businessFilter = { businessId: idMatch(business) };
+  const businessFilter = business ? { businessId: idMatch(business) } : {};
   const exact = (value) => ({
     $regex: `^${escapeRegex(String(value || '').trim())}$`,
     $options: 'i',
@@ -5656,7 +5654,7 @@ export async function PATCH(req) {
     groupName = groupName || String(label.customFields?.groupName || '').trim();
 
     const typeRows = await database.collection('producttypes')
-      .find({ businessId: { $in: [business, new Types.ObjectId(business)] }, isActive: { $ne: false } })
+      .find({ businessId: idMatch(b), isActive: { $ne: false } })
       .project({ value: 1, label: 1 })
       .toArray();
     const candidates = [groupName, String(item.itemType || '')]
@@ -5794,24 +5792,71 @@ export async function PATCH(req) {
   const now = new Date();
   let updated = 0;
   let inserted = 0;
+  const skippedNoImage = [];
   const failures = [];
   for (const { product, itemId, barcodes, label } of targets.values()) {
     try {
       if (product) {
         if (!publish) {
-          const set = {
-            isPublished: false,
-            publishedBarcodes: [],
-            isActive: false,
-            status: 'inactive',
-            updatedAt: now,
-          };
+          let set;
+          if (barcodes.size > 0 && Array.isArray(product.publishedBarcodes) && product.publishedBarcodes.length > 0) {
+            let working = product;
+            for (const barcode of barcodes) {
+              const next = withBarcodeVisibility(working, barcode, false);
+              working = {
+                ...working,
+                publishedBarcodes: next.list,
+                isPublished: next.isPublished,
+              };
+            }
+            set = working.isPublished
+              ? {
+                  publishedBarcodes: working.publishedBarcodes,
+                  isPublished: true,
+                  updatedAt: now,
+                }
+              : {
+                  isPublished: false,
+                  publishedBarcodes: [],
+                  isActive: false,
+                  status: 'inactive',
+                  updatedAt: now,
+                };
+          } else {
+            set = {
+              isPublished: false,
+              publishedBarcodes: [],
+              isActive: false,
+              status: 'inactive',
+              updatedAt: now,
+            };
+          }
           const result = await col.updateOne({ _id: product._id }, { $set: set });
           if (result.matchedCount) updated += 1;
           continue;
         }
 
-        /* publish === true */
+        /* publish === true: validate image availability before publishing */
+        const imageCheck = await resolveAndVerifyProductImage({
+          database,
+          product,
+          label,
+          barcodes: [...barcodes],
+        });
+        if (!imageCheck.valid) {
+          await col.updateOne(
+            { _id: product._id },
+            { $set: { imageStatus: imageCheck.status, imageCheckedAt: now } },
+          );
+          skipped += 1;
+          skippedNoImage.push({
+            barcode: [...barcodes][0] || product.barcode || '',
+            itemId: String(itemId || product.itemId || ''),
+            reason: imageCheck.reason || 'Product has no valid accessible image.',
+          });
+          continue;
+        }
+
         let working = barcodes.size ? product : { ...product, isPublished: true };
         for (const barcode of barcodes) {
           const next = withBarcodeVisibility(working, barcode, true);
@@ -5829,8 +5874,15 @@ export async function PATCH(req) {
             : (product.barcode ? [product.barcode] : []),
           isActive: true,
           status: 'active',
+          imageStatus: 'valid',
+          imageCheckedAt: now,
           updatedAt: now,
         };
+        if (!String(product.image || '').trim() && imageCheck.image) {
+          set.image = imageCheck.image;
+          set.imageSyncedAt = now;
+          set.imageVersion = now.getTime();
+        }
         const result = await col.updateOne({ _id: product._id }, { $set: set });
         if (result.matchedCount) updated += 1;
         continue;
@@ -5848,6 +5900,26 @@ export async function PATCH(req) {
         skipped += 1;
         continue;
       }
+      const imageCheck = await resolveAndVerifyProductImage({
+        database,
+        product: doc,
+        label,
+        barcodes: [...barcodes],
+      });
+      if (!imageCheck.valid) {
+        skipped += 1;
+        skippedNoImage.push({
+          barcode: [...barcodes][0] || doc.barcode || '',
+          itemId: String(itemId || doc.itemId || ''),
+          reason: imageCheck.reason || 'Product has no valid accessible image.',
+        });
+        continue;
+      }
+      doc.image = imageCheck.image || doc.image;
+      doc.imageStatus = 'valid';
+      doc.imageCheckedAt = now;
+      doc.imageSyncedAt = now;
+      doc.imageVersion = now.getTime();
       for (const barcode of barcodes) {
         const next = withBarcodeVisibility(doc, barcode, true);
         doc.publishedBarcodes = next.list || [];
@@ -5867,8 +5939,9 @@ export async function PATCH(req) {
         if (e && e.code === 11000) {
           /* another request created the row first: apply only the visibility
              fields to it, never the insert payload */
+          const targetB = String(doc.businessId || business || '');
           const existing = await col.findOne({
-            ...businessFilter,
+            ...(targetB ? { businessId: idMatch(targetB) } : {}),
             itemId: idMatch(itemId),
           });
           if (!existing) throw e;
@@ -5883,6 +5956,9 @@ export async function PATCH(req) {
               publishedBarcodes: working.publishedBarcodes || [],
               isActive: true,
               status: 'active',
+              imageStatus: 'valid',
+              imageCheckedAt: now,
+              ...(existing.image ? {} : { image: imageCheck.image, imageSyncedAt: now, imageVersion: now.getTime() }),
               updatedAt: now,
             },
           });
@@ -5909,6 +5985,8 @@ export async function PATCH(req) {
     updated,
     inserted,
     skipped,
+    skippedNoImageCount: skippedNoImage.length,
+    skippedNoImage,
     failed: failures.length,
     failures,
     isPublished: publish,
@@ -6015,17 +6093,37 @@ export async function POST(req) {
       updatedAt: new Date(),
     };
     if (requestedPublish === false) {
-      set.isPublished = false;
-      set.publishedBarcodes = [];
-      set.isActive = false;
-      set.status = 'inactive';
-      next = { isPublished: false, list: [] };
+      next = withBarcodeVisibility(existing, barcode, false);
+      if (next.isPublished) {
+        set.publishedBarcodes = next.list;
+        set.isPublished = true;
+      } else {
+        set.isPublished = false;
+        set.publishedBarcodes = [];
+        set.isActive = false;
+        set.status = 'inactive';
+      }
     } else {
+      const imageCheck = await resolveAndVerifyProductImage({
+        database: mongoose.connection.db,
+        product: existing,
+        barcodes: barcode ? [barcode] : [],
+      });
+      if (!imageCheck.valid) {
+        return json({ error: imageCheck.reason || 'Cannot publish product without a valid image.' }, 422);
+      }
       next = withBarcodeVisibility(existing, barcode, true);
       set.publishedBarcodes = next.list;
       set.isPublished = next.isPublished;
       set.isActive = true;
       set.status = 'active';
+      set.imageStatus = 'valid';
+      set.imageCheckedAt = set.updatedAt;
+      if (!String(existing.image || '').trim() && imageCheck.image) {
+        set.image = imageCheck.image;
+        set.imageSyncedAt = set.updatedAt;
+        set.imageVersion = set.updatedAt.getTime();
+      }
     }
     const result = await col.updateOne({ _id: existing._id }, { $set: set });
     if (!result.matchedCount) {
@@ -6113,11 +6211,47 @@ export async function POST(req) {
       }
     }
     if (set.isPublished === true) {
+      const imageCheck = await resolveAndVerifyProductImage({
+        database: mongoose.connection.db,
+        product: { ...existingDoc, ...set },
+        barcodes: requestedBarcode ? [requestedBarcode] : [],
+        explicitImage: set.image !== undefined ? set.image : existingDoc.image,
+        explicitGallery: set.additionalImages !== undefined ? set.additionalImages : existingDoc.additionalImages,
+      });
+      if (!imageCheck.valid) {
+        return json({
+          error: 'Cannot publish product to e-commerce without at least one valid product image.',
+          errors: { isPublished: imageCheck.reason || 'Valid product image required.' },
+        }, 422);
+      }
       set.isActive = true;
       set.status = 'active';
+      set.imageStatus = 'valid';
+      set.imageCheckedAt = now;
+      if (!String(set.image ?? existingDoc.image ?? '').trim() && imageCheck.image) {
+        set.image = imageCheck.image;
+      }
+      if (set.image && set.image !== existingDoc.image) {
+        set.imageSyncedAt = now;
+        set.imageVersion = now.getTime();
+      }
     } else if (set.isPublished === false) {
       set.isActive = false;
       set.status = 'inactive';
+    } else if (set.image !== undefined || set.additionalImages !== undefined) {
+      const imageCheck = await resolveAndVerifyProductImage({
+        database: mongoose.connection.db,
+        product: { ...existingDoc, ...set },
+        barcodes: requestedBarcode ? [requestedBarcode] : [],
+        explicitImage: set.image !== undefined ? set.image : existingDoc.image,
+        explicitGallery: set.additionalImages !== undefined ? set.additionalImages : existingDoc.additionalImages,
+      });
+      set.imageStatus = imageCheck.status;
+      set.imageCheckedAt = now;
+      if (set.image !== existingDoc.image) {
+        set.imageSyncedAt = now;
+        set.imageVersion = now.getTime();
+      }
     }
     const result = await col.updateOne({ _id: existingDoc._id }, { $set: set });
     if (!result.matchedCount) {
@@ -6166,9 +6300,40 @@ export async function POST(req) {
     doc.isPublished = requestedPublish === true;
   }
   if (doc.isPublished) {
+    const imageCheck = await resolveAndVerifyProductImage({
+      database: mongoose.connection.db,
+      product: doc,
+      barcodes: requestedBarcode ? [requestedBarcode] : [],
+      explicitImage: doc.image,
+      explicitGallery: doc.additionalImages,
+    });
+    if (!imageCheck.valid) {
+      return json({
+        error: 'Cannot publish product to e-commerce without at least one valid product image.',
+        errors: { isPublished: imageCheck.reason || 'Valid product image required.' },
+      }, 422);
+    }
     doc.isActive = true;
     doc.status = 'active';
+    doc.imageStatus = 'valid';
+    doc.imageCheckedAt = now;
+    doc.imageSyncedAt = now;
+    doc.imageVersion = now.getTime();
+    if (!String(doc.image || '').trim() && imageCheck.image) doc.image = imageCheck.image;
   } else {
+    const imageCheck = await resolveAndVerifyProductImage({
+      database: mongoose.connection.db,
+      product: doc,
+      barcodes: requestedBarcode ? [requestedBarcode] : [],
+      explicitImage: doc.image,
+      explicitGallery: doc.additionalImages,
+    });
+    doc.imageStatus = imageCheck.status;
+    doc.imageCheckedAt = now;
+    if (doc.image) {
+      doc.imageSyncedAt = now;
+      doc.imageVersion = now.getTime();
+    }
     doc.isActive = false;
     doc.status = 'inactive';
   }

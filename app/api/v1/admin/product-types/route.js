@@ -108,6 +108,7 @@ import { CLASSIFICATION_TYPES, PRODUCT_TYPES } from '@/lib/productClassification
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { businessMatch } from '@/lib/classificationCollections';
 import { bumpCatalogVersion } from '@/lib/ecommerceCatalog';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 import {
   FILTER_PLACEMENTS,
   LEGACY_DEFAULT_PLACEMENT,
@@ -268,6 +269,7 @@ export async function POST(req) {
     { upsert: true },
   );
   await bumpCatalogVersion(businessId);
+  triggerStorefrontRevalidation();
   return json({ type: { value, label } }, 201);
 }
 
@@ -365,6 +367,7 @@ export async function PUT(req) {
     },
   );
   await bumpCatalogVersion(businessId);
+  triggerStorefrontRevalidation();
   if (!builtIn && newValue !== oldValue) {
     await db.collection('ecommerceproduct').updateMany(
       { businessId: businessMatch(businessId), productType: oldValue },
@@ -464,6 +467,7 @@ export async function DELETE(req) {
       },
     );
     await bumpCatalogVersion(businessId);
+  triggerStorefrontRevalidation();
 
     return json({
       ok: true,
@@ -496,6 +500,7 @@ export async function DELETE(req) {
     ? { businessId: bScope, value: targetValue }
     : { _id: existing._id });
   await bumpCatalogVersion(businessId);
+  triggerStorefrontRevalidation();
 
   return json({ ok: true, deletedValue: targetValue }, 200, NO_STORE);
 }

@@ -512,7 +512,9 @@ export default function ProductEccomPage() {
   const [listResult, setListResult] = useState(null);
   const [selectingAll, setSelectingAll] = useState(false);
   const [bulkSaving, setBulkSaving] = useState(false);
-  const [bulkError, setBulkError] = useState('');
+  const [syncingImages, setSyncingImages] = useState(false);
+  const [failedSyncIds, setFailedSyncIds] = useState([]);
+  const [bulkMessage, setBulkMessage] = useState(null); // { tone: 'success' | 'warning' | 'error', text: string }
   const [listVersion, setListVersion] = useState(0);
   const selectionRequestRef = useRef(0);
   const selectionContextRef = useRef(null);
@@ -522,7 +524,8 @@ export default function ProductEccomPage() {
     setSelectedProducts(new Map());
     setListResult(null);
     setSelectingAll(false);
-    setBulkError('');
+    setBulkMessage(null);
+    setFailedSyncIds([]);
   }, [business, location]);
 
   const handleSelectionContextChange = useCallback((contextKey) => {
@@ -532,7 +535,7 @@ export default function ProductEccomPage() {
     setSelectedProducts(new Map());
     setListResult(null);
     setSelectingAll(false);
-    setBulkError('');
+    setBulkMessage(null);
   }, []);
 
   const handleListResult = useCallback((result) => {
@@ -549,7 +552,7 @@ export default function ProductEccomPage() {
     ['page', 'perPage', 'sortBy', 'sortDir'].forEach((key) => params.delete(key));
     params.set('selectionOnly', '1');
     setSelectingAll(true);
-    setBulkError('');
+    setBulkMessage(null);
 
     try {
       const response = await fetch('/api/product-eccom?' + params.toString(), { cache: 'no-store' });
@@ -571,7 +574,7 @@ export default function ProductEccomPage() {
         : current);
     } catch (error) {
       if (requestId === selectionRequestRef.current) {
-        setBulkError(error.message || 'Could not select filtered products.');
+        setBulkMessage({ tone: 'error', text: error.message || 'Could not select filtered products.' });
       }
     } finally {
       if (requestId === selectionRequestRef.current) setSelectingAll(false);
@@ -582,7 +585,7 @@ export default function ProductEccomPage() {
     selectionRequestRef.current += 1;
     setSelectedProducts(new Map());
     setSelectingAll(false);
-    setBulkError('');
+    setBulkMessage(null);
   }, []);
 
   const enableSelectedProducts = async () => {
@@ -594,7 +597,7 @@ export default function ProductEccomPage() {
       .filter((entry) => entry.barcode);
     if (!items.length || bulkSaving) return;
     setBulkSaving(true);
-    setBulkError('');
+    setBulkMessage(null);
 
     try {
       const response = await fetch('/api/product-eccom', {
@@ -603,23 +606,27 @@ export default function ProductEccomPage() {
         body: JSON.stringify({ business, items, isPublished: true }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Could not enable selected products.');
-      setSelectedProducts(new Map());
+      if (!response.ok) throw new Error(result.error || 'Could not publish selected products.');
+      const confirmedCount = (Number(result.inserted) || 0) + (Number(result.updated) || 0);
       const notes = [];
-      if (result.inserted) notes.push(`${result.inserted} added to e-commerce`);
-      if (result.updated) notes.push(`${result.updated} updated`);
+      if (result.inserted) notes.push(`${result.inserted} added & published`);
+      if (result.updated) notes.push(`${result.updated} published`);
+      if (result.skippedNoImageCount) {
+        notes.push(`${result.skippedNoImageCount} skipped (missing or invalid image)`);
+      } else if (result.skipped) {
+        notes.push(`${result.skipped} skipped`);
+      }
       if (result.failed) {
         notes.push(`${result.failed} failed`);
-        setBulkError(notes.join(' · ') + '.');
-      } else if (result.skipped) {
-        notes.push(`${result.skipped} skipped (no matching item/barcode)`);
-        setBulkError(notes.join(' · ') + '.');
-      } else if (notes.length) {
-        setBulkError(notes.join(' · ') + '.');
       }
+      if (confirmedCount > 0) setSelectedProducts(new Map());
+      setBulkMessage({
+        tone: result.failed ? 'error' : (result.skipped ? 'warning' : 'success'),
+        text: (notes.length ? notes.join(' · ') : 'No products were published') + '.',
+      });
       setListVersion((version) => version + 1);
     } catch (error) {
-      setBulkError(error.message || 'Could not enable selected products.');
+      setBulkMessage({ tone: 'error', text: error.message || 'Could not publish selected products.' });
     } finally {
       setBulkSaving(false);
     }
@@ -634,7 +641,7 @@ export default function ProductEccomPage() {
       .filter((entry) => entry.barcode);
     if (!items.length || bulkSaving) return;
     setBulkSaving(true);
-    setBulkError('');
+    setBulkMessage(null);
 
     try {
       const response = await fetch('/api/product-eccom', {
@@ -643,15 +650,90 @@ export default function ProductEccomPage() {
         body: JSON.stringify({ business, items, isPublished: false }),
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Could not disable selected products.');
-      setSelectedProducts(new Map());
-      const count = result.updated || items.length;
-      setBulkError(`${count} product${count === 1 ? '' : 's'} hidden from e-commerce.`);
+      if (!response.ok) throw new Error(result.error || 'Could not hide selected products.');
+      const updatedCount = Number(result.updated) || 0;
+      const skippedCount = Number(result.skipped) || 0;
+      const failedCount = Number(result.failed) || 0;
+      if (updatedCount > 0 && failedCount === 0) {
+        setSelectedProducts(new Map());
+      }
+      const parts = [`${updatedCount} product${updatedCount === 1 ? '' : 's'} hidden from e-commerce`];
+      if (skippedCount) parts.push(`${skippedCount} already hidden or unlinked`);
+      if (failedCount) parts.push(`${failedCount} failed`);
+      setBulkMessage({
+        tone: failedCount ? 'error' : (updatedCount > 0 ? 'success' : 'warning'),
+        text: parts.join(' · ') + '.',
+      });
       setListVersion((version) => version + 1);
     } catch (error) {
-      setBulkError(error.message || 'Could not disable selected products.');
+      setBulkMessage({ tone: 'error', text: error.message || 'Could not hide selected products.' });
     } finally {
       setBulkSaving(false);
+    }
+  };
+
+  const syncProductImages = async ({ retryFailed = false, allRecords = false } = {}) => {
+    if (syncingImages || bulkSaving) return;
+    setSyncingImages(true);
+    setBulkMessage(null);
+    try {
+      let cursorId = '';
+      let totalProcessed = 0;
+      let totalUpdated = 0;
+      let totalValid = 0;
+      let totalMissing = 0;
+      let totalBroken = 0;
+      const nextFailedIds = [];
+      let keepGoing = true;
+      let batches = 0;
+
+      while (keepGoing && batches < 20) {
+        batches += 1;
+        const response = await fetch('/api/v1/admin/ecommerce-product/sync-images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            business,
+            batchSize: 50,
+            cursorId: retryFailed ? '' : cursorId,
+            failedIds: retryFailed ? failedSyncIds : [],
+            onlyMissingOrOutdated: !allRecords && !retryFailed,
+          }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Could not synchronize product images.');
+        totalProcessed += Number(result.processed) || 0;
+        totalUpdated += Number(result.updated) || 0;
+        totalValid += Number(result.valid) || 0;
+        totalMissing += Number(result.missing) || 0;
+        totalBroken += Number(result.broken) || 0;
+        if (Array.isArray(result.failedItems)) {
+          result.failedItems.forEach((item) => {
+            if (item?.id) nextFailedIds.push(String(item.id));
+          });
+        }
+        keepGoing = Boolean(!retryFailed && result.hasMore && result.nextCursor);
+        cursorId = result.nextCursor || '';
+      }
+
+      setFailedSyncIds(nextFailedIds);
+      const summaryParts = [
+        `${totalProcessed} checked`,
+        `${totalUpdated} updated`,
+        `${totalValid} valid`,
+      ];
+      if (totalMissing) summaryParts.push(`${totalMissing} missing`);
+      if (totalBroken) summaryParts.push(`${totalBroken} broken`);
+      if (nextFailedIds.length) summaryParts.push(`${nextFailedIds.length} failed`);
+      setBulkMessage({
+        tone: nextFailedIds.length ? 'warning' : 'success',
+        text: `Image sync complete: ${summaryParts.join(' · ')}.`,
+      });
+      setListVersion((version) => version + 1);
+    } catch (error) {
+      setBulkMessage({ tone: 'error', text: error.message || 'Could not synchronize product images.' });
+    } finally {
+      setSyncingImages(false);
     }
   };
 
@@ -880,7 +962,38 @@ export default function ProductEccomPage() {
           >
             Clear selection
           </button>
-          {bulkError && <span className="w-full text-[12px] text-danger" role="alert">{bulkError}</span>}
+          <button
+            type="button"
+            className="btn !h-7 !px-2.5 !text-[12px] border border-sky-300 text-sky-700 hover:bg-sky-50"
+            disabled={syncingImages || bulkSaving}
+            onClick={() => syncProductImages({ allRecords: true })}
+          >
+            {syncingImages ? 'Syncing Images...' : 'Sync Images'}
+          </button>
+          {failedSyncIds.length > 0 && (
+            <button
+              type="button"
+              className="btn !h-7 !px-2.5 !text-[12px] border border-amber-300 text-amber-800 hover:bg-amber-50"
+              disabled={syncingImages || bulkSaving}
+              onClick={() => syncProductImages({ retryFailed: true })}
+            >
+              Retry Failed ({failedSyncIds.length})
+            </button>
+          )}
+          {bulkMessage && (
+            <span
+              className={`w-full text-[12px] ${
+                bulkMessage.tone === 'error'
+                  ? 'text-danger'
+                  : bulkMessage.tone === 'warning'
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+              }`}
+              role="status"
+            >
+              {bulkMessage.text}
+            </span>
+          )}
         </div>
       ),
       pager: 'numbered',
@@ -909,8 +1022,10 @@ export default function ProductEccomPage() {
           icon: (r) => (r.isPublished ? 'toggleOff' : 'checkCircle'),
           tone: (r) => (r.isPublished ? 'act-red' : 'act-green'),
           onClick: async (r) => {
-            if (!r.barcode) return;
+            if (!r.barcode || bulkSaving) return;
             const nextPublished = !r.isPublished;
+            setBulkSaving(true);
+            setBulkMessage(null);
             try {
               const res = await fetch('/api/product-eccom', {
                 method: 'PATCH',
@@ -921,14 +1036,25 @@ export default function ProductEccomPage() {
                   isPublished: nextPublished,
                 }),
               });
+              const data = await res.json().catch(() => ({}));
               if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                alert(err.error || 'Failed to update product status');
+                setBulkMessage({ tone: 'error', text: data.error || 'Failed to update product status.' });
                 return;
               }
+              if (nextPublished && data.skippedNoImageCount) {
+                const reason = data.skippedNoImage?.[0]?.reason || 'Product has no valid accessible image.';
+                setBulkMessage({ tone: 'warning', text: `Cannot publish ${r.barcode}: ${reason}` });
+                return;
+              }
+              setBulkMessage({
+                tone: 'success',
+                text: `${r.barcode} ${nextPublished ? 'published to e-commerce' : 'hidden from e-commerce'}.`,
+              });
               setListVersion((v) => v + 1);
             } catch (e) {
-              alert(e.message || 'Failed to update product status');
+              setBulkMessage({ tone: 'error', text: e.message || 'Failed to update product status.' });
+            } finally {
+              setBulkSaving(false);
             }
           },
         },
@@ -985,13 +1111,14 @@ export default function ProductEccomPage() {
       ],
     };
   }, [
-    bulkError,
+    bulkMessage,
     bulkSaving,
     business,
     clearProductSelection,
     configuredFilters,
     disableSelectedProducts,
     enableSelectedProducts,
+    failedSyncIds,
     fields,
     handleListResult,
     handleSelectionContextChange,
@@ -1001,6 +1128,8 @@ export default function ProductEccomPage() {
     selectAllFilteredProducts,
     selectingAll,
     selectedProducts,
+    syncProductImages,
+    syncingImages,
   ]);
 
   if (!businessReady || fields === null) return <div className="card p-6 text-[13px] text-inkmuted">Loading...</div>;

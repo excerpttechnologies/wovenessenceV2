@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { bumpCatalogVersion } from '@/lib/ecommerceCatalog';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 import {
   BUILT_IN_FILTER_DEFS,
   FILTER_ICON_CHOICES,
@@ -208,6 +209,7 @@ export async function POST(req) {
       },
     );
     await bumpCatalogVersion(businessId);
+    triggerStorefrontRevalidation();
     return json({ ok: true, reactivated: true, filter: shapeFilterDefinition(reactivated) }, 201);
   }
 
@@ -232,5 +234,6 @@ export async function POST(req) {
 
   await col.insertOne(doc);
   await bumpCatalogVersion(businessId);
+  triggerStorefrontRevalidation();
   return json({ ok: true, filter: shapeFilterDefinition(doc) }, 201);
 }

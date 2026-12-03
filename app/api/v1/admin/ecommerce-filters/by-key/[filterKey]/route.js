@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { withTransaction } from '@/lib/inventory';
 import { bumpCatalogVersion } from '@/lib/ecommerceCatalog';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 import { BUILT_IN_FILTER_DEFS } from '@/lib/ecommerceFilterIcons';
 import { CLASSIFICATION_COLLECTIONS, classificationCollection } from '@/lib/classificationCollections';
 import {
@@ -264,6 +265,7 @@ export async function DELETE(req, { params }) {
   });
 
   await bumpCatalogVersion(businessId);
+  triggerStorefrontRevalidation();
 
   return json({
     ok: true,
