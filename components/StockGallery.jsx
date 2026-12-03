@@ -154,9 +154,10 @@ function Card({ card, onOpen }) {
             {[card.groupName, card.subGroupName].filter(Boolean).join(' / ')}
           </div>
         )}
-        {card.supplier && (
+        {(card.supplier || card.supplierCode) && (
           <div className="truncate text-[11.5px] text-inkmuted" title={card.supplier}>
             {card.supplier}
+            {card.supplierCode ? ` · ${card.supplierCode}` : ''}
           </div>
         )}
         <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[12px]">

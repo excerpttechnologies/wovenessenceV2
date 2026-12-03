@@ -351,11 +351,15 @@ export async function GET(req) {
     const value = r2(r.value);
     return {
       itemId: item ? String(item._id) : '',
-      itemCode: s(item?.itemCode) || s(r.itemCode) || s(r.itemName),
-      itemName: s(r.itemName) || s(item?.name) || s(r.itemCode) || s(r.itemName),
+      itemCode: s(item?.itemCode) || s(r.itemCode) || '',
+      /* Item Master name wins: barcodeLabel.itemName is unreliable on legacy
+         rows and can hold the barcode itself, which is what put "11A1078" in
+         the name slot. Only fall back to the row's own fields after that. */
+      itemName: s(item?.name) || s(r.itemName) || s(r.itemCode) || '',
       groupName: groups?.group || '',
       subGroupName: groups?.subGroup || '',
       supplier: vendor?.name || (s(r.supplierKey) ? s(r.supplierKey) : ''),
+      supplierCode: vendor?.code || '',
       qoh,
       purchaseRate: qoh > 0 ? r2(value / qoh) : r2(r.rate),
       rsp: r2(r.rsp),
