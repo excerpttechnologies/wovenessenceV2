@@ -469,7 +469,34 @@ export default function ProductEccomAddPage() {
       return [field.k, result.options?.[field.k] || []];
     }))
       .then((results) => {
-        if (!cancelled) setClassificationOptions(Object.fromEntries(results));
+        if (cancelled) return;
+        const map = Object.fromEntries(results);
+        setClassificationOptions(map);
+        /* Saved ids that no longer resolve to a live option for this product
+           type - a deleted/renamed master or another group's option - must not
+           linger as invisible selections: they inflate the picker's badge and
+           are written straight back on save, which is why the listing kept
+           showing values nobody could see or uncheck. Once the option lists
+           are known, keep only ids that are real options of this group. */
+        setData((d) => {
+          let next = null;
+          classificationFields.forEach((field) => {
+            const arr = Array.isArray(d[field.k]) ? d[field.k] : [];
+            if (!arr.length) return;
+            const valid = new Set(
+              (map[field.k] || [])
+                .map((o) => String(o?._id ?? o?.value ?? '').trim())
+                .filter(Boolean)
+            );
+            const before = arr.map((x) => String(x?._id || x?.id || x).trim());
+            const pruned = [...new Set(before.filter(Boolean))].filter((id) => valid.has(id));
+            if (pruned.length !== before.length || pruned.some((id, i) => id !== before[i])) {
+              if (!next) next = { ...d };
+              next[field.k] = pruned;
+            }
+          });
+          return next || d;
+        });
       })
       .catch((optionsError) => {
         if (!cancelled) {

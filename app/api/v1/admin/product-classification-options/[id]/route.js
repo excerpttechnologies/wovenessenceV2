@@ -9,6 +9,8 @@ import {
 } from '@/lib/classificationCollections';
 import { ECOMMERCE_FILTER_VALUES_COLLECTION } from '@/lib/ecommerceFilterMaster';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { bumpCatalogVersion } from '@/lib/ecommerceCatalog';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 
 const json = (d, s = 200) => Response.json(d, { status: s });
 
@@ -113,6 +115,8 @@ export async function PUT(req, { params }) {
       );
     } catch {}
   }
+  await bumpCatalogVersion(businessId);
+  triggerStorefrontRevalidation();
   return json({ ok: true, option: { _id: id, name, type, productType: option.productType || '', displayOrder: option.displayOrder } });
 }
 
@@ -198,5 +202,7 @@ export async function DELETE(req, { params }) {
     } catch {}
   }
 
+  await bumpCatalogVersion(String(option.businessId));
+  triggerStorefrontRevalidation();
   return json({ ok: true, softDeleted: true, usedCount });
 }

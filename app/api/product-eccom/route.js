@@ -3433,6 +3433,8 @@ import { getValidFilterKeys } from '@/lib/ecommerceFilterMaster';
 import { Agent, Supplier } from '@/lib/contacts';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { barcodeLocationFilter } from '@/lib/reports';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 
 /* /api/product-eccom - list only, read-only (19-10-2026).
 
@@ -5486,16 +5488,8 @@ export async function GET(req) {
   });
 }
 
-function triggerStorefrontRevalidation() {
-  const target = process.env.STOREFRONT_URL || process.env.ECOMMERCE_URL || 'https://wovenessence.in';
-  try {
-    fetch(`${String(target).replace(/\/+$/, '')}/api/v1/products/revalidate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
-    }).catch(() => {});
-  } catch {}
-}
+/* Shared with the filter-master routes via lib/storefrontRevalidate.js -
+   product saves and classification/filter writes all ping the storefront. */
 
 /* --------------------------------------------------- publish / show ---
 

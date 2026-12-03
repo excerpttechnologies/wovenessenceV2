@@ -20,6 +20,8 @@ import {
   classificationGroupsFor,
 } from '@/lib/productClassificationConstants';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { bumpCatalogVersion } from '@/lib/ecommerceCatalog';
+import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 
 const json = (d, s = 200) => Response.json(d, { status: s });
 
@@ -241,6 +243,8 @@ export async function POST(req) {
         );
       } catch {}
     }
+    await bumpCatalogVersion(business);
+    triggerStorefrontRevalidation();
     return json({ ok: true, reactivated: true, option: shape(reactivated) }, 201);
   }
 
@@ -269,6 +273,8 @@ export async function POST(req) {
     } catch {}
   }
 
+  await bumpCatalogVersion(business);
+  triggerStorefrontRevalidation();
   return json({ ok: true, option: shape(doc) }, 201);
 }
 
