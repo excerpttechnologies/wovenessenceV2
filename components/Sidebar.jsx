@@ -297,15 +297,16 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NAV } from '@/config/nav';
-import { LuChevronRight, LuChevronDown, LuChevronLeft, LuX } from 'react-icons/lu';
+import { LuChevronRight, LuChevronDown, LuChevronLeft, LuX, LuSearch } from 'react-icons/lu';
 import { useScope } from './ScopeContext';
 import BrandMark from './BrandMark';
 import FrequentlyPagesNav from './FrequentlyPagesNav';
 import { filterNavItems } from '@/lib/navRegistry';
 import { resolveFilterIconComponent } from '@/lib/ecommerceFilterIcons';
+import { searchNav } from '@/lib/navSearch';
 
 /* Logout is pinned to the foot of the rail rather than left as the last row
    of a list you have to scroll to reach. Split by href so the entry stays
@@ -344,6 +345,8 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
   const [openNested, setOpenNested] = useState(null);
   const [customFilters, setCustomFilters] = useState([]);
   const [activeFilterSlugs, setActiveFilterSlugs] = useState(null);
+  const [search, setSearch] = useState('');
+  const router = useRouter();
 
   useEffect(() => {
     if (!navReady || !business) {
@@ -420,6 +423,20 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
     () => visibleNav.findIndex((n) => n.href === '/admin'),
     [visibleNav]
   );
+
+  /* Global menu search: runs against the SAME permission-filtered tree the
+     rail renders, so a result can never point somewhere the role cannot
+     open. Matches label, route and every ancestor name; one row per href. */
+  const searching = search.trim().length > 0;
+  const searchResults = useMemo(
+    () => (searching ? searchNav(visibleNav, search) : []),
+    [searching, search, visibleNav]
+  );
+  const goResult = (href) => {
+    setSearch('');
+    router.push(href);
+    onCloseMobile?.();
+  };
 
   /* Which row's flyout is showing on the mini rail, and where to put it:
      { i, top, left, pad }. Null when nothing is hovered. */
@@ -609,9 +626,61 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
         )}
       </div>
 
+      {/* ---------------------------------------------------- search --- */}
+      {!collapsed && (
+        <div className="sb-search">
+          <LuSearch size={15} className="sb-search-ico" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
+            placeholder="Search menus and pages..."
+            aria-label="Search menus and pages"
+            className="sb-search-input"
+          />
+          {searching && (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label="Clear search"
+              className="sb-search-clear"
+            >
+              <LuX size={13} strokeWidth={2.4} />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* --------------------------------------------------------- nav --- */}
       <nav className="sb-nav flex-1 overflow-y-auto" onScroll={hideFlyout}>
-        {!navReady && (
+        {searching && (
+          <div className="px-2 pb-4 pt-1">
+            {searchResults.length === 0 && (
+              <div className="px-3 py-2.5 text-[12.5px] text-white/45">
+                No matching menus found
+              </div>
+            )}
+            {searchResults.map((r) => (
+              <button
+                key={r.href}
+                type="button"
+                onClick={() => goResult(r.href)}
+                className="sb-item sb-search-result w-full text-left"
+              >
+                <span className="min-w-0 flex-1">
+                  {r.path.length > 1 && (
+                    <span className="block truncate text-[11px] text-white/40">
+                      {r.path.slice(0, -1).join(' › ')}
+                    </span>
+                  )}
+                  <span className="block truncate">{r.label}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        {!searching && !navReady && (
           <div className="space-y-2.5 px-4 py-3" aria-label="Loading menu">
             {[0, 1, 2, 3, 4, 5].map((idx) => (
               <div key={idx} className="h-7 animate-pulse rounded bg-white/10" />
@@ -619,11 +688,11 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
           </div>
         )}
 
-        {navReady && dashboardIdx < 0 && (
+        {!searching && navReady && dashboardIdx < 0 && (
           <FrequentlyPagesNav collapsed={collapsed} onExpandRail={onToggle} />
         )}
 
-        {visibleNav.map((item, i) => {
+        {!searching && visibleNav.map((item, i) => {
           const children = item.children || [];
           const hasKids = Array.isArray(item.children) && children.length > 0;
           if (!hasKids && !item.href) return null;
