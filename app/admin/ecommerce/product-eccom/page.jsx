@@ -935,6 +935,28 @@ export default function ProductEccomPage() {
       ],
       columns: [
         {
+          k: 'barcodeImage',
+          t: 'Image',
+          f: 'image',
+          thClass: 'w-[1%] whitespace-nowrap text-center !px-1',
+          tdClass: 'w-[1%] whitespace-nowrap !p-1 align-middle',
+          value: (r) => r.barcodeImage || '',
+          render: (r) => (
+            <ProductImage
+              src={r.barcodeImage ? String(r.barcodeImage) : ''}
+              alt={String(r.displayName || r.barcode || '')}
+              size={44}
+              fit="contain"
+              onOpen={r.barcodeImage
+                ? () => setPreviewImage({
+                  src: String(r.barcodeImage),
+                  title: [r.barcode, r.displayName].filter(Boolean).join(' — ') || 'Product Image',
+                })
+                : undefined}
+            />
+          ),
+        },
+        {
           k: 'selectProduct',
           t: 'Select',
           thClass: 'w-[1%] whitespace-nowrap text-center !px-1.5',
@@ -956,28 +978,6 @@ export default function ProductEccomPage() {
                   return next;
                 });
               }}
-            />
-          ),
-        },
-        {
-          k: 'barcodeImage',
-          t: 'Images',
-          f: 'image',
-          thClass: 'w-[1%] whitespace-nowrap text-center !px-1',
-          tdClass: 'w-[1%] whitespace-nowrap !p-1 align-middle',
-          value: (r) => r.barcodeImage || '',
-          render: (r) => (
-            <ProductImage
-              src={r.barcodeImage ? String(r.barcodeImage) : ''}
-              alt={String(r.displayName || r.barcode || '')}
-              size={44}
-              fit="contain"
-              onOpen={r.barcodeImage
-                ? () => setPreviewImage({
-                  src: String(r.barcodeImage),
-                  title: [r.barcode, r.displayName].filter(Boolean).join(' — ') || 'Product Image',
-                })
-                : undefined}
             />
           ),
         },

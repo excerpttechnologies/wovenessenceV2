@@ -744,6 +744,10 @@ export const REPORT = {
     title: 'Stock',
     totalsRow: true,
     columns: [
+      /* First column: the printed barcode thumbnail (barcodeLabel.imageUrl,
+         falling back to the item image). Moved from the end so the picture
+         leads the row. */
+      { k: 'imageUrl', t: 'Image', f: 'image', fallback: 'itemImageUrl' },
       { k: 'groupName', t: 'Group Name' },
       { k: 'itemName', t: 'Item Name', modal: 'item' },
       { k: 'supplierCode', t: 'Supplier Code', linkStyle: true },
@@ -772,10 +776,6 @@ export const REPORT = {
       { k: 'wsp', t: 'WSP', f: 'amount' },
       { k: 'ecom', t: 'E COM', f: 'amount' },
       { k: 'uom', t: 'UOM' },
-      /* not part of the reference workbook - added after E COM/UOM so the
-         printed barcode thumbnail (barcodeLabel.imageUrl) shows alongside
-         the rest of the label's own data */
-      { k: 'imageUrl', t: 'Image', f: 'image', fallback: 'itemImageUrl' },
     ],
   }],
 };
