@@ -3434,7 +3434,6 @@ import { Agent, Supplier } from '@/lib/contacts';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { barcodeLocationFilter } from '@/lib/reports';
 import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
-import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 
 /* /api/product-eccom - list only, read-only (19-10-2026).
 
