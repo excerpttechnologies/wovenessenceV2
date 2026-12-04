@@ -382,7 +382,7 @@ export default function DcExcelImport() {
                     type="button"
                     className="btn btn-primary"
                     onClick={() => { setStep('preview'); loadPreview(1); }}
-                    disabled={busy || analysisSummary.validRows === 0}
+                    disabled={busy || ((analysisSummary.validRows || 0) === 0 && (analysisSummary.alreadyInDestRows || 0) === 0)}
                   >
                     Preview <LuArrowRight size={14} />
                   </button>
@@ -598,9 +598,10 @@ export default function DcExcelImport() {
           {/* Step 4: Analysis Results */}
           {step === 'analyse' && analysis && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 <Stat label="Total Rows" value={num(analysisSummary.totalRows)} />
                 <Stat label="Valid Rows" value={num(analysisSummary.validRows)} tone="text-okgreen" />
+                <Stat label="Already in Dest" value={num(analysisSummary.alreadyInDestRows)} tone="text-[#0369a1]" />
                 <Stat label="Invalid Rows" value={num(analysisSummary.invalidRows)} tone="text-danger" />
                 <Stat label="Duplicate Rows" value={num(analysisSummary.duplicateRows)} tone="text-[#9a6400]" />
               </div>
@@ -627,9 +628,12 @@ export default function DcExcelImport() {
                             <td className="px-3 py-2">
                               <span className={
                                 'inline-block rounded px-2 py-0.5 text-[11px] font-semibold ' +
-                                (data.status === 'valid' ? 'bg-okgreenbg text-okgreen' : 'bg-[#fdecec] text-danger')
+                                (data.status === 'valid' ? 'bg-okgreenbg text-okgreen' :
+                                 data.status === 'already_in_dest' ? 'bg-[#e0f2fe] text-[#0369a1]' :
+                                 data.status === 'partial' ? 'bg-[#fff4df] text-[#9a6400]' :
+                                 'bg-[#fdecec] text-danger')
                               }>
-                                {data.status}
+                                {data.status === 'already_in_dest' ? 'Already in destination' : data.status}
                               </span>
                             </td>
                           </tr>
@@ -656,6 +660,11 @@ export default function DcExcelImport() {
           {/* Step 5: Preview */}
           {step === 'preview' && (
             <div className="space-y-4">
+              {(analysisSummary.validRows || 0) === 0 && (analysisSummary.alreadyInDestRows || 0) > 0 && (
+                <div className="rounded-lg border border-[#7dd3fc] bg-[#f0f9ff] px-3 py-2 text-[12px] text-[#0369a1]">
+                  All matching rows already exist at the destination with the same quantity. Nothing new needs to be transferred.
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <div className="text-[13px] text-inkmuted">
                   Showing {preview.rows.length} of {num(preview.total)} rows
@@ -692,6 +701,7 @@ export default function DcExcelImport() {
                       <th className="px-2 py-2 text-left">Item Name</th>
                       <th className="px-2 py-2 text-left">UOM</th>
                       <th className="px-2 py-2 text-right">Available</th>
+                      <th className="px-2 py-2 text-right">Dest Qty</th>
                       <th className="px-2 py-2 text-right">Excel Qty</th>
                       <th className="px-2 py-2 text-right">Transfer Qty</th>
                       <th className="px-2 py-2 text-right">Balance</th>
@@ -702,7 +712,9 @@ export default function DcExcelImport() {
                     {preview.rows.map((row) => (
                       <tr key={row.rowNumber} className={
                         'border-b border-line/60 ' +
-                        (row.status === 'error' ? 'bg-[#fdecec]' : row.status === 'warning' ? 'bg-[#fffbeb]' : '')
+                        (row.status === 'error' ? 'bg-[#fdecec]' :
+                         row.status === 'already_in_dest' ? 'bg-[#f0f9ff]' :
+                         row.status === 'warning' ? 'bg-[#fffbeb]' : '')
                       }>
                         <td className="px-2 py-1.5">{row.rowNumber}</td>
                         <td className="px-2 py-1.5 font-mono">{row.barcode}</td>
@@ -712,17 +724,22 @@ export default function DcExcelImport() {
                         <td className="px-2 py-1.5">{row.itemName}</td>
                         <td className="px-2 py-1.5">{row.uom}</td>
                         <td className="px-2 py-1.5 text-right">{num(row.availableQty)}</td>
+                        <td className="px-2 py-1.5 text-right">{num(row.destAvailableQty)}</td>
                         <td className="px-2 py-1.5 text-right">{num(row.excelQty)}</td>
                         <td className="px-2 py-1.5 text-right font-medium">{num(row.transferQty)}</td>
                         <td className="px-2 py-1.5 text-right">{num(row.balanceQty)}</td>
                         <td className="px-2 py-1.5">
-                          <span className={
-                            'inline-block rounded px-2 py-0.5 text-[11px] font-semibold ' +
-                            (row.status === 'valid' ? 'bg-okgreenbg text-okgreen' :
-                             row.status === 'warning' ? 'bg-[#fff4df] text-[#9a6400]' :
-                             'bg-[#fdecec] text-danger')
-                          }>
-                            {row.status}
+                          <span
+                            title={row.note || row.error || ''}
+                            className={
+                              'inline-block rounded px-2 py-0.5 text-[11px] font-semibold ' +
+                              (row.status === 'valid' ? 'bg-okgreenbg text-okgreen' :
+                               row.status === 'already_in_dest' ? 'bg-[#e0f2fe] text-[#0369a1]' :
+                               row.status === 'warning' ? 'bg-[#fff4df] text-[#9a6400]' :
+                               'bg-[#fdecec] text-danger')
+                            }
+                          >
+                            {row.status === 'already_in_dest' ? 'Already in destination' : row.status}
                           </span>
                         </td>
                       </tr>

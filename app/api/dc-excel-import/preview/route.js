@@ -49,7 +49,9 @@ export async function POST(req) {
   if (!scope.ok) return scopeErrorResponse(scope);
 
   const rows = sessionData.analysis.rows || [];
-  const validRows = rows.filter(r => r.status === 'valid' || r.status === 'warning');
+  const validRows = rows.filter(
+    (r) => r.status === 'valid' || r.status === 'warning' || r.status === 'already_in_dest'
+  );
   const total = validRows.length;
   const pages = Math.ceil(total / pageSize);
   const start = (page - 1) * pageSize;
@@ -65,11 +67,13 @@ export async function POST(req) {
     itemName: row.itemName || '',
     uom: row.uom || '',
     availableQty: num(row.availableQty),
+    destAvailableQty: num(row.destAvailableQty),
     excelQty: num(row.qty),
-    transferQty: num(row.transferQty || row.qty),
-    balanceQty: num(row.balanceQty || (row.availableQty - row.qty)),
+    transferQty: row.status === 'already_in_dest' ? 0 : num(row.transferQty || row.qty),
+    balanceQty: row.status === 'already_in_dest' ? 0 : num(row.balanceQty || (row.availableQty - row.qty)),
     status: row.status,
     error: row.error || '',
+    note: row.note || '',
   }));
 
   return json({
