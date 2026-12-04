@@ -126,7 +126,9 @@ export async function authorizedReportRequest(session, sp, opts = {}) {
 }
 
 export async function customerInBusiness(customerId, businessId) {
-  return Customer.findOne({ _id: customerId, businessId })
+  /* contacts are shared across branches - the customer need only exist;
+     the report's own invoice query keeps the business scope */
+  return Customer.findOne({ _id: customerId })
     .select('_id businessName shortName contactId prefix firstName middleName lastName billingMobile billingState gstNo')
     .lean();
 }

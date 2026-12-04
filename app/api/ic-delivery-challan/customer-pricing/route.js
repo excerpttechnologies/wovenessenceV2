@@ -54,7 +54,8 @@ export async function GET(req) {
 
   // List B2B Interstore / Profit Sharing customers for optional manual override/selection
   const custFilter = { contactKind: 'Customer' };
-  if (fromBusinessId) custFilter.businessId = fromBusinessId;
+  /* customers are shared across branches - do not narrow to the source
+     business or a customer created elsewhere would never resolve */
 
   const allTypes = await ContactType.find({ contactType: 'Customer' }).select('_id name').lean();
   const typeMap = new Map(allTypes.map((t) => [String(t._id), String(t.name || '').trim()]));

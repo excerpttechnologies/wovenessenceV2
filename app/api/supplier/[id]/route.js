@@ -86,7 +86,7 @@ export async function PUT(req, { params }) {
   if (!doc.contactId) delete doc.contactId;
 
   /* _id excluded: a supplier's own GST number is never its own duplicate */
-  const conflict = await findSupplierGstConflict({ gstNo: doc.gstNo, businessId, excludeId: id });
+  const conflict = await findSupplierGstConflict({ gstNo: doc.gstNo, excludeId: id });
   if (conflict) return gstConflictResponse(conflict);
 
   let updated;
@@ -95,7 +95,7 @@ export async function PUT(req, { params }) {
   } catch (err) {
     /* another save claimed the number between the check and this write */
     if (isSupplierGstKeyError(err)) {
-      return gstConflictResponse(await findSupplierGstConflict({ gstNo: doc.gstNo, businessId, excludeId: id }));
+      return gstConflictResponse(await findSupplierGstConflict({ gstNo: doc.gstNo, excludeId: id }));
     }
     throw err;
   }

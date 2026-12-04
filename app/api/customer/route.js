@@ -135,6 +135,7 @@ import { ROLES } from '@/models/User';
 import { nextContactId } from '@/lib/contactId';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { globalContactBusinessFilter } from '@/lib/contacts';
 import { sortedPage } from '@/lib/listSort';
 import { validateCustomerLoyaltySettings } from '@/lib/loyalty';
 
@@ -192,7 +193,10 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const filter = {};
-  if (scope.businessFilter) filter.businessId = scope.businessFilter;
+  /* contacts are shared across branches - list every business the account
+     may access, not just the one selected in the top bar */
+  const contactBiz = globalContactBusinessFilter(scope.access);
+  if (contactBiz) filter.businessId = contactBiz;
   /* pinned server-side so the discriminator can't be spoofed */
   filter.contactKind = 'Customer';
 

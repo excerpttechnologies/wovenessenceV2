@@ -473,7 +473,9 @@ export async function GET(request) {
   const [firstDates, customers, locations, businesses] = await Promise.all([
     firstPurchaseDates({ ...baseScope, customerRefs }),
     customerIds.length
-      ? Customer.find({ businessId: { $in: businessIds }, _id: { $in: customerIds } })
+      /* customers are shared across branches - resolve by id alone; the
+         report rows already carry the business they belong to */
+      ? Customer.find({ _id: { $in: customerIds } })
         .select('_id businessId businessName prefix firstName middleName lastName')
         .lean()
       : [],

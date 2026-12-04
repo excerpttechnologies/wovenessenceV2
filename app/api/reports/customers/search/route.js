@@ -1,5 +1,5 @@
 import dbConnect from '@/lib/db';
-import { Customer } from '@/lib/contacts';
+import { Customer, globalContactBusinessFilter } from '@/lib/contacts';
 import { isValidObjectId } from 'mongoose';
 import { requireSession } from '@/lib/session';
 import { json } from '@/lib/reports';
@@ -41,7 +41,9 @@ export async function GET(req) {
   try {
     const expression = { $regex: escapeRegex(q), $options: 'i' };
     const rows = await Customer.find({
-      businessId: business,
+      /* customers are shared across branches - search every accessible
+         business, not only the selected one */
+      ...(globalContactBusinessFilter(scope.access) ? { businessId: globalContactBusinessFilter(scope.access) } : {}),
       contactKind: 'Customer',
       $or: [
         { businessName: expression },

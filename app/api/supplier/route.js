@@ -1,6 +1,6 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
-import { Supplier } from '@/lib/contacts';
+import { Supplier, globalContactBusinessFilter } from '@/lib/contacts';
 import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { validate, escapeRegex } from '@/lib/validate';
@@ -76,7 +76,7 @@ export async function GET(req) {
     }
     if (gate) return json({ error: gate.message, code: gate.code }, 403);
 
-    const conflict = await findSupplierGstConflict({ gstNo, businessId, excludeId });
+    const conflict = await findSupplierGstConflict({ gstNo, excludeId });
     return json({ valid: true, gstNo, exists: Boolean(conflict), supplier: supplierSummary(conflict) });
   }
 
@@ -91,7 +91,10 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const filter = {};
-  if (scope.businessFilter) filter.businessId = scope.businessFilter;
+  /* contacts are shared across branches - list every business the account
+     may access, not just the one selected in the top bar */
+  const contactBiz = globalContactBusinessFilter(scope.access);
+  if (contactBiz) filter.businessId = contactBiz;
   /* pinned server-side so the discriminator can't be spoofed */
   filter.contactKind = 'Supplier';
 
@@ -154,7 +157,7 @@ export async function POST(req) {
   doc.contactKind = 'Supplier';
   /* Checked here even though the form checked on blur: the form's answer can
      be seconds old, and a request need not come from the form at all. */
-  const conflict = await findSupplierGstConflict({ gstNo: doc.gstNo, businessId: doc.businessId });
+  const conflict = await findSupplierGstConflict({ gstNo: doc.gstNo });
   if (conflict) return gstConflictResponse(conflict);
   doc.contactId = await nextContactId(ContactType, doc.typeId);
 
@@ -165,7 +168,7 @@ export async function POST(req) {
     /* two saves of the same new GSTIN at the same instant both pass the check
        above; the unique index lets one through and refuses the other */
     if (isSupplierGstKeyError(err)) {
-      return gstConflictResponse(await findSupplierGstConflict({ gstNo: doc.gstNo, businessId: doc.businessId }));
+      return gstConflictResponse(await findSupplierGstConflict({ gstNo: doc.gstNo }));
     }
     throw err;
   }

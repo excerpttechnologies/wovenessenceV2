@@ -111,10 +111,11 @@ export async function POST(req) {
     });
     if (custDenied) return json({ error: custDenied.message, code: custDenied.code }, 403);
     if (data.customerId && isValidObjectId(data.customerId)) {
+      /* customers are shared across branches - any Customer-kind contact is
+         usable here regardless of which business created it */
       const validCustomer = await Customer.findOne({
         _id: data.customerId,
         contactKind: 'Customer',
-        ...(targetBusinessId ? { businessId: targetBusinessId } : {}),
       }).select('_id').lean();
       if (!validCustomer) {
         return json({ error: 'Selected customer does not belong to this business.', code: 'INVALID_CUSTOMER' }, 422);

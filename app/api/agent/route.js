@@ -1,6 +1,6 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
-import { Agent } from '@/lib/contacts';
+import { Agent, globalContactBusinessFilter } from '@/lib/contacts';
 import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { validate, escapeRegex } from '@/lib/validate';
@@ -47,7 +47,10 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const filter = {};
-  if (scope.businessFilter) filter.businessId = scope.businessFilter;
+  /* contacts are shared across branches - list every business the account
+     may access, not just the one selected in the top bar */
+  const contactBiz = globalContactBusinessFilter(scope.access);
+  if (contactBiz) filter.businessId = contactBiz;
   /* pinned server-side so the discriminator can't be spoofed */
   filter.contactKind = 'Agent';
 

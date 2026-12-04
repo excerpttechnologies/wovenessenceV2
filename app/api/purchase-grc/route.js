@@ -334,9 +334,8 @@ export async function POST(req) {
   if (supplier.contactKind !== 'Supplier') {
     return json({ errors: { supplierId: 'That contact is not a vendor.' } }, 422);
   }
-  if (doc.businessId && supplier.businessId && String(supplier.businessId) !== String(doc.businessId)) {
-    return json({ errors: { supplierId: 'That vendor belongs to a different business.' } }, 422);
-  }
+  /* suppliers are shared across branches - the vendor need only exist and
+     be a Supplier; which business created it no longer matters */
 
   const delivery = await Delivery.findById(doc.lrTransactionId)
     .select('supplierId transactionNo invPmNumber businessId freightAmount document').lean();

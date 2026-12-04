@@ -5727,6 +5727,7 @@ import {
   TAX_LOOKUP_SCREENS,
 } from '@/lib/screenPermission';
 import { MASTER_STOCK_OPTION_REF_PERM, hasMasterStockPerm } from '@/lib/masterStockPermissions';
+import { globalContactBusinessFilter } from '@/lib/contacts';
 
 const TRANSFER_DEST_SCREENS = [
   SCREENS.TRANSFER_PACKET,
@@ -6240,11 +6241,14 @@ export async function GET(req) {
       contactKind: 'Supplier',
       contactId: { $nin: ['', null] },
     };
-    const business = sp.get('business');
-    if (business && isValidObjectId(business)) filter.businessId = business;
+    /* supplier codes are shared across branches like the suppliers
+       themselves - resolve across every accessible business */
+    const contactBiz = globalContactBusinessFilter(access);
+    if (contactBiz) filter.businessId = contactBiz;
     const grcNo = (sp.get('grcNo') || '').trim();
     if (grcNo) {
       const grcFilter = { grcNumber: grcNo };
+      const business = sp.get('business');
       if (business && isValidObjectId(business)) grcFilter.businessId = business;
       const location = sp.get('location');
       if (location && isValidObjectId(location)) grcFilter.locationId = location;
@@ -6310,7 +6314,9 @@ export async function GET(req) {
         ? await Supplier.distinct('_id', {
           contactKind: 'Supplier',
           $or: or,
-          ...(business && isValidObjectId(business) ? { businessId: business } : {}),
+          /* codes are global - resolve the picked code whatever branch the
+             supplier was created under; the GRC filter itself stays
+             business-scoped */
         })
         : [];
       filter.supplierId = { $in: supplierIds };
@@ -6334,12 +6340,21 @@ export async function GET(req) {
  
   const filter = {};
   if (entry.scoped !== false) {
-    const b = sp.get('business');
-    if (b && isValidObjectId(b)) filter.businessId = b;
-    else if (access.isRestricted && !forTransferDestination) {
-      filter.businessId = access.allowedBusinessIds.length === 1
-        ? access.allowedBusinessIds[0]
-        : { $in: access.allowedBusinessIds };
+    /* supplier / customer / agent are shared master data: the picker offers
+       every contact across the branches the account may access, not only
+       the business selected in the top bar. Other refs keep per-business
+       scoping. */
+    if (['Supplier', 'Customer', 'Agent'].includes(entry.kind)) {
+      const contactBiz = globalContactBusinessFilter(access);
+      if (contactBiz) filter.businessId = contactBiz;
+    } else {
+      const b = sp.get('business');
+      if (b && isValidObjectId(b)) filter.businessId = b;
+      else if (access.isRestricted && !forTransferDestination) {
+        filter.businessId = access.allowedBusinessIds.length === 1
+          ? access.allowedBusinessIds[0]
+          : { $in: access.allowedBusinessIds };
+      }
     }
   }
   if (ref === 'business' && access.isRestricted) {
