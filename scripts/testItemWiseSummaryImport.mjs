@@ -517,4 +517,34 @@ test('IN_TRANSIT barcodes are ignored during create and do not mask active stock
   assert.equal(updateMode.detail[0].existingId, 'bc-active');
 });
 
+test('a typed barcode already IN_STOCK at JNR does not block creating stock at Warehouse', () => {
+  const twoLocations = buildMasterLookup({
+    locations: [
+      { _id: 'loc-jnr', name: 'Temple Fabric JNR' },
+      { _id: 'loc-wh', name: 'Temple Fabrics Warehouse' },
+    ],
+    groups: [{ _id: 'g1', name: 'Sarees', parentId: null }],
+    suppliers: [{ _id: 'sup1', contactId: 'SUP001', businessName: 'Supplier One' }],
+    items: [{ _id: 'item1', itemCode: 'ITM001', name: 'Silk Saree', uomId: 'uom1', hsnId: 'hsn1', subGroupId: 'g1' }],
+    uoms: [{ _id: 'uom1', name: 'Pieces', shortName: 'PC' }],
+    hsns: [{ _id: 'hsn1', code: '5007' }],
+  });
+  const existing = {
+    byBarcode: new Map([['50004', [{
+      id: 'bc-jnr', barcodeNo: '50004', itemCode: 'ITM001', locationId: 'loc-jnr',
+      locationName: 'Temple Fabric JNR', qtyNum: 1, status: 'IN_STOCK', customFields: {}, openingQty: 1,
+    }]]]),
+    byItemCode: new Map(),
+  };
+  const parsed = readWorkbook(canonicalWorkbook([
+    rowFor({ barcode: '50004', locationName: 'Temple Fabrics Warehouse', openQty: 6, closeQty: 6 }),
+  ]));
+  const analysis = analyzeParsedWorkbook({
+    parsed, lookup: twoLocations, existing, strategy: STRATEGIES.CREATE,
+  });
+  assert.equal(analysis.detail[0].action, 'create');
+  assert.equal(analysis.detail[0].status, ROW_STATUS.READY);
+  assert.equal(analysis.detail[0].qty, 6);
+});
+
 console.log(`\n${passed} tests passed${process.exitCode ? ' (with failures above)' : ''}.`);
