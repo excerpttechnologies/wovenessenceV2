@@ -84,7 +84,8 @@ export default function DcExcelImport() {
   const [columnMapping, setColumnMapping] = useState({});
 
   // Preview state
-  const [preview, setPreview] = useState({ rows: [], page: 1, pages: 1, total: 0 });
+  const [previewFilter, setPreviewFilter] = useState('all');
+  const [preview, setPreview] = useState({ rows: [], page: 1, pages: 1, total: 0, counts: {} });
   const [confirmed, setConfirmed] = useState(false);
 
   // Result state
@@ -167,7 +168,8 @@ export default function DcExcelImport() {
     setProgress(null);
     setAnalysis(null);
     setColumnMapping({});
-    setPreview({ rows: [], page: 1, pages: 1, total: 0 });
+    setPreviewFilter('all');
+    setPreview({ rows: [], page: 1, pages: 1, total: 0, counts: {} });
     setConfirmed(false);
     setResult(null);
   }
@@ -240,11 +242,12 @@ export default function DcExcelImport() {
     }
   }
 
-  async function loadPreview(page = 1) {
+  async function loadPreview(page = 1, nextFilter = previewFilter) {
     if (!analysis?.token) return;
 
     setBusy(true);
     setError('');
+    setPreviewFilter(nextFilter);
 
     try {
       const response = await fetch('/api/dc-excel-import/preview', {
@@ -252,6 +255,7 @@ export default function DcExcelImport() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           token: analysis.token,
+          filter: nextFilter,
           page,
           pageSize: 50,
         }),
@@ -265,6 +269,7 @@ export default function DcExcelImport() {
         page: data.page || 1,
         pages: data.pages || 1,
         total: data.total || 0,
+        counts: data.counts || {},
       });
     } catch (e) {
       setError(e.message);
@@ -317,6 +322,14 @@ export default function DcExcelImport() {
 
   const analysisSummary = analysis?.summary || {};
   const patternSummary = analysis?.patternSummary || {};
+  const invalidBreakdown = analysis?.invalidBreakdown || [];
+  const previewCounts = preview.counts || {};
+
+  function defaultPreviewFilter() {
+    if ((analysisSummary.validRows || 0) === 0 && (analysisSummary.invalidRows || 0) > 0) return 'invalid';
+    if ((analysisSummary.validRows || 0) === 0 && (analysisSummary.alreadyInDestRows || 0) > 0) return 'already_in_dest';
+    return 'all';
+  }
 
   return (
     <>
@@ -378,11 +391,23 @@ export default function DcExcelImport() {
                   <button type="button" className="btn" onClick={runAnalysis} disabled={busy || !file}>
                     <LuRefreshCw size={14} /> Re-analyse
                   </button>
+                  {analysis?.token && (analysisSummary.invalidRows || 0) > 0 && (
+                    <a
+                      className="btn"
+                      href={`/api/dc-excel-import/error-report?token=${encodeURIComponent(analysis.token)}&filter=invalid`}
+                    >
+                      <LuDownload size={14} /> Not-Importing Report
+                    </a>
+                  )}
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => { setStep('preview'); loadPreview(1); }}
-                    disabled={busy || ((analysisSummary.validRows || 0) === 0 && (analysisSummary.alreadyInDestRows || 0) === 0)}
+                    onClick={() => {
+                      const nextFilter = defaultPreviewFilter();
+                      setStep('preview');
+                      loadPreview(1, nextFilter);
+                    }}
+                    disabled={busy || (analysisSummary.totalRows || 0) === 0}
                   >
                     Preview <LuArrowRight size={14} />
                   </button>
@@ -393,6 +418,14 @@ export default function DcExcelImport() {
                   <button type="button" className="btn" onClick={() => setStep('analyse')} disabled={busy}>
                     <LuArrowLeft size={14} /> Back
                   </button>
+                  {analysis?.token && (
+                    <a
+                      className="btn"
+                      href={`/api/dc-excel-import/error-report?token=${encodeURIComponent(analysis.token)}&filter=${encodeURIComponent(previewFilter)}`}
+                    >
+                      <LuDownload size={14} /> Validation Report
+                    </a>
+                  )}
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -602,9 +635,39 @@ export default function DcExcelImport() {
                 <Stat label="Total Rows" value={num(analysisSummary.totalRows)} />
                 <Stat label="Valid Rows" value={num(analysisSummary.validRows)} tone="text-okgreen" />
                 <Stat label="Already in Dest" value={num(analysisSummary.alreadyInDestRows)} tone="text-[#0369a1]" />
-                <Stat label="Invalid Rows" value={num(analysisSummary.invalidRows)} tone="text-danger" />
+                <Stat label="Invalid / Not Importing" value={num(analysisSummary.invalidRows)} tone="text-danger" />
                 <Stat label="Duplicate Rows" value={num(analysisSummary.duplicateRows)} tone="text-[#9a6400]" />
               </div>
+
+              {(analysisSummary.invalidRows || 0) > 0 && (
+                <div className="rounded-lg border border-[#f0b4b4] bg-[#fff7f7] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[13px] font-semibold text-danger">
+                      {num(analysisSummary.invalidRows)} barcode row{analysisSummary.invalidRows === 1 ? '' : 's'} will NOT be imported in this DC
+                    </div>
+                    <button
+                      type="button"
+                      className="btn h-7 px-2.5 text-[12px]"
+                      onClick={() => {
+                        setStep('preview');
+                        loadPreview(1, 'invalid');
+                      }}
+                    >
+                      Preview Invalid Rows →
+                    </button>
+                  </div>
+                  {invalidBreakdown.length > 0 && (
+                    <ul className="space-y-1 text-[12px] text-ink">
+                      {invalidBreakdown.map((item) => (
+                        <li key={item.code} className="flex items-center justify-between gap-4 border-t border-[#f0b4b4]/40 pt-1">
+                          <span>{item.label}</span>
+                          <span className="font-mono font-semibold text-danger">{num(item.count)} rows</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
 
               {patternSummary && Object.keys(patternSummary).length > 0 && (
                 <div className="rounded-lg border border-line">
@@ -659,29 +722,54 @@ export default function DcExcelImport() {
 
           {/* Step 5: Preview */}
           {step === 'preview' && (
-            <div className="space-y-4">
-              {(analysisSummary.validRows || 0) === 0 && (analysisSummary.alreadyInDestRows || 0) > 0 && (
+            <div className="space-y-3">
+              {(analysisSummary.invalidRows || 0) > 0 && (
+                <div className="rounded-lg border border-[#f0b4b4] bg-[#fff7f7] px-3 py-2 text-[12px] font-semibold text-danger">
+                  {num(analysisSummary.invalidRows)} barcode row{analysisSummary.invalidRows === 1 ? '' : 's'} are NOT importing in this DC. See exact reasons below or download the Validation Report.
+                </div>
+              )}
+              {(analysisSummary.validRows || 0) === 0 && (analysisSummary.alreadyInDestRows || 0) > 0 && (analysisSummary.invalidRows || 0) === 0 && (
                 <div className="rounded-lg border border-[#7dd3fc] bg-[#f0f9ff] px-3 py-2 text-[12px] text-[#0369a1]">
                   All matching rows already exist at the destination with the same quantity. Nothing new needs to be transferred.
                 </div>
               )}
-              <div className="flex items-center justify-between">
-                <div className="text-[13px] text-inkmuted">
-                  Showing {preview.rows.length} of {num(preview.total)} rows
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { key: 'all', label: 'All', count: previewCounts.all ?? analysisSummary.totalRows },
+                    { key: 'valid', label: 'Valid', count: previewCounts.valid ?? analysisSummary.validRows },
+                    { key: 'already_in_dest', label: 'Already in Dest', count: previewCounts.already_in_dest ?? analysisSummary.alreadyInDestRows },
+                    { key: 'invalid', label: 'Not Importing', count: previewCounts.invalid ?? analysisSummary.invalidRows },
+                    { key: 'duplicate', label: 'Duplicate', count: previewCounts.duplicate ?? analysisSummary.duplicateRows },
+                  ].map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      className={'btn h-8 px-2.5 text-[12px] ' + (previewFilter === tab.key ? 'btn-dark' : '')}
+                      onClick={() => loadPreview(1, tab.key)}
+                      disabled={busy}
+                    >
+                      {tab.label} ({num(tab.count)})
+                    </button>
+                  ))}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[12px] text-inkmuted">
+                    Page {preview.page} / {Math.max(1, preview.pages)} · Showing {preview.rows.length} of {num(preview.total)}
+                  </span>
                   <button
                     type="button"
-                    className="btn"
-                    onClick={() => loadPreview(preview.page - 1)}
+                    className="btn h-8 px-2.5 text-[12px]"
+                    onClick={() => loadPreview(preview.page - 1, previewFilter)}
                     disabled={busy || preview.page <= 1}
                   >
                     Previous
                   </button>
                   <button
                     type="button"
-                    className="btn"
-                    onClick={() => loadPreview(preview.page + 1)}
+                    className="btn h-8 px-2.5 text-[12px]"
+                    onClick={() => loadPreview(preview.page + 1, previewFilter)}
                     disabled={busy || preview.page >= preview.pages}
                   >
                     Next
@@ -689,23 +777,20 @@ export default function DcExcelImport() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-line">
+              <div className="max-h-[46vh] overflow-auto rounded-lg border border-line">
                 <table className="w-full text-[12px]">
-                  <thead>
-                    <tr className="border-b border-line bg-[#f7f9fc]">
+                  <thead className="sticky top-0 bg-[#f7f9fc]">
+                    <tr className="border-b border-line">
                       <th className="px-2 py-2 text-left">Row</th>
+                      <th className="px-2 py-2 text-left">Status</th>
                       <th className="px-2 py-2 text-left">Barcode</th>
-                      <th className="px-2 py-2 text-left">Pattern</th>
-                      <th className="px-2 py-2 text-left">Type</th>
-                      <th className="px-2 py-2 text-left">Item Code</th>
-                      <th className="px-2 py-2 text-left">Item Name</th>
+                      <th className="px-2 py-2 text-left">Item</th>
                       <th className="px-2 py-2 text-left">UOM</th>
-                      <th className="px-2 py-2 text-right">Available</th>
+                      <th className="px-2 py-2 text-right">Source Avail</th>
                       <th className="px-2 py-2 text-right">Dest Qty</th>
                       <th className="px-2 py-2 text-right">Excel Qty</th>
                       <th className="px-2 py-2 text-right">Transfer Qty</th>
-                      <th className="px-2 py-2 text-right">Balance</th>
-                      <th className="px-2 py-2 text-left">Status</th>
+                      <th className="px-2 py-2 text-left">Exact Reason / Note</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -717,20 +802,8 @@ export default function DcExcelImport() {
                          row.status === 'warning' ? 'bg-[#fffbeb]' : '')
                       }>
                         <td className="px-2 py-1.5">{row.rowNumber}</td>
-                        <td className="px-2 py-1.5 font-mono">{row.barcode}</td>
-                        <td className="px-2 py-1.5">{row.pattern}</td>
-                        <td className="px-2 py-1.5">{row.barcodeType}</td>
-                        <td className="px-2 py-1.5">{row.itemCode}</td>
-                        <td className="px-2 py-1.5">{row.itemName}</td>
-                        <td className="px-2 py-1.5">{row.uom}</td>
-                        <td className="px-2 py-1.5 text-right">{num(row.availableQty)}</td>
-                        <td className="px-2 py-1.5 text-right">{num(row.destAvailableQty)}</td>
-                        <td className="px-2 py-1.5 text-right">{num(row.excelQty)}</td>
-                        <td className="px-2 py-1.5 text-right font-medium">{num(row.transferQty)}</td>
-                        <td className="px-2 py-1.5 text-right">{num(row.balanceQty)}</td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-2 py-1.5 whitespace-nowrap">
                           <span
-                            title={row.note || row.error || ''}
                             className={
                               'inline-block rounded px-2 py-0.5 text-[11px] font-semibold ' +
                               (row.status === 'valid' ? 'bg-okgreenbg text-okgreen' :
@@ -739,11 +812,37 @@ export default function DcExcelImport() {
                                'bg-[#fdecec] text-danger')
                             }
                           >
-                            {row.status === 'already_in_dest' ? 'Already in destination' : row.status}
+                            {row.status === 'already_in_dest'
+                              ? 'Already in dest'
+                              : row.status === 'error'
+                                ? 'Not Importing'
+                                : row.status === 'warning'
+                                  ? 'Duplicate'
+                                  : 'Valid'}
                           </span>
+                        </td>
+                        <td className="px-2 py-1.5 font-mono">{row.barcode}</td>
+                        <td className="px-2 py-1.5">
+                          {row.itemCode || '—'}
+                          {row.itemName ? <span className="text-inkmuted"> · {row.itemName}</span> : null}
+                        </td>
+                        <td className="px-2 py-1.5">{row.uom || '—'}</td>
+                        <td className="px-2 py-1.5 text-right">{num(row.availableQty)}</td>
+                        <td className="px-2 py-1.5 text-right">{num(row.destAvailableQty)}</td>
+                        <td className="px-2 py-1.5 text-right">{num(row.excelQty)}</td>
+                        <td className="px-2 py-1.5 text-right font-medium">{num(row.transferQty)}</td>
+                        <td className={'px-2 py-1.5 ' + (row.status === 'error' ? 'text-danger' : 'text-inkmuted')}>
+                          {row.error || row.note || 'Ready to transfer'}
                         </td>
                       </tr>
                     ))}
+                    {!preview.rows.length && (
+                      <tr>
+                        <td colSpan={10} className="px-3 py-6 text-center text-inkmuted">
+                          No rows in this filter.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>

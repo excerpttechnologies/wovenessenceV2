@@ -2,7 +2,7 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
-import { batchFindInStockBarcodes } from '@/lib/icBarcodeLookup';
+import { batchFindInStockBarcodes, batchFindNonStockBarcodes } from '@/lib/icBarcodeLookup';
 import { analyseDcRows } from '@/lib/dcExcelImportAnalyze';
 import * as XLSX from 'xlsx';
 import crypto from 'crypto';
@@ -20,6 +20,8 @@ const BARCODE_ANALYZE_PROJECTION = {
   barcodeNo: 1,
   barcodeGenerated: 1,
   oldBarcode: 1,
+  status: 1,
+  icChallanNo: 1,
   qtyNum: 1,
   qty: 1,
   itemCode: 1,
@@ -181,10 +183,21 @@ export async function POST(req) {
       }),
     ]);
 
+    const missingFromInStock = codes.filter((c) => !barcodeMap.has(c));
+    const sourceNonStockMap = missingFromInStock.length
+      ? await batchFindNonStockBarcodes({
+          codes: missingFromInStock,
+          businessId: sourceBusiness,
+          fields: ['barcodeNo', 'barcodeGenerated', 'oldBarcode'],
+          projection: BARCODE_ANALYZE_PROJECTION,
+        })
+      : new Map();
+
     const { analysis, uniqueBarcodes, batchCount } = analyseDcRows({
       excelData,
       barcodeMap,
       destBarcodeMap,
+      sourceNonStockMap,
       destLocation,
     });
 
@@ -224,6 +237,7 @@ export async function POST(req) {
         uniqueCount: uniqueBarcodes.size,
         batchCount,
       },
+      invalidBreakdown: Object.values(analysis.invalidBreakdown || {}),
       patternSummary: analysis.patterns,
       warnings: analysis.warnings,
       columnMapping: excelData.columnMapping,

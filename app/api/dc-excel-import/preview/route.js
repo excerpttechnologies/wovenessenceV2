@@ -16,7 +16,7 @@ export async function POST(req) {
   if (!session) return json({ error: 'Unauthorized' }, 401);
 
   const body = await req.json();
-  const { token, page = 1, pageSize = 50 } = body;
+  const { token, filter = 'all', page = 1, pageSize = 50 } = body;
 
   if (!token) return json({ error: 'Token is required' }, 400);
 
@@ -49,15 +49,29 @@ export async function POST(req) {
   if (!scope.ok) return scopeErrorResponse(scope);
 
   const rows = sessionData.analysis.rows || [];
-  const validRows = rows.filter(
-    (r) => r.status === 'valid' || r.status === 'warning' || r.status === 'already_in_dest'
-  );
-  const total = validRows.length;
-  const pages = Math.ceil(total / pageSize);
-  const start = (page - 1) * pageSize;
+  const counts = {
+    all: rows.length,
+    valid: rows.filter((r) => r.status === 'valid' || r.status === 'warning').length,
+    already_in_dest: rows.filter((r) => r.status === 'already_in_dest').length,
+    invalid: rows.filter((r) => r.status === 'error').length,
+    duplicate: rows.filter((r) => Boolean(r.isDuplicate)).length,
+  };
+
+  const filtered = rows.filter((r) => {
+    if (filter === 'valid') return r.status === 'valid' || r.status === 'warning';
+    if (filter === 'already_in_dest') return r.status === 'already_in_dest';
+    if (filter === 'invalid') return r.status === 'error';
+    if (filter === 'duplicate') return Boolean(r.isDuplicate);
+    return true;
+  });
+
+  const total = filtered.length;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(1, Number(page) || 1), pages);
+  const start = (safePage - 1) * pageSize;
   const end = start + pageSize;
 
-  const previewRows = validRows.slice(start, end).map(row => ({
+  const previewRows = filtered.slice(start, end).map(row => ({
     rowNumber: row.rowNumber,
     barcode: row.barcode,
     pattern: row.pattern,
@@ -69,18 +83,25 @@ export async function POST(req) {
     availableQty: num(row.availableQty),
     destAvailableQty: num(row.destAvailableQty),
     excelQty: num(row.qty),
-    transferQty: row.status === 'already_in_dest' ? 0 : num(row.transferQty || row.qty),
-    balanceQty: row.status === 'already_in_dest' ? 0 : num(row.balanceQty || (row.availableQty - row.qty)),
+    transferQty: row.status === 'valid' || row.status === 'warning' ? num(row.transferQty || row.qty) : 0,
+    balanceQty: row.status === 'valid' || row.status === 'warning'
+      ? num(row.balanceQty ?? (row.availableQty - row.qty))
+      : num(row.availableQty),
     status: row.status,
+    sourceStatus: row.sourceStatus || '',
+    reasonCode: row.reasonCode || '',
     error: row.error || '',
     note: row.note || '',
   }));
 
   return json({
     rows: previewRows,
-    page,
+    page: safePage,
     pages,
     total,
     pageSize,
+    filter,
+    counts,
+    invalidBreakdown: Object.values(sessionData.analysis.invalidBreakdown || {}),
   });
 }

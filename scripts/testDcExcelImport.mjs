@@ -163,7 +163,49 @@ test('available source stock still validates normally while mixed missing+dest r
   assert.equal(analysis.rows[0].status, 'valid');
   assert.equal(analysis.rows[1].status, 'already_in_dest');
   assert.equal(analysis.rows[2].status, 'error');
+  assert.equal(analysis.rows[2].reasonCode, 'not_found_at_source');
   assert.equal(analysis.patterns.simple.status, 'partial');
+});
+
+test('diagnoses exact invalid reasons: IN_TRANSIT, zero qty, insufficient qty, non-sellable status, and breakdown counts', () => {
+  const excelData = makeExcel([
+    { barcode: 'TR1', qty: 2 },
+    { barcode: 'Z1', qty: 1 },
+    { barcode: 'LOW1', qty: 6 },
+    { barcode: 'SOLD1', qty: 1 },
+    { barcode: 'ZEROEXCEL', qty: 0 },
+  ]);
+  const barcodeMap = new Map([
+    ['z1', [{ barcodeNo: 'Z1', qtyNum: 0, itemCode: 'ITM-Z' }]],
+    ['low1', [{ barcodeNo: 'LOW1', qtyNum: 1, itemCode: 'ITM-L' }]],
+  ]);
+  const sourceNonStockMap = new Map([
+    ['tr1', [{ barcodeNo: 'TR1', status: 'IN_TRANSIT', icChallanNo: 'DC/26-27/TF/1040', itemCode: 'ITM-TR' }]],
+    ['sold1', [{ barcodeNo: 'SOLD1', status: 'SOLD', itemCode: 'ITM-S' }]],
+  ]);
+
+  const { analysis } = analyseDcRows({
+    excelData,
+    barcodeMap,
+    sourceNonStockMap,
+  });
+
+  assert.equal(analysis.invalidRows, 5);
+  assert.equal(analysis.rows[0].reasonCode, 'in_transit_at_source');
+  assert.match(analysis.rows[0].error, /IN_TRANSIT.*DC\/26-27\/TF\/1040/i);
+  assert.equal(analysis.rows[1].reasonCode, 'zero_stock_at_source');
+  assert.match(analysis.rows[1].error, /0 quantity/i);
+  assert.equal(analysis.rows[2].reasonCode, 'insufficient_stock');
+  assert.match(analysis.rows[2].error, /available 1, requested 6/i);
+  assert.equal(analysis.rows[3].reasonCode, 'not_in_stock_status');
+  assert.match(analysis.rows[3].error, /SOLD/i);
+  assert.equal(analysis.rows[4].reasonCode, 'invalid_qty');
+
+  assert.equal(analysis.invalidBreakdown.in_transit_at_source.count, 1);
+  assert.equal(analysis.invalidBreakdown.zero_stock_at_source.count, 1);
+  assert.equal(analysis.invalidBreakdown.insufficient_stock.count, 1);
+  assert.equal(analysis.invalidBreakdown.not_in_stock_status.count, 1);
+  assert.equal(analysis.invalidBreakdown.invalid_qty.count, 1);
 });
 
 console.log(`\n${passed} tests passed${process.exitCode ? ' (with failures above)' : ''}.`);
