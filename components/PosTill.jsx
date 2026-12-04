@@ -415,8 +415,12 @@ export default function PosTill() {
      refuses anything else from this role. */
   const isCashier = user?.role === 'Cashier';
   const canReadSalesPerson = permsReady && can('/admin/staff-management/staff/salesperson', 'read');
-  const canReadCustomer = permsReady && can('/admin/contact/customer', 'read');
-  const canCreateCustomer = canReadCustomer && can('/admin/contact/customer', 'create');
+  /* Cashiers bill walk-in customers, so the customer picker and the Add
+     Customer dialog are part of the till for them even when the role has no
+     Customer-master permission - POST /api/customer still pins their type
+     to POS CUSTOMER server-side. */
+  const canReadCustomer = permsReady && (isCashier || can('/admin/contact/customer', 'read'));
+  const canCreateCustomer = canReadCustomer && (isCashier || can('/admin/contact/customer', 'create'));
   const canReadMasterStockReport = permsReady && can('/admin/report/master-stock-report', 'read');
   const canAdjustStock = permsReady && can('/admin/transaction/sell/pos', 'adjustStock');
   const initialBusiness = sp.get('business') || '';

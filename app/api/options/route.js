@@ -5806,13 +5806,16 @@ const TRANSPORT_PICKER_SCREENS = [
 
 const REF_GATES = {
   salesperson: { screens: [SCREENS.SALES_PERSON], actions: [PERM.READ], label: 'sales persons' },
-  customer: { screens: [SCREENS.CUSTOMER], actions: [PERM.READ], label: 'customers' },
+  /* POS is listed beside CUSTOMER so a Cashier - who has no Customer-master
+     permission by design - can still pick customers and customer contact
+     types on the till. Reads only; writes stay behind the real screens. */
+  customer: { screens: [SCREENS.CUSTOMER, SCREENS.POS], actions: [PERM.READ], label: 'customers' },
   supplier: { screens: SUPPLIER_PICKER_SCREENS, actions: [PERM.READ], label: 'suppliers' },
   'supplier-code': { screens: SUPPLIER_PICKER_SCREENS, actions: [PERM.READ], label: 'supplier codes' },
   agent: { screens: AGENT_PICKER_SCREENS, actions: [PERM.READ], label: 'agents' },
   'grc-number': { screens: GRC_PICKER_SCREENS, actions: [PERM.READ], label: 'GRC numbers' },
   'contact-type': { screens: [SCREENS.CONTACT_TYPE, SCREENS.CUSTOMER, SCREENS.SUPPLIER, SCREENS.AGENT], actions: [PERM.READ], label: 'contact types' },
-  'contact-type-customer': { screens: [SCREENS.CONTACT_TYPE, SCREENS.CUSTOMER], actions: [PERM.READ], label: 'customer contact types' },
+  'contact-type-customer': { screens: [SCREENS.CONTACT_TYPE, SCREENS.CUSTOMER, SCREENS.POS], actions: [PERM.READ], label: 'customer contact types' },
   'contact-type-supplier': { screens: [SCREENS.CONTACT_TYPE, SCREENS.SUPPLIER], actions: [PERM.READ], label: 'supplier contact types' },
   'contact-type-agent': { screens: [SCREENS.CONTACT_TYPE, SCREENS.AGENT], actions: [PERM.READ], label: 'agent contact types' },
   poscounter: { screens: COUNTER_PICKER_SCREENS, actions: [PERM.READ], label: 'POS counters' },
