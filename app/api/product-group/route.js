@@ -5,6 +5,8 @@ import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { validate, escapeRegex } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { getSessionLocationAccess } from '@/lib/locationAccess';
+import { globalContactBusinessFilter } from '@/lib/contacts';
 
 /* Permission gate for this screen.
 
@@ -41,7 +43,11 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const filter = {};
-  const b = sp.get('business'); if (b && isValidObjectId(b)) filter.businessId = b;
+  /* groups are shared master data across branches - every business the
+     account may access, not only the selected one */
+  const access = await getSessionLocationAccess(session);
+  const groupBiz = globalContactBusinessFilter(access);
+  if (groupBiz) filter.businessId = groupBiz;
 
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };

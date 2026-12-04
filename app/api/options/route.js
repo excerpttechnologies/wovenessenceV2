@@ -6344,7 +6344,9 @@ export async function GET(req) {
        master data: the picker offers every record across the branches the
        account may access, not only the business selected in the top bar.
        Other refs keep per-business scoping. */
-    if (['Supplier', 'Customer', 'Agent'].includes(entry.kind) || ref.startsWith('contact-type')) {
+    if (['Supplier', 'Customer', 'Agent'].includes(entry.kind)
+      || ref.startsWith('contact-type')
+      || ['item', 'item-code', 'product/group', 'product/group-parent'].includes(ref)) {
       const contactBiz = globalContactBusinessFilter(access);
       if (contactBiz) filter.businessId = contactBiz;
     } else {

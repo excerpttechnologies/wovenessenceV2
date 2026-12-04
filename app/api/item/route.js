@@ -11,6 +11,7 @@ import {
   screenDenial, screenDenialAny, SCREENS, ACTIONS as PERM, ITEM_LOOKUP_SCREENS,
 } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { globalContactBusinessFilter } from '@/lib/contacts';
 
 /* Permission gate for this screen.
 
@@ -84,7 +85,10 @@ export async function GET(req) {
 
   const filter = {};
   const barcodeImageByCode = {};
-  if (scope.businessFilter) filter.businessId = scope.businessFilter;
+  /* items and groups are shared master data across branches - list every
+     business the account may access, not only the selected one */
+  const itemBiz = globalContactBusinessFilter(scope.access);
+  if (itemBiz) filter.businessId = itemBiz;
 
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
@@ -94,7 +98,9 @@ export async function GET(req) {
     const barcodeCodes = barcodeRows.map((row) => row.itemCode).filter(Boolean);
     barcodeRows.forEach((row) => { if (row.itemCode && row.imageUrl) barcodeImageByCode[String(row.itemCode)] = row.imageUrl; });
     const ecommerceMatches = await EcommerceProduct.find({
-      ...(filter.businessId ? { businessId: filter.businessId } : {}),
+      /* ecommerce products stay business-scoped - match only the selected
+         business's catalog, not every branch's */
+      ...(scope.businessFilter ? { businessId: scope.businessFilter } : {}),
       ecommItemCode: rx,
     }).select('itemId').lean();
     filter.$or = [
