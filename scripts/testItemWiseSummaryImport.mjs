@@ -474,4 +474,47 @@ test('number, date and UOM helpers accept the report formats', () => {
   assert.equal(normalizeUom('Mtr(s)'), 'MTR');
 });
 
+test('IN_TRANSIT barcodes are ignored during create and do not mask active stock in update', () => {
+  const existing = {
+    byBarcode: new Map([
+      ['tr-only', [{
+        id: 'bc-tr', barcodeNo: 'TR-ONLY', itemCode: 'ITM001', locationId: 'loc2',
+        locationName: 'Warehouse', qtyNum: 0, status: 'IN_TRANSIT', customFields: {}, openingQty: 2,
+      }]],
+      ['tr-plus-stock', [
+        {
+          id: 'bc-tr2', barcodeNo: 'TR-PLUS-STOCK', itemCode: 'ITM001', locationId: 'loc2',
+          locationName: 'Warehouse', qtyNum: 0, status: 'IN_TRANSIT', customFields: {}, openingQty: 1,
+        },
+        {
+          id: 'bc-active', barcodeNo: 'TR-PLUS-STOCK', itemCode: 'ITM001', locationId: 'loc1',
+          locationName: 'Main Store', qtyNum: 4, status: 'IN_STOCK', customFields: {}, openingQty: 4,
+        },
+      ]],
+    ]),
+    byItemCode: new Map(),
+  };
+
+  const createParsed = readWorkbook(canonicalWorkbook([
+    rowFor({ barcode: 'TR-ONLY' }),
+    rowFor({ barcode: 'TR-PLUS-STOCK' }),
+  ]));
+  const createMode = analyzeParsedWorkbook({
+    parsed: createParsed, lookup, existing, strategy: STRATEGIES.CREATE,
+  });
+  assert.equal(createMode.detail[0].action, 'create');
+  assert.equal(createMode.detail[0].status, ROW_STATUS.READY);
+  assert.equal(createMode.detail[1].action, 'skip');
+  assert.equal(createMode.detail[1].status, ROW_STATUS.EXISTING);
+
+  const updateParsed = readWorkbook(canonicalWorkbook([
+    rowFor({ barcode: 'TR-PLUS-STOCK', closeQty: 7, openQty: 7 }),
+  ]));
+  const updateMode = analyzeParsedWorkbook({
+    parsed: updateParsed, lookup, existing, strategy: STRATEGIES.UPDATE,
+  });
+  assert.equal(updateMode.detail[0].action, 'update');
+  assert.equal(updateMode.detail[0].existingId, 'bc-active');
+});
+
 console.log(`\n${passed} tests passed${process.exitCode ? ' (with failures above)' : ''}.`);
