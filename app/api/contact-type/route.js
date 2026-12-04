@@ -9,6 +9,8 @@ import { FIELDS } from '@/app/admin/contact/contact-type/fields';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { sortedPage } from '@/lib/listSort';
 import { validateContactTypeLoyaltyScheme } from '@/lib/loyalty';
+import { getSessionLocationAccess } from '@/lib/locationAccess';
+import { globalContactBusinessFilter } from '@/lib/contacts';
 
 const CONTACT_TYPE = { screen: SCREENS.CONTACT_TYPE, label: 'contact types' };
 
@@ -37,7 +39,11 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const filter = {};
-  const b = sp.get('business'); if (b && isValidObjectId(b)) filter.businessId = b;
+  /* contact types are shared across branches like the contacts they type -
+     every business the account may access, not only the selected one */
+  const access = await getSessionLocationAccess(session);
+  const contactBiz = globalContactBusinessFilter(access);
+  if (contactBiz) filter.businessId = contactBiz;
 
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
