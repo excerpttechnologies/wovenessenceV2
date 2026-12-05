@@ -12,6 +12,7 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import PosReturn from '@/models/PosReturn';
+import { ROLES } from '@/models/User';
 import { roundRupee } from '@/lib/posRounding';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
@@ -169,6 +170,23 @@ export async function PUT(req, { params }) {
         error: 'Item barcodes and quantities cannot be changed on an existing invoice yet - only prices, discounts and bill details. Void and re-bill for stock changes.',
         code: 'STOCK_LINES_LOCKED',
       }, 422);
+    }
+    /* Cashier discount guard on edit: a cashier may correct an invoice but
+       must not CHANGE any discount - existing discountPct values have to
+       match the stored bill line-for-line, and a line the bill did not have
+       must carry none. */
+    if (String(session.role || '').trim() === ROLES.CASHIER) {
+      const key = (l) => `${String(l.barcodeNo || l.barcode || l.itemCode || l.code || '').trim()}|${Number(l.qty) || 0}`;
+      const before = new Map((target.items || []).map((l) => [key(l), Number(l.discountPct || 0)]));
+      const tampered = (body.data.items || []).some((l) => {
+        const k = key(l);
+        return before.has(k)
+          ? Number(l.discountPct || 0) !== before.get(k)
+          : Number(l.discountPct || 0) !== 0;
+      });
+      if (tampered) {
+        return json({ error: 'Cashier accounts cannot change discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
+      }
     }
     /* Re-derive each line's netAmount from the edited qty/rate/discount -
        the stored value is from the ORIGINAL sale, so a price or discount

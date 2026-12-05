@@ -1,6 +1,7 @@
 import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
+import { ROLES } from '@/models/User';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
@@ -478,6 +479,15 @@ export const POST = handler(async (req) => {
     if (invalidLine) {
       return json({ error: 'All bill items must have a quantity greater than zero.', code: 'INVALID_QTY' }, 422);
     }
+  }
+
+  /* Cashiers cannot discount: the till hides the discount fields for the
+     role, and a hand-edited request must not slip one past them either.
+     Checked on the normalised lines so qty/rate spelling tricks cannot
+     smuggle a discount through a differently-named field. */
+  if (String(session.role || '').trim() === ROLES.CASHIER
+      && (doc.items || []).some((l) => Number(l.discountPct || 0) !== 0)) {
+    return json({ error: 'Cashier accounts cannot apply discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
   }
   const rawPayments = Array.isArray(body.data?.payments) ? body.data.payments : [];
   const hasManualLoyaltyPayment = rawPayments.some((p) => p && p.loyalty === true);

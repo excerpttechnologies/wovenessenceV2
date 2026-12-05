@@ -766,7 +766,7 @@ export default function PrintPosPage() {
           <span>Sl.</span><span>Description</span><span className="text-right">GST</span><span className="text-right">HSN</span>
         </div>
         <div className="grid grid-cols-[9mm_1fr_13mm_9mm_16mm] font-bold">
-          <span>Qty</span><span>Bar Code</span><span className="text-right">MRP</span><span className="text-right">Disc%</span><span className="text-right">Net Amt</span>
+          <span>Qty</span><span>Bar Code</span><span className="text-right">RSP</span><span className="text-right">Disc%</span><span className="text-right">Net Amt</span>
         </div>
         <Rule />
         {items.map((it, i) => (
@@ -799,7 +799,7 @@ export default function PrintPosPage() {
         {/* captions, because the figure under Disc% here is an AMOUNT */}
         <div className="grid grid-cols-[9mm_1fr_13mm_9mm_16mm] whitespace-nowrap text-[8px]">
           <span className="col-span-2" />
-          <span className="text-right">MRP</span>
+          <span className="text-right">RSP</span>
           <span className="text-right">Disc Amt</span>
           <span className="text-right">Net Amt</span>
         </div>
@@ -1048,7 +1048,7 @@ function SheetInvoice({
             <th className={th + ' text-right'} style={{ width: '6%' }}>Qty</th>
             <th className={th + ' text-center'} style={{ width: '10%' }}>HSN</th>
             <th className={th + ' text-right'} style={{ width: '6%' }}>GST</th>
-            <th className={th + ' text-right'} style={{ width: '9%' }}>MRP</th>
+            <th className={th + ' text-right'} style={{ width: '9%' }}>RSP</th>
             <th className={th + ' text-right'} style={{ width: '7%' }}>Disc%</th>
             <th className={th + ' text-right'} style={{ width: '9%' }}>Disc Amt</th>
             <th className={th + ' text-right'} style={{ width: '10%' }}>Net Amt</th>
