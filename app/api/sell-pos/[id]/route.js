@@ -170,7 +170,18 @@ export async function PUT(req, { params }) {
         code: 'STOCK_LINES_LOCKED',
       }, 422);
     }
-    doc.items = body.data.items;
+    /* Re-derive each line's netAmount from the edited qty/rate/discount -
+       the stored value is from the ORIGINAL sale, so a price or discount
+       edit would otherwise leave stale line totals and a wrong bill total.
+       Same formula normaliseLines() applies on create. */
+    doc.items = body.data.items.map((l) => {
+      const rate = Number(l.rsp ?? l.rate ?? l.price ?? 0) || 0;
+      const qty = Number(l.qty) || 0;
+      const discountPct = Number(l.discountPct ?? 0) || 0;
+      const gross = rate * qty;
+      const netAmount = Math.round((gross - (gross * discountPct) / 100) * 100) / 100;
+      return { ...l, rate: rate || l.rate, netAmount };
+    });
     /* Recompute the money figures exactly as POST does - a price or discount
        edit that left totalAmount/roundOff/sellDue stale would corrupt the
        day's takings and every report reading them. */
