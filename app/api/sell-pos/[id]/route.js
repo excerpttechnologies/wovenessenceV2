@@ -206,6 +206,28 @@ export async function PUT(req, { params }) {
   }
   if (body.data?.sellNote !== undefined) doc.sellNote = body.data.sellNote;
   if (body.data?.staffNote !== undefined) doc.staffNote = body.data.staffNote;
+  /* Header corrections - customer, bill date, counter and payment mode are
+     bill details, not stock: safe to update in place. customerId is checked
+     against the shared contact master exactly like POST does. */
+  if (body.data?.customerId !== undefined) {
+    doc.customerId = body.data.customerId && isValidObjectId(body.data.customerId) ? body.data.customerId : null;
+    if (doc.customerId) {
+      const { Customer } = await import('@/lib/contacts');
+      const validCustomer = await Customer.findOne({ _id: doc.customerId, contactKind: 'Customer' }).select('_id').lean();
+      if (!validCustomer) return json({ error: 'Selected customer does not exist.', code: 'INVALID_CUSTOMER' }, 422);
+    }
+  }
+  if (body.data?.customerContact !== undefined) doc.customerContact = String(body.data.customerContact || '');
+  if (body.data?.customerSnapshot !== undefined) doc.customerSnapshot = body.data.customerSnapshot || null;
+  if (body.data?.counterId !== undefined) {
+    doc.counterId = body.data.counterId && isValidObjectId(body.data.counterId) ? body.data.counterId : null;
+  }
+  if (body.data?.billingType !== undefined) doc.billingType = String(body.data.billingType || '');
+  if (body.data?.exempted !== undefined) doc.exempted = String(body.data.exempted || 'NO');
+  if (body.data?.date) {
+    const d = new Date(body.data.date);
+    if (!Number.isNaN(d.getTime())) doc.date = d;
+  }
   /* Attribution can be corrected after the sale - a bill rung up as a store
      sale and later confirmed as an Instagram order, or the reverse. */
   if (body.data?.salesChannel !== undefined) {

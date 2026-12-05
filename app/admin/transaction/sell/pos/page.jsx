@@ -170,6 +170,10 @@ const CONFIG = {
     { label: "View", icon: "eye" },
     /* also a popup; /pos/payment/<id> still works for direct links */
     { label: "View Payments", icon: "ledger" },
+    /* Edit reopens the bill in the till (?invoice=<id>); the till saves back
+       through PUT /api/sell-pos/<id>, which refuses returns, cross-year
+       edits and stock-line changes. */
+    { label: "Edit", icon: "pencil", to: (row) => `/admin/pos/add?invoice=${row._id}` },
     { label: "Print Invoice", icon: "printer", to: (row) => `/admin/transaction/sell/pos/print/${row._id}` },
   ],
   /* THE BOXES ABOVE THE LIST. Filled from the endpoint's `summary`, so they

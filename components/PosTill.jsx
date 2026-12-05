@@ -426,6 +426,10 @@ export default function PosTill() {
   const initialBusiness = sp.get('business') || '';
   const initialLocation = sp.get('location') || '';
   const finYear = sp.get('finYear') || '2026-2027';
+  /* ?invoice=<id> opens the till in EDIT mode for an existing POS bill -
+     the list page's Edit action links here. Loaded once below; saving goes
+     to PUT /api/sell-pos/<id> instead of creating a new invoice. */
+  const editId = sp.get('invoice') || '';
   const [business, setBusiness] = useState(initialBusiness);
   const [businesses, setBusinesses] = useState([]);
   const [now, setNow] = useState(null);
@@ -637,6 +641,43 @@ export default function PosTill() {
 
     return () => { off = true; };
   }, [business, canReadCustomer]);
+
+  /* EDIT MODE - load the stored bill into the till once. Stored items keep
+     the till's own row fields (the POST spread them through), so they map
+     straight back; barcodeNo/itemName/rate are the server's canonical
+     spellings and are aliased onto the names the grid reads. */
+  const editLoadedRef = useRef(false);
+  useEffect(() => {
+    if (!editId || editLoadedRef.current) return;
+    editLoadedRef.current = true;
+    let off = false;
+    fetch(`/api/sell-pos/${editId}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (off || !d?.doc) return;
+        const doc = d.doc;
+        setBusiness(String(doc.businessId || business));
+        setLocation(String(doc.locationId || location));
+        setSaleDate(doc.date ? String(doc.date).slice(0, 10) : saleDate);
+        setCounter(doc.counterId ? String(doc.counterId) : '');
+        setPayMode(doc.billingType || 'Cash');
+        setShipping(Number(doc.shipping || 0));
+        setCustomer(doc.customerId ? String(doc.customerId) : 'walkin');
+        setSelectedCustomer(null);
+        setCustomerSearch('');
+        const spId = String((doc.items || []).find((l) => l.salesPerson)?.salesPerson || '');
+        if (spId) setSalesPerson(spId);
+        setItems((doc.items || []).map((l) => ({
+          ...l,
+          barcode: l.barcode || l.barcodeNo || '',
+          name: l.name || l.itemName || '',
+          rsp: l.rsp ?? l.rate ?? '',
+        })));
+      })
+      .catch(() => {});
+    return () => { off = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editId]);
 
   function changeBusiness(value) {
     setBusiness(value);
@@ -1635,7 +1676,7 @@ export default function PosTill() {
       const submitItems = canReadSalesPerson
         ? items
         : items.map(({ salesPerson: _sp, ...rest }) => rest);
-      const response = await fetch('/api/sell-pos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ business, location, finYear, data: { date: saleDate, finYear, customerId: canReadCustomer && customer !== 'walkin' ? customer : null, customerContact: canReadCustomer ? (customerRecord?.billingMobile || '') : '', customerSnapshot: canReadCustomer && customer !== 'walkin' ? (customerRecord || null) : null, counterId: counter || null, billingType: payMode, exempted: 'NO', items: submitItems, payments: paymentData.payments, sellNote: paymentData.sellNote, staffNote: paymentData.staffNote, salesChannel: paymentData.salesChannel || '', shipping: Number(shipping || 0), totalAmount: netAmount, paid, /* the server re-reads the balance and the master and decides for itself; this is the request, not the ruling */ loyaltyRedeemPoints: loyaltyEligible ? redeemPoints : 0, loyaltySchemeId: loyaltyEligible ? (loyalty?.schemeId || '') : '' } }) });
+      const response = await fetch(editId ? `/api/sell-pos/${editId}` : '/api/sell-pos', { method: editId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ business, location, finYear, data: { date: saleDate, finYear, customerId: canReadCustomer && customer !== 'walkin' ? customer : null, customerContact: canReadCustomer ? (customerRecord?.billingMobile || '') : '', customerSnapshot: canReadCustomer && customer !== 'walkin' ? (customerRecord || null) : null, counterId: counter || null, billingType: payMode, exempted: 'NO', items: submitItems, payments: paymentData.payments, sellNote: paymentData.sellNote, staffNote: paymentData.staffNote, salesChannel: paymentData.salesChannel || '', shipping: Number(shipping || 0), totalAmount: netAmount, paid, /* the server re-reads the balance and the master and decides for itself; this is the request, not the ruling */ loyaltyRedeemPoints: loyaltyEligible ? redeemPoints : 0, loyaltySchemeId: loyaltyEligible ? (loyalty?.schemeId || '') : '' } }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Unable to save POS invoice');
       /* billed - the refresh copy of this bill must not come back */
