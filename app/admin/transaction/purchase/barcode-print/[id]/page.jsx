@@ -584,7 +584,7 @@ export default function GrcBarcodePrintPage() {
                 grid-template-columns: repeat(${run.perRow}, ${run.size.w}mm) !important;
                 grid-auto-rows: ${run.size.h}mm !important;
                 column-gap: ${run.gapMm}mm !important;
-                row-gap: ${run.gapMm}mm !important;
+                row-gap: ${(run.rowGapMm ?? run.gapMm)}mm !important;
                 justify-content: center !important;
                 align-content: start !important;
                 width: ${paperW - 10}mm !important;
@@ -1067,7 +1067,7 @@ export default function GrcBarcodePrintPage() {
            than a narrow window; nothing about the labels themselves changes
            with the viewport. */
         <div className="overflow-auto rounded border border-slate-200 bg-white p-3">
-          <GrcBarcodeLabelSheet rows={countedExpanded} format={format2up} gap={gap} page={run.page} bar={bar} idSpacing={idSpacing} />
+          <GrcBarcodeLabelSheet rows={countedExpanded} format={format2up} gap={gap} rowGap={run.rowGap} page={run.page} bar={bar} idSpacing={idSpacing} />
         </div>
       )}
 

@@ -7664,7 +7664,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                 grid-template-columns: repeat(${run.perRow}, ${run.size.w}mm) !important;
                 grid-auto-rows: ${run.size.h}mm !important;
                 column-gap: ${run.gapMm}mm !important;
-                row-gap: ${run.gapMm}mm !important;
+                row-gap: ${(run.rowGapMm ?? run.gapMm)}mm !important;
                 justify-content: center !important;
                 align-content: start !important;
                 width: ${paperW - 10}mm !important;
@@ -8133,7 +8133,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                 <div className="overflow-auto rounded border border-gray-300 bg-white p-2">
                   {/* GrcBarcodeLabelSheet is the same component the
                       barcode-print page renders, so Preview = Print exactly. */}
-                  <GrcBarcodeLabelSheet rows={expandedSelectedRows} format={format2up} gap={gap} page={run.page} bar={bar} idSpacing={idSpacing} />
+                  <GrcBarcodeLabelSheet rows={expandedSelectedRows} format={format2up} gap={gap} rowGap={run.rowGap} page={run.page} bar={bar} idSpacing={idSpacing} />
                 </div>
               </>
             )}

@@ -979,7 +979,7 @@ export function Label({ label, geometry, idSpacing = null }) {
    globals.css overrides .print-doc back into normal flow so the sheet can
    fragment across as many pages as it needs.
 ----------------------------------------------------------------------- */
-export default function GrcBarcodeLabelSheet({ rows, format = null, gap = '1mm', page = null, bar = null, idSpacing = 8 }) {
+export default function GrcBarcodeLabelSheet({ rows, format = null, gap = '1mm', rowGap = null, page = null, bar = null, idSpacing = 8 }) {
   /* `page` says which paper this run is going on, so the labels can be fitted
      inside its printable width (lib/barcodeLabelGeometry.js fittedLabelSize).
      Defaulted to the A4 run - where a 50mm sticker has 99mm of slack and is
@@ -1026,7 +1026,11 @@ export default function GrcBarcodeLabelSheet({ rows, format = null, gap = '1mm',
         display: 'grid',
         gridTemplateColumns: 'repeat(' + perRow + ', ' + mm(geometry.w) + ')',
         gridAutoRows: mm(geometry.h),
+        /* `gap` spaces the COLUMNS (die-cut positions on stock); `rowGap`,
+           when the run asks for one, spaces the ROWS - the TSC stock run
+           prints its label rows with clear space between them. */
         gap,
+        ...(rowGap ? { rowGap } : {}),
         justifyContent: 'center',
         /* Without this the implicit rows stretch to fill whatever height the
            sheet is given, and a single row of labels comes out a full page
