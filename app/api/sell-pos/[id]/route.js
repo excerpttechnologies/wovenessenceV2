@@ -11,6 +11,8 @@ import { validate } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import PosReturn from '@/models/PosReturn';
+import { roundRupee } from '@/lib/posRounding';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 const FIELDS = [];
@@ -117,7 +119,7 @@ export async function PUT(req, { params }) {
   /* Before validate(), and scoped on the stored bill rather than on the body,
      so the caller cannot name a business it is allowed to edit and then save
      over one it is not. */
-  const target = await PosInvoice.findById(id).select('businessId locationId').lean();
+  const target = await PosInvoice.findById(id).lean();
   if (!target) return json({ error: 'Not found' }, 404);
 
   const locDenied = await assertDocumentLocationAccess(session, target);
@@ -128,20 +130,79 @@ export async function PUT(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  /* EDIT GUARD 1 - a bill with POS returns is finalized history: returned
+     units must stay returned and the return ledger must not be rewritten.
+     Those bills are corrected through the return/exchange flow instead. */
+  const returnCount = await PosReturn.countDocuments({ parentInvoiceId: id });
+  if (returnCount > 0) {
+    return json({
+      error: 'This invoice has return records and cannot be edited. Use the return/exchange flow instead.',
+      code: 'INVOICE_HAS_RETURNS',
+    }, 409);
+  }
+
+  /* EDIT GUARD 2 - same financial year only. An edit must never reach back
+     into a closed period's stock and tax figures. */
+  const editFinYear = String(body.data?.finYear || body.finYear || '');
+  if (editFinYear && target.finYear && editFinYear !== String(target.finYear)) {
+    return json({ error: 'This invoice belongs to a different financial year and cannot be edited.', code: 'FIN_YEAR_MISMATCH' }, 422);
+  }
+
   const { errors, doc, ok } = validate(FIELDS, body.data || {});
   if (!ok) return json({ errors }, 422);
 
-  if (Array.isArray(body.data?.items)) doc.items = body.data.items;
+  if (Array.isArray(body.data?.items)) {
+    /* EDIT GUARD 3 - stock safety. sellUnits() moved these barcodes out of
+       stock when the bill was raised; changing WHICH barcode or HOW MUCH was
+       sold without reversing and re-posting the movement would leave the
+       barcode rows, the stock ledger and this bill disagreeing. Until the
+       full reversal path lands, an edit may change prices, discounts, names
+       and flags on the same barcode+qty lines - never the stock signature.
+       Non-barcoded lines carry no stock and are always editable. */
+    const stockSig = (lines) => (lines || [])
+      .filter((l) => String(l.barcodeNo || l.barcode || '').trim())
+      .map((l) => `${String(l.barcodeNo || l.barcode || '').trim()}|${Number(l.qty) || 0}`)
+      .sort()
+      .join(';');
+    if (stockSig(target.items) !== stockSig(body.data.items)) {
+      return json({
+        error: 'Item barcodes and quantities cannot be changed on an existing invoice yet - only prices, discounts and bill details. Void and re-bill for stock changes.',
+        code: 'STOCK_LINES_LOCKED',
+      }, 422);
+    }
+    doc.items = body.data.items;
+    /* Recompute the money figures exactly as POST does - a price or discount
+       edit that left totalAmount/roundOff/sellDue stale would corrupt the
+       day's takings and every report reading them. */
+    const itemsSubTotal = round2((doc.items || []).reduce(
+      (sum, l) => sum + (l.isReturn ? -1 : 1) * Number(l.netAmount || 0), 0,
+    ));
+    const shipping = round2(body.data?.shipping ?? target.shipping ?? 0);
+    doc.shipping = shipping;
+    const rawNetTotal = doc.items?.length
+      ? round2(itemsSubTotal + shipping)
+      : round2(body.data?.totalAmount ?? target.totalAmount ?? 0);
+    doc.totalAmount = roundRupee(rawNetTotal);
+    doc.roundOff = round2(doc.totalAmount - rawNetTotal);
+  }
   if (Array.isArray(body.data?.payments)) {
     doc.payments = body.data.payments;
     /* Everything derived from the split has to move with it. Without this an
        edited payment updated the rows on screen while PAID, DUE and STATUS
        kept the figures from the original sale. */
     const existing = await PosInvoice.findById(id).select('totalAmount').lean();
-    const total = round2(existing?.totalAmount || 0);
+    const total = round2(doc.totalAmount ?? existing?.totalAmount ?? 0);
     doc.paid = round2(doc.payments.reduce((sum, p) => sum + Number(p.amount || 0), 0));
     doc.sellDue = Math.max(0, round2(total - doc.paid));
     doc.paymentStatus = doc.sellDue === 0 ? 'Paid' : doc.paid > 0 ? 'Part Paid' : 'Unpaid';
+  }
+  if (Array.isArray(body.data?.items) && !Array.isArray(body.data?.payments)) {
+    /* items changed but payments were not resent: re-derive paid/due against
+       the NEW total so an edited bill cannot silently become under/over paid */
+    const paySum = round2((target.payments || []).reduce((sum, p) => sum + Number(p.amount || 0), 0));
+    doc.paid = paySum;
+    doc.sellDue = Math.max(0, round2((doc.totalAmount ?? target.totalAmount ?? 0) - paySum));
+    doc.paymentStatus = doc.sellDue === 0 ? 'Paid' : paySum > 0 ? 'Part Paid' : 'Unpaid';
   }
   if (body.data?.sellNote !== undefined) doc.sellNote = body.data.sellNote;
   if (body.data?.staffNote !== undefined) doc.staffNote = body.data.staffNote;
