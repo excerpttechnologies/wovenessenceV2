@@ -266,12 +266,12 @@ export async function POST(req) {
   /* stamped here, never taken from the client */
   doc.contactKind = 'Customer';
 
-  /* A Cashier sells to walk-in POS customers only, so the only type they may
-     file under is this business's POS CUSTOMER contact type. The till locks
-     its Type box for the same reason, but a hand-edited request must not be
-     able to create B2B SALES or E-COMM customers - this check is the one
-     that counts. Every other role keeps the existing behaviour. */
-  if (String(session.role || '').trim() === ROLES.CASHIER) {
+  /* The POS Add Customer popup defaults to this business's POS CUSTOMER
+     contact type but the Type box is editable - a cashier may file the
+     customer under any Customer contact type. Only an EMPTY typeId falls
+     back to POS CUSTOMER; a chosen type is kept. The typeId is verified
+     against the Customer contact-type master right below. */
+  if (String(session.role || '').trim() === ROLES.CASHIER && !doc.typeId) {
     const typeBusinessId = scope.businessId
       || (body.business && isValidObjectId(body.business) ? String(body.business) : '');
     const posTypes = await ContactType.find({
@@ -283,12 +283,15 @@ export async function POST(req) {
        type that merely starts with POS. */
     const posType = posTypes.find((t) => /^\s*pos\s*customer\s*$/i.test(String(t.name || '')))
       || posTypes[0];
-    if (!posType || String(doc.typeId || '') !== String(posType._id)) {
-      return json({
-        error: 'Cashier accounts can only create POS Customer records.',
-        code: 'CASHIER_POS_CUSTOMER_ONLY',
-        errors: { typeId: 'Cashier accounts can only create POS Customer records.' },
-      }, 403);
+    if (posType) doc.typeId = posType._id;
+  }
+
+  /* Whatever the role, a supplied type must be a real Customer contact type -
+     never trust the id the client sent. */
+  if (doc.typeId) {
+    const typeOk = await ContactType.exists({ _id: doc.typeId, contactType: 'Customer' });
+    if (!typeOk) {
+      return json({ errors: { typeId: 'Select a valid customer type.' } }, 422);
     }
   }
 

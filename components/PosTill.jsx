@@ -1518,7 +1518,8 @@ export default function PosTill() {
     /* A cashier's type is not theirs to choose - pin it to POS CUSTOMER even
        if the form state somehow carries another id. The server enforces the
        same rule, so this is belt-and-braces, not the only check. */
-    if (isCashier && posTypeId) payload.typeId = posTypeId;
+    /* the popup's Type box is editable for every role now - only an empty
+       selection falls back to POS CUSTOMER for cashiers */
 
     try {
       const response = await fetch('/api/customer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ business, quick: true, data: payload }) });
@@ -1568,7 +1569,9 @@ export default function PosTill() {
     setLoyalty(null);
     setCustomerForm((current) => ({
       ...CUSTOMER_DEFAULTS,
-      typeId: isCashier ? (posTypeId || '') : (retailFirst(customerTypes) || current.typeId || ''),
+      /* POS CUSTOMER is the default for every role; the operator may pick
+         any other Customer contact type before saving */
+      typeId: posTypeId || retailFirst(customerTypes) || current.typeId || '',
       billingMobile: customerSearch.trim(),
     }));
     setShowCustomerForm(true);
@@ -1578,9 +1581,11 @@ export default function PosTill() {
      they arrive (or the role answer lands after it opened), a cashier's Type
      box is re-pinned to POS CUSTOMER rather than left on whatever it had. */
   useEffect(() => {
-    if (!isCashier || !showCustomerForm || !posTypeId) return;
+    /* fill an EMPTY type with POS CUSTOMER once the options arrive - never
+       overwrite a type the operator already picked */
+    if (!showCustomerForm || !posTypeId) return;
     setCustomerForm((current) => (
-      current.typeId === posTypeId ? current : { ...current, typeId: posTypeId }
+      current.typeId ? current : { ...current, typeId: posTypeId }
     ));
   }, [isCashier, showCustomerForm, posTypeId]);
 
@@ -2174,8 +2179,8 @@ export default function PosTill() {
         <CustomerForm
           values={customerForm}
           setValues={setCustomerForm}
-          typeOptions={isCashier ? customerTypes.filter((o) => o.value === posTypeId) : customerTypes}
-          typeLocked={isCashier}
+          typeOptions={customerTypes}
+          typeLocked={false}
           onClose={closeCustomerForm}
           onSave={saveCustomer}
           saving={savingCustomer}
