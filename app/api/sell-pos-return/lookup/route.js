@@ -10,6 +10,7 @@ import { imageUrl, barcodeCandidates, lineBarcodeSpellings } from '@/lib/invento
 import { barcodeKey } from '@/lib/barcodeValue';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { returnedQtyByBarcode, computeReturnLineAmounts, round2, round3 } from '@/lib/posReturn';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
@@ -73,14 +74,18 @@ export const GET = handler(async (req) => {
       .select('invoiceNo date createdAt totalAmount paid items customerSnapshot customerContact')
       .lean();
 
-    /* how many pieces on each bill have already come back */
+    /* how much on each bill has already come back (quantity-aware for partial returns) */
     const returns = bills.length
-      ? await PosReturn.find({ parentInvoiceId: { $in: bills.map((b) => b._id) } }).select('parentInvoiceId items').lean()
+      ? await PosReturn.find({ parentInvoiceId: { $in: bills.map((b) => b._id) } })
+        .select('parentInvoiceId invoiceNo items')
+        .lean()
       : [];
-    const returnedCount = new Map();
+    const returnsByBill = new Map();
     returns.forEach((r) => {
       const key = String(r.parentInvoiceId);
-      returnedCount.set(key, (returnedCount.get(key) || 0) + (r.items || []).length);
+      const list = returnsByBill.get(key) || [];
+      list.push(r);
+      returnsByBill.set(key, list);
     });
 
     const snap = bills[0]?.customerSnapshot || null;
@@ -93,18 +98,27 @@ export const GET = handler(async (req) => {
         contact: bills[0]?.customerContact || snap?.billingMobile || '',
       },
       bills: bills.map((b) => {
-        const barcoded = (b.items || []).filter((l) => l.barcodeNo).length;
-        const returned = returnedCount.get(String(b._id)) || 0;
+        const billReturns = returnsByBill.get(String(b._id)) || [];
+        const { qtyByKey } = returnedQtyByBarcode(billReturns);
+        const soldLines = (b.items || []).filter((l) => l.barcodeNo && !l.isReturn);
+        let returnedLines = 0;
+        let returnableLines = 0;
+        soldLines.forEach((l) => {
+          const soldQty = round3(Number(l.qty) || 1);
+          const retQty = round3(qtyByKey.get(barcodeKey(l.barcodeNo)) || 0);
+          if (retQty > 0) returnedLines += 1;
+          if (round3(soldQty - retQty) > 0.0005) returnableLines += 1;
+        });
         return {
           _id: String(b._id),
           invoiceNo: b.invoiceNo || '',
           date: b.date || b.createdAt,
-          itemCount: (b.items || []).length,
+          itemCount: soldLines.length,
           totalAmount: Number(b.totalAmount || 0),
           paid: Number(b.paid || 0),
-          returnedCount: returned,
+          returnedCount: returnedLines,
           /* a bill with nothing left to take back is shown, but marked */
-          returnableCount: Math.max(0, barcoded - returned),
+          returnableCount: returnableLines,
         };
       }),
     });
@@ -146,14 +160,11 @@ export const GET = handler(async (req) => {
   const invLocDenied = await assertDocumentLocationAccess(session, invoice);
   if (invLocDenied) return invLocDenied;
 
-  /* what earlier credits already took back */
+  /* what earlier credits already took back (quantity-aware per barcode) */
   const priorReturns = await PosReturn.find({ parentInvoiceId: invoice._id })
     .select('invoiceNo date items refundAmount').lean();
 
-  const returnedOn = new Map();
-  priorReturns.forEach((r) => (r.items || []).forEach((l) => {
-    if (l.barcodeNo) returnedOn.set(barcodeKey(l.barcodeNo), { no: r.invoiceNo, at: r.date });
-  }));
+  const { qtyByKey, docsByKey } = returnedQtyByBarcode(priorReturns);
 
   /* Each line's composed value, so the screen can tick a line from a label
      that encodes it without asking the server again. One query over the
@@ -174,42 +185,60 @@ export const GET = handler(async (req) => {
 
   const lines = (invoice.items || []).map((l) => {
     const code = String(l.barcodeNo || '');
-    const prior = code ? returnedOn.get(barcodeKey(code)) : null;
-    const qty = Number(l.qty) || 1;
-    const rate = Number(l.rate ?? l.rsp ?? 0) || 0;
-    const discountPct = Number(l.discountPct || 0) || 0;
-    const gross = rate * qty;
-    const net = round2(gross - (gross * discountPct) / 100);
+    const key = code ? barcodeKey(code) : '';
+    const priorDocs = key ? (docsByKey.get(key) || []) : [];
+    const soldQty = round3(Number(l.qty) || 1);
+    const returnedQty = key && !l.isReturn ? round3(qtyByKey.get(key) || 0) : 0;
+    const availableQty = !code || l.isReturn ? 0 : round3(Math.max(0, soldQty - returnedQty));
+
+    const fullAmounts = computeReturnLineAmounts(l, soldQty);
+    const availAmounts = computeReturnLineAmounts(l, availableQty > 0 ? availableQty : 0);
+    const unitRefundValue = soldQty > 0 ? round2(fullAmounts.netAmount / soldQty) : 0;
+    const uom = String(l.uom || '').trim();
+    const allowDecimal = /mtr|meter|metre|kg|gm|grm|ltr|liter|yd|yard/i.test(uom) || (soldQty % 1 !== 0);
+    const returnable = Boolean(code) && !l.isReturn && availableQty > 0.0005;
+
+    let blockedReason = '';
+    if (!code) {
+      blockedReason = 'This line was billed without a barcode, so there is no unit to take back.';
+    } else if (l.isReturn) {
+      blockedReason = 'Exchange credit lines cannot be returned.';
+    } else if (availableQty <= 0.0005) {
+      blockedReason = 'Already returned in full' + (priorDocs.length ? ' on ' + priorDocs.join(', ') : '') + '.';
+    }
 
     return {
       barcodeNo: code,
-      barcodeGenerated: code ? generatedOf.get(barcodeKey(code)) || '' : '',
+      barcodeGenerated: key ? generatedOf.get(key) || '' : '',
       itemCode: l.itemCode || l.code || '',
       itemName: l.itemName || l.name || '',
       description: l.description || '',
       hsn: l.hsn || '',
-      gst: Number(l.gst || 0),
-      uom: l.uom || '',
+      gst: fullAmounts.gst,
+      uom,
+      allowDecimal,
+      isReturn: Boolean(l.isReturn),
       /* who sold it. An exchange line should come back attributed to the
          person who made the original sale, not to whoever is at the till
          now - otherwise the credit lands against the wrong name. */
       salesPerson: l.salesPerson ? String(l.salesPerson) : '',
-      qty,
-      rate,
-      rsp: Number(l.rsp ?? rate) || 0,
-      discountPct,
-      netAmount: net,
-      refundValue: round2(net * (1 + (Number(l.gst) || 0) / 100)),
+      qty: soldQty,
+      soldQty,
+      returnedQty,
+      availableQty,
+      rate: fullAmounts.rate,
+      rsp: Number(l.rsp ?? fullAmounts.rate) || 0,
+      discountPct: fullAmounts.discountPct,
+      netAmount: fullAmounts.netAmount,
+      unitRefundValue,
+      refundValue: returnable ? availAmounts.netAmount : 0,
+      taxAmount: returnable ? availAmounts.taxAmount : 0,
+      taxableAmount: returnable ? availAmounts.taxableAmount : 0,
       image: imageUrl(l.image || ''),
 
-      returnable: Boolean(code) && !prior,
-      /* said plainly, so the operator knows why a row is greyed out */
-      blockedReason: !code
-        ? 'This line was billed without a barcode, so there is no unit to take back.'
-        : prior
-          ? 'Already returned on ' + prior.no
-          : '',
-      returnedOn: prior?.no || '',
+      returnable,
+      blockedReason,
+      returnedOn: priorDocs.join(', '),
     };
   });
 
@@ -226,18 +255,19 @@ export const GET = handler(async (req) => {
       paid: invoice.paid,
       billingType: invoice.billingType,
       locationId: invoice.locationId ? String(invoice.locationId) : '',
+      stockPointId: invoice.stockPointId ? String(invoice.stockPointId) : '',
     },
     lines,
     priorReturns: priorReturns.map((r) => ({
-      invoiceNo: r.invoiceNo, date: r.date, refundAmount: r.refundAmount, count: (r.items || []).length,
+      invoiceNo: r.invoiceNo, date: r.date, refundAmount: r.refundAmount,
+      count: (r.items || []).length,
+      qty: round3((r.items || []).reduce((a, l) => a + (Number(l.qty) || 0), 0)),
     })),
     summary: {
-      soldCount: lines.length,
+      soldCount: lines.filter((l) => !l.isReturn).length,
       returnableCount: lines.filter((l) => l.returnable).length,
-      alreadyReturnedCount: lines.filter((l) => l.returnedOn).length,
+      alreadyReturnedCount: lines.filter((l) => l.returnedQty > 0).length,
       maxRefund: round2(lines.filter((l) => l.returnable).reduce((a, l) => a + l.refundValue, 0)),
     },
   });
 });
-
-const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;

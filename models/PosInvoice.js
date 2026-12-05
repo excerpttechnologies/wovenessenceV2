@@ -60,6 +60,13 @@ const PosInvoiceSchema = new mongoose.Schema(
     sellNote: { type: String, default: '' },
     staffNote: { type: String, default: '' },
 
+    /* Exchange linkage when a new bill credits a prior POS return / invoice */
+    exchangeParentInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'posInvoice', default: null, index: true },
+    exchangeParentInvoiceNo: { type: String, default: '' },
+    exchangeReturnId: { type: mongoose.Schema.Types.ObjectId, ref: 'posReturn', default: null, index: true },
+    exchangeReturnNo: { type: String, default: '' },
+    exchangeCreditAmount: { type: Number, default: 0 },
+
     /* line items are free-form per document type */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
   },

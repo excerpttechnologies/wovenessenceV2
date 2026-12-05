@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import ProductImage from '@/components/ProductImage';
 import BarcodeSvg from '@/components/BarcodeSvg';
 import Icon from '@/components/Icon';
@@ -390,6 +391,17 @@ export default function PosInvoiceView({ id, onBack, backLabel = 'Back', endpoin
         {/* Created By (user, 26-10-2026): the bills do not record the user, so
             it reads as POS and the company the bill was made in */}
         <div><b>Created By:</b> POS{doc.businessName ? ' - ' + doc.businessName : ''}</div>
+        {doc.exchangeParentInvoiceNo && (
+          <div>
+            <b>Exchange Of:</b>{' '}
+            {doc.exchangeParentInvoiceId ? (
+              <Link href={`/admin/transaction/sell/pos/view/${doc.exchangeParentInvoiceId}`} className="font-semibold text-brand underline">
+                {doc.exchangeParentInvoiceNo}
+              </Link>
+            ) : doc.exchangeParentInvoiceNo}
+            {doc.exchangeReturnNo ? ` (Credit Note: ${doc.exchangeReturnNo})` : ''}
+          </div>
+        )}
       </div>
       {/* item badges (26-10-2026) */}
       <div className="mt-4 flex flex-wrap items-center justify-end gap-2 text-[12px]">
@@ -427,6 +439,50 @@ export default function PosInvoiceView({ id, onBack, backLabel = 'Back', endpoin
         );
       })}</tbody><tfoot><tr><td colSpan="11" className="text-right font-bold">Total Payable</td><td className="font-bold">{money(netAmount)}</td></tr><tr><td colSpan="11" className="text-right font-bold">Total Paid</td><td>{money(doc.paid)}</td></tr><tr><td colSpan="11" className="text-right font-bold">Cash Return</td><td>{money(changeReturn)}</td></tr><tr><td colSpan="11" className="text-right font-bold">Total Remaining</td><td>{money(doc.sellDue)}</td></tr></tfoot></table></div>
       <div className="mt-5 grid gap-4 lg:grid-cols-2"><div className="overflow-x-auto"><h2 className="mb-2 flex items-center justify-between font-semibold">Payment Methods<span className="rounded border border-line bg-[#eef1f7] px-2 py-0.5 text-[11px] font-semibold">{displayedPayments.length} Entr{displayedPayments.length === 1 ? 'y' : 'ies'}</span></h2><table className="dt"><thead><tr>{['Date', 'Amount', 'Payment Method', 'Payment Note'].map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody>{displayedPayments.length ? displayedPayments.map((payment, i) => <tr key={i}><td>{formatDate(doc.date)}</td><td>{money(payment.amount)}</td><td>{payment.method || '-'}</td><td>{payment.note || '-'}</td></tr>) : <tr><td colSpan="4" className="dt-empty">No payments recorded.</td></tr>}</tbody>{displayedPayments.length > 0 && <tfoot><tr><td className="text-right font-bold">Total Paid</td><td className="font-bold">{money2(paymentsTotal)}</td><td colSpan="2" /></tr></tfoot>}</table></div>{/* Tax & Amount Summary (26-10-2026) */}<div><h2 className="mb-2 flex items-center justify-between font-semibold">Tax &amp; Amount Summary<span className="rounded border border-line bg-[#eef1f7] px-2 py-0.5 text-[11px] font-semibold">{doc.invoiceNo || '-'}</span></h2><table className="dt"><tbody>{returnCreditTotal > 0 && (<><tr><td>New Sale Total</td><td className="text-right">₹{money2(saleItemsTotal)}</td></tr><tr className="text-red-700"><td>Less: Return Credit</td><td className="text-right">-₹{money2(returnCreditTotal)}</td></tr></>)}<tr><td>Sub Total</td><td className="text-right">₹{money2(itemsSubTotal)}</td></tr>{shippingAmount > 0 && <tr><td>Shipping</td><td className="text-right">₹{money2(shippingAmount)}</td></tr>}<tr><td>Taxable Amount</td><td className="text-right">₹{money2(taxableAmount)}</td></tr><tr><td>Tax (CGST + SGST)</td><td className="text-right">₹{money2(taxTotal)}</td></tr><tr><td>Round Off</td><td className="text-right">₹{money2(roundOff)}</td></tr><tr><td>Total Paid</td><td className="text-right">₹{money2(doc.paid)}</td></tr><tr className="bg-[#e7f6ec]"><td className="font-bold">Net Amount</td><td className="text-right font-bold">₹{money(netAmount)}</td></tr></tbody></table></div></div>
+      {Array.isArray(doc.returns) && doc.returns.length > 0 && (
+        <div className="mt-5 overflow-x-auto">
+          <h2 className="mb-2 flex items-center justify-between font-semibold text-red-700">
+            Returns / Credit Notes
+            <span className="rounded border border-red-200 bg-[#fef2f2] px-2 py-0.5 text-[11px] font-semibold text-red-700">
+              {doc.returns.length} Return{doc.returns.length === 1 ? '' : 's'}
+            </span>
+          </h2>
+          <table className="dt">
+            <thead>
+              <tr>
+                <th>Credit Note No</th>
+                <th>Date</th>
+                <th>Returned Barcodes &amp; Qty</th>
+                <th className="text-right">Refund Amount</th>
+                <th>Refund Mode</th>
+                <th>Reason</th>
+                <th>Exchange Invoice</th>
+              </tr>
+            </thead>
+            <tbody>
+              {doc.returns.map((ret) => (
+                <tr key={ret._id} className="bg-[#fff7f7]">
+                  <td className="font-semibold text-red-700">{ret.invoiceNo || '-'}</td>
+                  <td>{formatDate(ret.date)}</td>
+                  <td className="font-mono text-[12px]">
+                    {(ret.items || []).map((li) => `${li.barcodeNo} (${li.qty}${li.uom ? ' ' + li.uom : ''})`).join(', ') || '-'}
+                  </td>
+                  <td className="text-right font-semibold text-red-700">₹{money2(ret.refundAmount)}</td>
+                  <td>{ret.refundMode || '-'}</td>
+                  <td>{ret.reason || '-'}</td>
+                  <td>
+                    {ret.exchangeInvoiceId ? (
+                      <Link href={`/admin/transaction/sell/pos/view/${ret.exchangeInvoiceId}`} className="font-semibold text-brand underline">
+                        {ret.exchangeInvoiceNo || 'View Exchange'}
+                      </Link>
+                    ) : (ret.exchangeInvoiceNo || '-')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {/* on screen only - not in the shared PDF (user, 23-10-2026) */}
       <div className="mt-4 grid gap-2 text-[13px] md:grid-cols-2" data-html2canvas-ignore="true"><div><b>Sell note:</b> {doc.sellNote || '-'}</div><div><b>Staff note:</b> {doc.staffNote || '-'}</div></div>
       {/* DIRECT WHATSAPP BOX (27-10-2026) - never part of the PDF */}

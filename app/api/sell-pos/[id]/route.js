@@ -49,11 +49,12 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const [business, location, customer, counter] = await Promise.all([
+  const [business, location, customer, counter, linkedReturns] = await Promise.all([
     doc.businessId ? Business.findById(doc.businessId).lean() : null,
     doc.locationId ? CompanyLocation.findById(doc.locationId).lean() : null,
     doc.customerId ? Customer.findById(doc.customerId).lean() : null,
     doc.counterId ? PosCounter.findById(doc.counterId).lean() : null,
+    PosReturn.find({ parentInvoiceId: doc._id }).sort({ date: -1, createdAt: -1 }).lean(),
   ]);
   /* The sales person is recorded per LINE (the till's Sales Person column),
      as a Staff Management -> Sales Persons id. Resolved to names here so the
@@ -104,6 +105,17 @@ export async function GET(req, { params }) {
     customerGstn: customerData?.gstNo || '',
     items,
     salesPersonName: salesPersonNames.join(', '),
+    returns: (linkedReturns || []).map((r) => ({
+      ...r,
+      _id: String(r._id),
+      parentInvoiceId: r.parentInvoiceId ? String(r.parentInvoiceId) : '',
+      exchangeInvoiceId: r.exchangeInvoiceId ? String(r.exchangeInvoiceId) : '',
+    })),
+    exchangeParentInvoiceId: doc.exchangeParentInvoiceId ? String(doc.exchangeParentInvoiceId) : '',
+    exchangeParentInvoiceNo: doc.exchangeParentInvoiceNo || '',
+    exchangeReturnId: doc.exchangeReturnId ? String(doc.exchangeReturnId) : '',
+    exchangeReturnNo: doc.exchangeReturnNo || '',
+    exchangeCreditAmount: Number(doc.exchangeCreditAmount || 0),
     status: doc.paymentStatus === 'Paid' ? 'FINALIZED' : doc.paymentStatus || 'DRAFT',
   } });
 }

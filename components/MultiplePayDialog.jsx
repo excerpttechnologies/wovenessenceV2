@@ -79,9 +79,12 @@ export default function MultiplePayDialog({
   const [salesChannel, setSalesChannel] = useState(
     String(initialSalesChannel || '') === 'instagram' ? 'instagram' : ''
   );
+  const payable = round2(totalPayable);
+  const targetPayable = Math.max(0, payable);
+  const refundDue = payable < 0 ? round2(Math.abs(payable)) : 0;
   const totalPaying = round2(payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0));
-  const changeReturn = round2(Math.max(0, totalPaying - round2(totalPayable)));
-  const balance = round2(Math.max(0, round2(totalPayable) - totalPaying));
+  const changeReturn = round2(Math.max(0, totalPaying - targetPayable));
+  const balance = round2(Math.max(0, targetPayable - totalPaying));
 
   /* The + on the UPI/Card row: one more UPI/Card row, right under it - for a
      bill split across two UPI payments. Removable, like any added row. */
@@ -106,7 +109,7 @@ export default function MultiplePayDialog({
      Total Paying / Balance add up as before. */
   function chooseMethod(index) {
     setSelectedIndex(index);
-    const payableText = String(round2(totalPayable));
+    const payableText = String(targetPayable);
     setPayments((current) => current.map((payment, i) => (
       i === index
         ? { ...payment, amount: payableText }
@@ -155,7 +158,7 @@ export default function MultiplePayDialog({
             <div className="mt-3 grid gap-2 md:grid-cols-3"><label className="field-label">Sell note<input className="f-input" value={sellNote} onChange={(event) => setSellNote(event.target.value)} /></label><label className="field-label">Staff note<input className="f-input" value={staffNote} onChange={(event) => setStaffNote(event.target.value)} /></label><label className="field-label">Sales channel<select className="f-input" value={salesChannel} onChange={(event) => setSalesChannel(event.target.value)}><option value="">Offline Store</option><option value="instagram">Instagram</option></select></label></div>
             <button type="button" className="btn btn-primary mx-auto mt-4 flex min-w-52 justify-center" disabled={saving} onClick={() => onSubmit({ payments, sellNote, staffNote, salesChannel })}>{saving ? 'Saving...' : submitLabel}</button>
           </div>
-          <div className="rounded-lg bg-[#ffc400] p-4 text-ink shadow-inner"><div className="border-b border-black/15 pb-3"><div className="text-[12px] font-semibold">Total Items:</div><div className="text-xl font-bold">{totalItems}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Total Payable:</div><div className="text-xl font-bold">{money(totalPayable)}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Total Paying:</div><div className="text-xl font-bold">{money(totalPaying)}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Cash Return:</div><div className="text-xl font-bold text-danger">{money(changeReturn)}</div></div><div className="pt-3"><div className="text-[12px] font-semibold">Balance:</div><div className="text-xl font-bold">{money(balance)}</div></div></div>
+          <div className="rounded-lg bg-[#ffc400] p-4 text-ink shadow-inner"><div className="border-b border-black/15 pb-3"><div className="text-[12px] font-semibold">Total Items:</div><div className="text-xl font-bold">{totalItems}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">{refundDue > 0 ? 'Refund Due to Customer:' : 'Total Payable:'}</div><div className={'text-xl font-bold ' + (refundDue > 0 ? 'text-danger' : '')}>{money(refundDue > 0 ? refundDue : targetPayable)}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Total Paying:</div><div className="text-xl font-bold">{money(totalPaying)}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Cash Return:</div><div className="text-xl font-bold text-danger">{money(changeReturn)}</div></div><div className="pt-3"><div className="text-[12px] font-semibold">Balance:</div><div className="text-xl font-bold">{money(balance)}</div></div></div>
         </div>
       </div>
     </div>

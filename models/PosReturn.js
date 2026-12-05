@@ -21,15 +21,18 @@ const PosReturnSchema = new mongoose.Schema(
   {
     businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },
     locationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation', default: null, index: true },
+    stockPointId: { type: mongoose.Schema.Types.ObjectId, ref: 'stockPoint', default: null },
     finYear: { type: String, default: '', index: true },
     date: { type: Date, default: null },
 
     /* the credit note's own number */
     invoiceNo: { type: String, default: '', index: true },
 
-    /* what is being credited */
+    /* what is being credited, and any linked replacement exchange invoice */
     parentInvoice: { type: String, default: '', index: true },
     parentInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'posInvoice', default: null },
+    exchangeInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'posInvoice', default: null, index: true },
+    exchangeInvoiceNo: { type: String, default: '' },
 
     customerId: { type: mongoose.Schema.Types.ObjectId, default: null },
     customerName: { type: String, default: '' },
@@ -37,6 +40,8 @@ const PosReturnSchema = new mongoose.Schema(
 
     /* money. refundAmount is what actually left the till. */
     totalAmount: { type: Number, default: 0 },
+    taxableAmount: { type: Number, default: 0 },
+    taxAmount: { type: Number, default: 0 },
     refundAmount: { type: Number, default: 0 },
     refundMode: { type: String, default: 'Cash' },
     paymentStatus: { type: String, default: 'Refunded' },

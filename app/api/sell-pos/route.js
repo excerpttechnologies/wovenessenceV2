@@ -1,6 +1,7 @@
 import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
+import PosReturn from '@/models/PosReturn';
 import { ROLES } from '@/models/User';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import Business from '@/models/Business';
@@ -28,7 +29,8 @@ import {
   resolveCustomerLoyalty, pointsBalance, allowedRedemption, redemptionValue, saleLedgerRows,
   businessTimeZone,
 } from '@/lib/loyalty';
-import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
 
 /* Permission gate for this screen.
@@ -677,10 +679,85 @@ export const POST = handler(async (req) => {
   doc.sellDue = Math.max(0, round2(doc.totalAmount - doc.paid));
   doc.paymentStatus = doc.sellDue === 0 ? 'Paid' : doc.paid > 0 ? 'Part Paid' : 'Unpaid';
 
-  /* Barcoded lines are the ones that move stock. A line entered from the item
+  /* Split sale vs exchange-return legs. Return lines do NOT decrement stock as
+     outbound sales; they must trace back to an original invoice (or pre-saved
+     PosReturn credit) and restore stock via executePosReturnInTransaction. */
+  const saleLines = (doc.items || []).filter((l) => !l.isReturn);
+  const returnLines = (doc.items || []).filter((l) => l.isReturn);
+  const exchangeInvoiceId = isValidObjectId(body.data?.exchangeInvoiceId) ? body.data.exchangeInvoiceId : null;
+  const exchangeReturnId = isValidObjectId(body.data?.exchangeReturnId) ? body.data.exchangeReturnId : null;
+
+  let parentInv = null;
+  let existingCredit = null;
+  if (returnLines.length > 0 || exchangeInvoiceId || exchangeReturnId) {
+    await requirePermission(PERMISSIONS.POS_RETURN, { locationId: scope.locationId });
+    const retDenied = await screenDenial({
+      session,
+      screen: SCREENS.POS_RETURN,
+      label: 'POS returns',
+      action: PERM.CREATE,
+      businessId: doc.businessId || scope.businessId || body.business,
+    });
+    if (retDenied) return json({ error: retDenied.message, code: retDenied.code }, 403);
+
+    if (exchangeReturnId) {
+      existingCredit = await PosReturn.findById(exchangeReturnId).lean();
+      if (!existingCredit) {
+        return json({ error: 'Selected return credit note was not found.', code: 'RETURN_NOT_FOUND' }, 422);
+      }
+      const credLocDenied = await assertDocumentLocationAccess(session, existingCredit);
+      if (credLocDenied) return credLocDenied;
+      if (doc.businessId && String(existingCredit.businessId) !== String(doc.businessId)) {
+        return json({ error: 'Return credit note belongs to a different business.', code: 'BUSINESS_MISMATCH' }, 422);
+      }
+      if (existingCredit.exchangeInvoiceId) {
+        return json({
+          error: `Return credit ${existingCredit.invoiceNo || ''} was already applied to exchange invoice ${existingCredit.exchangeInvoiceNo || ''}.`,
+          code: 'CREDIT_ALREADY_USED',
+        }, 409);
+      }
+      if (existingCredit.parentInvoiceId) {
+        parentInv = await PosInvoice.findById(existingCredit.parentInvoiceId).lean();
+      }
+      doc.exchangeReturnId = existingCredit._id;
+      doc.exchangeReturnNo = existingCredit.invoiceNo || '';
+      doc.exchangeCreditAmount = round2(existingCredit.totalAmount || 0);
+    } else if (returnLines.length > 0) {
+      if (!exchangeInvoiceId) {
+        return json({
+          error: 'Select the original POS invoice for the returned exchange item before billing.',
+          code: 'PARENT_INVOICE_REQUIRED',
+        }, 422);
+      }
+      if (returnLines.some((l) => !l.barcodeNo)) {
+        return json({
+          error: 'Returned exchange items must reference a sold barcode.',
+          code: 'BARCODE_REQUIRED',
+        }, 422);
+      }
+      parentInv = await PosInvoice.findById(exchangeInvoiceId).lean();
+      if (!parentInv) {
+        return json({ error: 'Original POS invoice was not found for this exchange.', code: 'NOT_FOUND' }, 422);
+      }
+      const parentLocDenied = await assertDocumentLocationAccess(session, parentInv);
+      if (parentLocDenied) return parentLocDenied;
+      if (doc.businessId && String(parentInv.businessId) !== String(doc.businessId)) {
+        return json({ error: 'Original invoice belongs to a different business.', code: 'BUSINESS_MISMATCH' }, 422);
+      }
+    } else if (exchangeInvoiceId) {
+      parentInv = await PosInvoice.findById(exchangeInvoiceId).lean();
+    }
+
+    if (parentInv) {
+      doc.exchangeParentInvoiceId = parentInv._id;
+      doc.exchangeParentInvoiceNo = parentInv.invoiceNo || '';
+    }
+  }
+
+  /* Barcoded sale lines are the ones that move stock outward. A line entered from the item
      master without a barcode still bills, but cannot decrement a specific
      unit - there is nothing physical to decrement. */
-  const codes = [...new Set((doc.items || []).map((l) => String(l.barcodeNo || '').trim()).filter(Boolean))];
+  const codes = [...new Set(saleLines.map((l) => String(l.barcodeNo || '').trim()).filter(Boolean))];
 
   const created = await withTransaction(async (dbSession) => {
     /* Re-read and re-check every barcode INSIDE the transaction. The till may
@@ -706,6 +783,7 @@ export const POST = handler(async (req) => {
     /* The line keeps the unit's own number, whatever spelling reached the
        till - returns and exchanges look the sale up by it. */
     (doc.items || []).forEach((l) => {
+      if (l.isReturn) return;
       const unit = l.barcodeNo ? unitOf.get(barcodeKey(l.barcodeNo)) : null;
       if (unit) l.barcodeNo = unit.barcodeNo || unit.barcodeGenerated || l.barcodeNo;
     });
@@ -821,7 +899,7 @@ export const POST = handler(async (req) => {
     const qtyByUnit = new Map();
     if (units.length) {
       const asked = new Map();
-      (doc.items || []).forEach((l) => {
+      saleLines.forEach((l) => {
         const unit = l.barcodeNo ? unitOf.get(barcodeKey(l.barcodeNo)) : null;
         const q = Number(l.qty);
         if (unit && q > 0) asked.set(String(unit._id), (asked.get(String(unit._id)) || 0) + q);
@@ -863,6 +941,61 @@ export const POST = handler(async (req) => {
       await sellUnits({
         units: toSell, invoice, locationId: doc.locationId, user: session, session: dbSession, qtyByUnit, allowNegativeStock: true,
       });
+    }
+
+    /* Exchange return leg: either claim an existing PosReturn credit note once
+       or atomically create the linked PosReturn + stock inward in this tx. */
+    if (exchangeReturnId) {
+      const claimed = await PosReturn.findOneAndUpdate(
+        { _id: exchangeReturnId, exchangeInvoiceId: null },
+        { $set: { exchangeInvoiceId: invoice._id, exchangeInvoiceNo: invoice.invoiceNo } },
+        { session: dbSession || undefined, new: true }
+      );
+      if (!claimed) {
+        throw new InventoryError(
+          'CREDIT_ALREADY_USED',
+          'This return credit note was already applied to another exchange invoice.',
+          { status: 409 }
+        );
+      }
+    } else if (returnLines.length > 0 && parentInv) {
+      const credit = await executePosReturnInTransaction({
+        dbSession,
+        invoice: parentInv,
+        requestedItems: returnLines.map((r) => ({ barcodeNo: r.barcodeNo, qty: r.qty })),
+        businessId: doc.businessId,
+        locationId: doc.locationId,
+        stockPointId: doc.stockPointId || parentInv.stockPointId || null,
+        finYear: doc.finYear || parentInv.finYear || '',
+        date: doc.date,
+        reason: String(body.data?.exchangeReason || 'Exchange'),
+        notes: `Exchanged against POS invoice ${invoice.invoiceNo}`,
+        refundMode: 'Exchange Credit',
+        refundAmount: undefined,
+        customerName: '',
+        processedBy: session.name || session.email || '',
+        user: session,
+        exchangeInvoiceId: invoice._id,
+        exchangeInvoiceNo: invoice.invoiceNo,
+      });
+      await PosInvoice.updateOne(
+        { _id: invoice._id },
+        {
+          $set: {
+            exchangeReturnId: credit._id,
+            exchangeReturnNo: credit.invoiceNo,
+            exchangeParentInvoiceId: parentInv._id,
+            exchangeParentInvoiceNo: parentInv.invoiceNo,
+            exchangeCreditAmount: credit.totalAmount,
+          },
+        },
+        dbSession ? { session: dbSession } : {}
+      );
+      invoice.exchangeReturnId = credit._id;
+      invoice.exchangeReturnNo = credit.invoiceNo;
+      invoice.exchangeParentInvoiceId = parentInv._id;
+      invoice.exchangeParentInvoiceNo = parentInv.invoiceNo;
+      invoice.exchangeCreditAmount = credit.totalAmount;
     }
 
     /* Lines the operator ticked STOCK ISSUE on are also recorded as a Stock
@@ -936,7 +1069,13 @@ export const POST = handler(async (req) => {
     return invoice;
   });
 
-  return json({ ok: true, id: String(created._id), invoiceNo: created.invoiceNo });
+  return json({
+    ok: true,
+    id: String(created._id),
+    invoiceNo: created.invoiceNo,
+    exchangeReturnId: created.exchangeReturnId ? String(created.exchangeReturnId) : '',
+    exchangeReturnNo: created.exchangeReturnNo || '',
+  });
 });
 
 /* Writes both key spellings, and carries the barcode through so the sale can

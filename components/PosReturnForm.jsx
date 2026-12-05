@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Icon from './Icon';
 import ProductImage from './ProductImage';
@@ -24,10 +24,20 @@ import { sameBarcode } from '@/lib/barcodeValue';
    ========================================================================== */
 
 const REASONS = ['Damaged', 'Wrong Size', 'Wrong Item', 'Not Satisfied', 'Other'];
-const REFUND_MODES = ['Cash'];
+const REFUND_MODES = ['Cash', 'UPI', 'Card', 'Bank Deposit'];
 
+const round2 = (v) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
+const round3 = (v) => Math.round(((Number(v) || 0) + Number.EPSILON) * 1000) / 1000;
 const money = (v) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dateText = (d) => (d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '-');
+
+function lineRefundForQty(line, qty) {
+  const soldQty = Number(line?.soldQty ?? line?.qty) || 1;
+  const fullNet = Number(line?.netAmount ?? line?.refundValue ?? 0) || 0;
+  const q = Number(qty) || 0;
+  if (q <= 0 || soldQty <= 0) return 0;
+  return round2((fullNet * q) / soldQty);
+}
 
 export default function PosReturnForm() {
   const router = useRouter();
@@ -37,13 +47,14 @@ export default function PosReturnForm() {
   const business = sp.get('business') || scope.business;
   const location = sp.get('location') || scope.location;
   const finYear = sp.get('finYear') || scope.finYear;
-  /* the customer selected on the till, when Return / Refund was pressed with
-     one on the bill - their past bills are listed below for ticking */
+  /* the customer or invoice passed when opened from the POS till */
   const customerId = sp.get('customer') || '';
+  const invoiceParam = sp.get('invoice') || '';
+  const barcodeParam = sp.get('barcode') || '';
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(invoiceParam);
   const [sale, setSale] = useState(null);
-  const [picked, setPicked] = useState([]);
+  const [pickedQtys, setPickedQtys] = useState({});
   const [reason, setReason] = useState(REASONS[0]);
   const [notes, setNotes] = useState('');
   const [refundMode, setRefundMode] = useState(REFUND_MODES[0]);
@@ -55,7 +66,8 @@ export default function PosReturnForm() {
   /* { customer, bills } for customerId, and which bill is ticked */
   const [history, setHistory] = useState(null);
   const [historyError, setHistoryError] = useState('');
-  const [pickedBill, setPickedBill] = useState('');
+  const [pickedBill, setPickedBill] = useState(invoiceParam);
+  const autoLoadedRef = useRef(false);
   const beep = useScanSound();
   const { lookup } = useBarcodeLookup({ business, location, intent: 'LOOKUP' });
 
@@ -75,9 +87,9 @@ export default function PosReturnForm() {
   }, [lookup]);
 
   /* --------------------------------------------------------- find sale -- */
-  /* `selectAll` ticks every line still returnable - used when a bill is
-     picked from the customer's list, so it can be submitted straight away */
-  const find = useCallback(async (text, byBarcode = false, selectAll = false) => {
+  /* `selectAll` ticks every line still returnable; `preselectBarcode` picks
+     one specific line (used when opened from an existing POS invoice row) */
+  const find = useCallback(async (text, byBarcode = false, selectAll = false, preselectBarcode = '') => {
     const term = String(text || '').trim();
     if (!term) return;
     setLoading(true);
@@ -91,11 +103,19 @@ export default function PosReturnForm() {
 
       /* the scanned piece is ticked by its line's own number, whichever
          spelling the label carried */
-      const line = byBarcode ? await lineFor(d.lines, term) : null;
+      const targetCode = preselectBarcode || (byBarcode ? term : '');
+      const line = targetCode ? await lineFor(d.lines, targetCode) : null;
+      const nextPicked = {};
+      if (line && line.returnable && line.barcodeNo) {
+        nextPicked[line.barcodeNo] = line.availableQty ?? line.qty;
+      } else if (selectAll) {
+        (d.lines || []).filter((l) => l.returnable && l.barcodeNo).forEach((l) => {
+          nextPicked[l.barcodeNo] = l.availableQty ?? l.qty;
+        });
+      }
       setSale(d);
-      setPicked(selectAll
-        ? (d.lines || []).filter((l) => l.returnable && l.barcodeNo).map((l) => l.barcodeNo)
-        : (line && line.returnable ? [line.barcodeNo] : []));
+      if (d?.invoice?._id) setPickedBill(d.invoice._id);
+      setPickedQtys(nextPicked);
       setRefundAmount('');
       beep('ok');
     } catch {
@@ -105,6 +125,13 @@ export default function PosReturnForm() {
       setLoading(false);
     }
   }, [business, location, beep, lineFor]);
+
+  /* Auto-load the invoice when navigated from /admin/pos/add?invoice=<id> */
+  useEffect(() => {
+    if (!invoiceParam || autoLoadedRef.current) return;
+    autoLoadedRef.current = true;
+    find(invoiceParam, false, !barcodeParam, barcodeParam);
+  }, [invoiceParam, barcodeParam, find]);
 
   /* The customer's bills, loaded once when the screen opens from the till
      with a customer selected. */
@@ -130,15 +157,10 @@ export default function PosReturnForm() {
     if (pickedBill === bill._id) {
       setPickedBill('');
       setSale(null);
-      setPicked([]);
+      setPickedQtys({});
       return;
     }
     setPickedBill(bill._id);
-    /* The search box is left alone - it stays for looking a bill up by
-       number or scan. Ticking a bill loads it below with every returnable
-       line already selected, so the return can be confirmed straight away;
-       the operator can still untick a line that is staying with the
-       customer. */
     find(bill.invoiceNo, false, true);
   }
 
@@ -161,7 +183,7 @@ export default function PosReturnForm() {
     }
     /* the selection holds the line's own number - what the return sends */
     const no = line.barcodeNo;
-    setPicked((p) => (p.includes(no) ? p : [...p, no]));
+    setPickedQtys((p) => (p[no] !== undefined ? p : { ...p, [no]: line.availableQty ?? line.qty }));
     setFlash({ type: 'ok', msg: line.itemName + ' selected' });
     beep('ok');
     return undefined;
@@ -170,21 +192,44 @@ export default function PosReturnForm() {
   useScanner(onScan, { enabled: !saving });
 
   /* ---------------------------------------------------------- totals ---- */
+  const pickedEntries = useMemo(() => Object.entries(pickedQtys), [pickedQtys]);
+
+  const invalidQtyMsg = useMemo(() => {
+    if (!sale) return '';
+    for (const [codeNo, rawQ] of pickedEntries) {
+      const line = sale.lines.find((l) => l.barcodeNo === codeNo);
+      if (!line) continue;
+      const q = round3(Number(rawQ));
+      const avail = round3(Number(line.availableQty ?? line.qty ?? 0));
+      if (!Number.isFinite(q) || q <= 0) {
+        return `Return quantity for ${codeNo} must be greater than zero.`;
+      }
+      if (q > avail + 0.0005) {
+        return `Cannot return ${q} of ${codeNo}. Only ${avail} available (Sold: ${line.soldQty ?? line.qty}, Previously returned: ${line.returnedQty ?? 0}).`;
+      }
+    }
+    return '';
+  }, [sale, pickedEntries]);
+
   const maxRefund = useMemo(() => {
     if (!sale) return 0;
     return round2(sale.lines
-      .filter((l) => picked.includes(l.barcodeNo))
-      .reduce((a, l) => a + l.refundValue, 0));
-  }, [sale, picked]);
+      .filter((l) => pickedQtys[l.barcodeNo] !== undefined)
+      .reduce((a, l) => {
+        const q = round3(Number(pickedQtys[l.barcodeNo]) || 0);
+        return a + lineRefundForQty(l, Math.min(q, Number(l.availableQty ?? l.qty ?? 0)));
+      }, 0));
+  }, [sale, pickedQtys]);
 
   const refund = refundAmount === '' ? maxRefund : Number(refundAmount) || 0;
-  const overRefund = refund > maxRefund + 0.001;
+  const overRefund = refund > maxRefund + 0.01;
 
   /* ---------------------------------------------------------- submit ---- */
   async function submit() {
     if (saving) return;
     setFlash(null);
-    if (!picked.length) { setFlash({ type: 'err', msg: 'Select the items being returned.' }); return; }
+    if (!pickedEntries.length) { setFlash({ type: 'err', msg: 'Select the items being returned.' }); return; }
+    if (invalidQtyMsg) { setFlash({ type: 'err', msg: invalidQtyMsg }); beep('err'); return; }
     if (overRefund) { setFlash({ type: 'err', msg: 'The refund cannot exceed ' + money(maxRefund) + '.' }); return; }
 
     setSaving(true);
@@ -196,7 +241,10 @@ export default function PosReturnForm() {
           business, location, finYear,
           data: {
             parentInvoiceId: sale.invoice._id,
-            barcodes: picked,
+            items: pickedEntries.map(([barcodeNo, rawQ]) => ({
+              barcodeNo,
+              qty: round3(Number(rawQ)),
+            })),
             reason, notes, refundMode,
             refundAmount: refundAmount === '' ? undefined : refund,
             customerName: sale.invoice.customerSnapshot?.businessName || '',
@@ -223,18 +271,44 @@ export default function PosReturnForm() {
         <div className="card-head"><span className="card-title"><Icon name="check" size={15} /> Return completed</span></div>
         <div className="card-body">
           <div className="flash flash-ok">
-            Credit note <b>{done.invoiceNo}</b> raised for {done.returnedCount} item(s).
+            Credit note <b>{done.invoiceNo}</b> raised for {done.returnedCount} item(s) ({done.returnedQty ?? done.returnedCount} qty).
             Refund <b>{money(done.refundAmount)}</b> by {refundMode}.
             The items are back in stock at this location.
           </div>
-          <div className="mt-3 flex gap-2">
-            <button type="button" className="btn btn-primary" onClick={() => router.push('/admin/transaction/sell/pos-return')}>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => router.push(`/admin/pos/add?business=${business || ''}&location=${location || ''}&finYear=${finYear || ''}&exchangeReturn=${done.id}`)}
+            >
+              <Icon name="shuffle" size={14} /> Create Exchange Sale
+            </button>
+            <button type="button" className="btn" onClick={() => router.push('/admin/transaction/sell/pos-return')}>
               View POS Returns
             </button>
+            {sale?.invoice?._id && (
+              <button type="button" className="btn" onClick={() => router.push(`/admin/transaction/sell/pos/view/${sale.invoice._id}`)}>
+                View Original Invoice
+              </button>
+            )}
             <button
               type="button"
               className="btn"
-              onClick={() => { setDone(null); setSale(null); setPicked([]); setQuery(''); setNotes(''); setRefundAmount(''); setPickedBill(''); setHistory(null); setHistoryError(''); if (customerId) { const qs = new URLSearchParams({ customer: customerId, business: business || '', location: location || '' }); fetch('/api/sell-pos-return/lookup?' + qs, { cache: 'no-store' }).then((r) => r.json()).then((d) => setHistory(d.bills ? d : null)).catch(() => {}); } }}
+              onClick={() => {
+                setDone(null);
+                setSale(null);
+                setPickedQtys({});
+                setQuery('');
+                setNotes('');
+                setRefundAmount('');
+                setPickedBill('');
+                setHistory(null);
+                setHistoryError('');
+                if (customerId) {
+                  const qs = new URLSearchParams({ customer: customerId, business: business || '', location: location || '' });
+                  fetch('/api/sell-pos-return/lookup?' + qs, { cache: 'no-store' }).then((r) => r.json()).then((d) => setHistory(d.bills ? d : null)).catch(() => {});
+                }
+              }}
             >
               Process another return
             </button>
@@ -379,42 +453,79 @@ export default function PosReturnForm() {
                     <th style={{ width: 70 }}>Image</th>
                     <th>Barcode</th>
                     <th>Item</th>
-                    <th className="text-right">Qty</th>
+                    <th className="text-right">Sold Qty</th>
+                    <th className="text-right">Returned</th>
+                    <th className="text-right">Available</th>
+                    <th className="text-right">Return Qty</th>
                     <th className="text-right">Rate</th>
                     <th className="text-right">Refund</th>
                     <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {sale.lines.map((l, i) => (
-                    <tr
-                      key={l.barcodeNo || i}
-                      className={picked.includes(l.barcodeNo) ? 'bg-[#f0f7ff]' : (!l.returnable ? 'opacity-60' : '')}
-                    >
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={'Return ' + (l.itemName || l.barcodeNo)}
-                          disabled={!l.returnable}
-                          checked={picked.includes(l.barcodeNo)}
-                          onChange={() => setPicked((p) =>
-                            p.includes(l.barcodeNo) ? p.filter((b) => b !== l.barcodeNo) : [...p, l.barcodeNo])}
-                        />
-                      </td>
-                      <td><ProductImage src={l.image} alt={l.itemName} size={52} /></td>
-                      <td className="font-mono text-[12px]">{l.barcodeNo || '-'}</td>
-                      <td>
-                        <div className="font-semibold">{l.itemName || l.itemCode}</div>
-                        {l.itemCode && <div className="text-[11px] text-inkmuted">{l.itemCode}</div>}
-                      </td>
-                      <td className="text-right">{l.qty}</td>
-                      <td className="text-right">{money(l.rate)}</td>
-                      <td className="text-right">{money(l.refundValue)}</td>
-                      <td className={'text-[12px] ' + (l.returnable ? 'text-[#0b7a3e]' : 'text-danger')}>
-                        {l.returnable ? 'Returnable' : l.blockedReason}
-                      </td>
-                    </tr>
-                  ))}
+                  {sale.lines.map((l, i) => {
+                    const isPicked = pickedQtys[l.barcodeNo] !== undefined;
+                    const chosenQty = isPicked ? pickedQtys[l.barcodeNo] : (l.availableQty ?? l.qty);
+                    const lineRefund = l.returnable
+                      ? lineRefundForQty(l, isPicked ? chosenQty : (l.availableQty ?? l.qty))
+                      : 0;
+                    return (
+                      <tr
+                        key={l.barcodeNo || i}
+                        className={isPicked ? 'bg-[#f0f7ff]' : (!l.returnable ? 'opacity-60' : '')}
+                      >
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={'Return ' + (l.itemName || l.barcodeNo)}
+                            disabled={!l.returnable}
+                            checked={isPicked}
+                            onChange={() => setPickedQtys((prev) => {
+                              if (prev[l.barcodeNo] !== undefined) {
+                                const next = { ...prev };
+                                delete next[l.barcodeNo];
+                                return next;
+                              }
+                              return { ...prev, [l.barcodeNo]: l.availableQty ?? l.qty };
+                            })}
+                          />
+                        </td>
+                        <td><ProductImage src={l.image} alt={l.itemName} size={52} /></td>
+                        <td className="font-mono text-[12px]">{l.barcodeNo || '-'}</td>
+                        <td>
+                          <div className="font-semibold">{l.itemName || l.itemCode}</div>
+                          {l.itemCode && <div className="text-[11px] text-inkmuted">{l.itemCode}</div>}
+                        </td>
+                        <td className="text-right">{l.soldQty ?? l.qty}{l.uom ? ' ' + l.uom : ''}</td>
+                        <td className="text-right">{l.returnedQty ?? 0}</td>
+                        <td className="text-right font-semibold">{l.availableQty ?? (l.returnable ? l.qty : 0)}</td>
+                        <td className="text-right">
+                          {l.returnable ? (
+                            <input
+                              type="number"
+                              className="f-input w-20 text-right"
+                              disabled={!isPicked}
+                              min={l.allowDecimal ? '0.001' : '1'}
+                              max={l.availableQty ?? l.qty}
+                              step={l.allowDecimal ? '0.01' : '1'}
+                              value={isPicked ? chosenQty : ''}
+                              placeholder={String(l.availableQty ?? l.qty)}
+                              onWheel={(e) => e.currentTarget.blur()}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setPickedQtys((prev) => ({ ...prev, [l.barcodeNo]: val }));
+                              }}
+                            />
+                          ) : '-'}
+                        </td>
+                        <td className="text-right">{money(l.rate)}</td>
+                        <td className="text-right">{money(lineRefund)}</td>
+                        <td className={'text-[12px] ' + (l.returnable ? 'text-[#0b7a3e]' : 'text-danger')}>
+                          {l.returnable ? 'Returnable' : l.blockedReason}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -463,17 +574,18 @@ export default function PosReturnForm() {
               </div>
 
               <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <Tile label="Items selected" value={picked.length} />
+                <Tile label="Items selected" value={pickedEntries.length} />
                 <Tile label="Max refundable" value={money(maxRefund)} />
-                <Tile label="Refunding" value={money(refund)} tone={overRefund ? 'err' : 'ok'} />
+                <Tile label="Refunding" value={money(refund)} tone={overRefund || invalidQtyMsg ? 'err' : 'ok'} />
                 <Tile label="Mode" value={refundMode} />
               </div>
+              {invalidQtyMsg && <div className="mt-2 text-[12px] font-medium text-danger">{invalidQtyMsg}</div>}
             </div>
 
             <button
               type="button"
               className="btn btn-primary btn-submit"
-              disabled={saving || !picked.length || overRefund}
+              disabled={saving || !pickedEntries.length || Boolean(invalidQtyMsg) || overRefund}
               onClick={submit}
             >
               {saving ? <span className="spin" /> : <Icon name="undo" size={14} />}
@@ -485,8 +597,6 @@ export default function PosReturnForm() {
     </div>
   );
 }
-
-const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 
 const Info = ({ label, value }) => (
   <div><span className="text-inkmuted">{label}: </span><span className="font-medium text-ink">{value}</span></div>

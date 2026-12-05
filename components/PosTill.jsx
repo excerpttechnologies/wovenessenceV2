@@ -10,6 +10,7 @@ import { useScanner, useBarcodeLookup, useScanSound } from '@/components/useScan
 import { useOptions } from '@/components/useOptions';
 import { useScope } from '@/components/ScopeContext';
 import MultiplePayDialog from '@/components/MultiplePayDialog';
+import PosInvoiceReturnModal from '@/components/PosInvoiceReturnModal';
 import SupplierImportPanel from '@/components/SupplierImportPanel';
 import { uomTypeOf, posQtyConfig, stepPosQty, fallbackPosQty, roundStepQty } from '@/lib/barcodeUnits';
 import { round2, roundRupee } from '@/lib/posRounding';
@@ -427,9 +428,11 @@ export default function PosTill() {
   const canCreateCustomer = canReadCustomer && (isCashier || can('/admin/contact/customer', 'create'));
   const canReadMasterStockReport = permsReady && can('/admin/report/master-stock-report', 'read');
   const canAdjustStock = permsReady && can('/admin/transaction/sell/pos', 'adjustStock');
+  const canPosReturn = permsReady && can('/admin/transaction/sell/pos-return', 'create');
   const initialBusiness = sp.get('business') || '';
   const initialLocation = sp.get('location') || '';
   const finYear = sp.get('finYear') || '2026-2027';
+  const exchangeReturnParam = sp.get('exchangeReturn') || '';
   /* ?invoice=<id> opens the till in EDIT mode for an existing POS bill -
      the list page's Edit action links here. Loaded once below; saving goes
      to PUT /api/sell-pos/<id> instead of creating a new invoice. */
@@ -557,7 +560,14 @@ export default function PosTill() {
   /* 'qty' | 'scan' | null - where the cursor should go once the row just
      added has been rendered. Cleared as soon as it has been honoured. */
   const [focusAfterAdd, setFocusAfterAdd] = useState(null);
+  const [editMeta, setEditMeta] = useState(null);
+  const [showReturnModal, setShowReturnModal] = useState(false);
+  const [returnModalExchangeHint, setReturnModalExchangeHint] = useState(false);
   const [exchangeInvoiceId, setExchangeInvoiceId] = useState('');
+  const [exchangeParentNo, setExchangeParentNo] = useState('');
+  const [exchangeReturnId, setExchangeReturnId] = useState('');
+  const [exchangeReturnNo, setExchangeReturnNo] = useState('');
+  const [exchangeReason, setExchangeReason] = useState('Exchange');
   const [holds, setHolds] = useState([]);
   const [showHolds, setShowHolds] = useState(false);
   const [holding, setHolding] = useState(false);
@@ -651,6 +661,24 @@ export default function PosTill() {
      straight back; barcodeNo/itemName/rate are the server's canonical
      spellings and are aliased onto the names the grid reads. */
   const editLoadedRef = useRef(false);
+  const reloadEditMeta = useCallback(async (id) => {
+    if (!id) return;
+    try {
+      const r = await fetch(`/api/sell-pos/${id}`, { cache: 'no-store' });
+      const d = await r.json();
+      if (!d?.doc) return;
+      const doc = d.doc;
+      setEditMeta({
+        invoiceNo: doc.invoiceNo || '',
+        payments: Array.isArray(doc.payments) ? doc.payments : [],
+        sellNote: doc.sellNote || '',
+        staffNote: doc.staffNote || '',
+        salesChannel: doc.salesChannel || '',
+        returns: Array.isArray(doc.returns) ? doc.returns : [],
+      });
+    } catch { /* ignore reload failure */ }
+  }, []);
+
   useEffect(() => {
     if (!editId || editLoadedRef.current) return;
     editLoadedRef.current = true;
@@ -660,14 +688,29 @@ export default function PosTill() {
       .then((d) => {
         if (off || !d?.doc) return;
         const doc = d.doc;
+        setEditMeta({
+          invoiceNo: doc.invoiceNo || '',
+          payments: Array.isArray(doc.payments) ? doc.payments : [],
+          sellNote: doc.sellNote || '',
+          staffNote: doc.staffNote || '',
+          salesChannel: doc.salesChannel || '',
+          returns: Array.isArray(doc.returns) ? doc.returns : [],
+        });
         setBusiness(String(doc.businessId || business));
         setLocation(String(doc.locationId || location));
         setSaleDate(doc.date ? String(doc.date).slice(0, 10) : saleDate);
         setCounter(doc.counterId ? String(doc.counterId) : '');
         setPayMode(doc.billingType || 'Cash');
         setShipping(Number(doc.shipping || 0));
+        if (doc.customerId && doc.customerSnapshot) {
+          const cid = String(doc.customerId);
+          setCustomerOptions((opts) => [
+            { value: cid, label: customerLabel(doc.customerSnapshot), customer: doc.customerSnapshot },
+            ...opts.filter((o) => o.value !== cid && o.value !== 'walkin'),
+          ]);
+        }
         setCustomer(doc.customerId ? String(doc.customerId) : 'walkin');
-        setSelectedCustomer(null);
+        setSelectedCustomer(doc.customerSnapshot || null);
         setCustomerSearch('');
         const spId = String((doc.items || []).find((l) => l.salesPerson)?.salesPerson || '');
         if (spId) setSalesPerson(spId);
@@ -682,6 +725,60 @@ export default function PosTill() {
     return () => { off = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editId]);
+
+  /* Load an existing PosReturn credit note onto a fresh exchange bill when
+     opened via /admin/pos/add?exchangeReturn=<posReturnId>. */
+  const exchangeReturnLoadedRef = useRef('');
+  useEffect(() => {
+    if (editId || !exchangeReturnParam || exchangeReturnLoadedRef.current === exchangeReturnParam) return;
+    exchangeReturnLoadedRef.current = exchangeReturnParam;
+    let off = false;
+    fetch(`/api/sell-pos-return/${exchangeReturnParam}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (off || !d?.doc) return;
+        const ret = d.doc;
+        if (ret.exchangeInvoiceId) {
+          setMsg(`Credit note ${ret.invoiceNo || ''} was already used on exchange invoice ${ret.exchangeInvoiceNo || ''}.`);
+          return;
+        }
+        if (ret.businessId) setBusiness(String(ret.businessId));
+        if (ret.locationId) setLocation(String(ret.locationId));
+        if (ret.customerId) setCustomer(String(ret.customerId));
+        setIsExchange(true);
+        setExchangeReturnId(String(ret._id));
+        setExchangeReturnNo(ret.invoiceNo || '');
+        setExchangeInvoiceId(ret.parentInvoiceId ? String(ret.parentInvoiceId) : '');
+        setExchangeParentNo(ret.parentInvoice || '');
+        setExchangeReason(ret.reason || 'Exchange');
+        setItems((ret.items || []).map((l) => ({
+          itemId: l.originalItemId || l.barcodeNo,
+          barcodeNo: l.barcodeNo || '',
+          barcode: l.barcodeNo || '',
+          code: l.itemCode || l.code || '',
+          itemCode: l.itemCode || l.code || '',
+          name: l.itemName || l.description || l.itemCode || '',
+          itemName: l.itemName || '',
+          description: l.description || l.itemName || '',
+          hsn: l.hsn || '',
+          gst: Number(l.gst || 0),
+          uom: l.uom || '',
+          uomType: l.uomType || '',
+          qty: Number(l.qty || 1),
+          closing: Number(l.qty || 1),
+          rsp: Number(l.rsp ?? l.rate ?? 0),
+          rate: Number(l.rate ?? l.rsp ?? 0),
+          discountPct: Number(l.discountPct || 0),
+          salesPerson: l.salesPerson ? String(l.salesPerson) : '',
+          image: l.image || '',
+          isReturn: true,
+          creditLocked: true,
+        })));
+        setMsg(`Exchange credit note ${ret.invoiceNo || ''} loaded. Scan new replacement items to complete exchange.`);
+      })
+      .catch(() => {});
+    return () => { off = true; };
+  }, [editId, exchangeReturnParam]);
 
   function changeBusiness(value) {
     setBusiness(value);
@@ -790,7 +887,11 @@ export default function PosTill() {
   }, [business, location, code]);
 
   function updateItem(index, key, value) {
-    setItems((rows) => rows.map((row, i) => i === index ? { ...row, [key]: value } : row));
+    setItems((rows) => rows.map((row, i) => {
+      if (i !== index) return row;
+      if (row.creditLocked && (key === 'qty' || key === 'rsp' || key === 'discountPct')) return row;
+      return { ...row, [key]: value };
+    }));
   }
 
   /* STOCK ISSUE and STOCK ADDITION are opposite directions of the same
@@ -885,7 +986,12 @@ export default function PosTill() {
   const noSalesPerson = canReadSalesPerson ? items.filter((item) => !item.salesPerson).length : 0;
   /* a quantity on every line - an MTR line can be left at 0 or "0." while typing (22-10-2026) */
   const noQty = items.some((item) => !(Number(item.qty) > 0));
+  const overReturnQtyItem = items.find(
+    (item) => item.isReturn && Number(item.closing || 0) > 0 && Number(item.qty || 0) > Number(item.closing) + 0.0005
+  );
   const payBlockMsg = noQty ? 'Please enter the quantity on every line.'
+    : overReturnQtyItem
+    ? `Return quantity for ${overReturnQtyItem.barcodeNo || overReturnQtyItem.name} cannot exceed ${overReturnQtyItem.closing}.`
     : noSalesPerson
     ? (noSalesPerson === items.length ? 'Please select the Sales Person.' : 'Please select the Sales Person on every line (' + noSalesPerson + ' line(s) missing).')
     : !counter ? 'Please select the Cash Counter.'
@@ -1050,9 +1156,13 @@ export default function PosTill() {
     setExchangeBusy(true);
     try {
       setExchangeInvoiceId(row._id);
+      setExchangeParentNo(row.invoiceNo || '');
       const res = await lookupReturn(row.barcodeNo || exchangePick?.code || '', []);
       if (!res.ok) { setMsg(res.error); beep('err'); return; }
-      addBarcodeUnit(res.unit, row.salesPerson ? { salesPerson: row.salesPerson } : {});
+      addBarcodeUnit(res.unit, {
+        ...(row.salesPerson ? { salesPerson: row.salesPerson } : {}),
+        ...(Number(row.qty) > 0 && Number(row.qty) < 1 ? { qty: Number(row.qty) } : {}),
+      });
       setExchangePick(null);
       beep('ok');
     } finally {
@@ -1239,6 +1349,7 @@ export default function PosTill() {
      other - which is how a "cleared" screen keeps the last customer. */
   function clearTill() {
     setItems([]);
+    scannedRef.current = [];
     setActiveRow(null);
     /* the next bill is a different bill, and may be a different customer */
     setRedeemPoints(0);
@@ -1253,6 +1364,13 @@ export default function PosTill() {
     setShippingDraft('');
     setLineDiscPct('');
     setLineDiscAmt('');
+    setIsExchange(false);
+    setExchangePick(null);
+    setExchangeInvoiceId('');
+    setExchangeParentNo('');
+    setExchangeReturnId('');
+    setExchangeReturnNo('');
+    setExchangeReason('Exchange');
   }
 
   /* BILL IN PROGRESS SURVIVES A PAGE REFRESH (user, 22-10-2026). The lines
@@ -1266,6 +1384,7 @@ export default function PosTill() {
   const draftLoadedRef = useRef('');      // the scope whose copy has been read
   const draftJustLoadedRef = useRef(false);
   useEffect(() => {
+    if (editId || exchangeReturnParam) return;
     if (!draftKey || draftLoadedRef.current === draftKey) return;
     draftLoadedRef.current = draftKey;
     draftJustLoadedRef.current = true;
@@ -1291,6 +1410,7 @@ export default function PosTill() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKey]);
   useEffect(() => {
+    if (editId || exchangeReturnParam || isExchange || items.some((r) => r.isReturn)) return;
     if (!draftKey || draftLoadedRef.current !== draftKey) return;
     /* the render that read the copy still has the empty bill - skip it so
        the copy is not wiped before it lands */
@@ -1666,7 +1786,11 @@ export default function PosTill() {
        (state alone updates too late for a quick double click); it is let go
        only on an error - on success the till leaves for the receipt. */
     if (submittingRef.current) return;
-    if (!items.length || netAmount <= 0) { setMsg('Add an item before submitting payment.'); return; }
+    const hasReturnLines = items.some((row) => row.isReturn);
+    if (!items.length || (!hasReturnLines && !exchangeReturnId && netAmount <= 0)) {
+      setMsg('Add an item before submitting payment.');
+      return;
+    }
     /* the same mandatory check as openPay(), again on submit (user,
        21-10-2026). The popup closes so the message is seen. */
     if (payBlockMsg) { setShowMultiplePay(false); setMsg(payBlockMsg); beep('err'); return; }
@@ -1680,7 +1804,36 @@ export default function PosTill() {
       const submitItems = canReadSalesPerson
         ? items
         : items.map(({ salesPerson: _sp, ...rest }) => rest);
-      const response = await fetch(editId ? `/api/sell-pos/${editId}` : '/api/sell-pos', { method: editId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ business, location, finYear, data: { date: saleDate, finYear, customerId: canReadCustomer && customer !== 'walkin' ? customer : null, customerContact: canReadCustomer ? (customerRecord?.billingMobile || '') : '', customerSnapshot: canReadCustomer && customer !== 'walkin' ? (customerRecord || null) : null, counterId: counter || null, billingType: payMode, exempted: 'NO', items: submitItems, payments: paymentData.payments, sellNote: paymentData.sellNote, staffNote: paymentData.staffNote, salesChannel: paymentData.salesChannel || '', shipping: Number(shipping || 0), totalAmount: netAmount, paid, /* the server re-reads the balance and the master and decides for itself; this is the request, not the ruling */ loyaltyRedeemPoints: loyaltyEligible ? redeemPoints : 0, loyaltySchemeId: loyaltyEligible ? (loyalty?.schemeId || '') : '' } }) });
+      const response = await fetch(editId ? `/api/sell-pos/${editId}` : '/api/sell-pos', {
+        method: editId ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          business, location, finYear,
+          data: {
+            date: saleDate, finYear,
+            customerId: canReadCustomer && customer !== 'walkin' ? customer : null,
+            customerContact: canReadCustomer ? (customerRecord?.billingMobile || '') : '',
+            customerSnapshot: canReadCustomer && customer !== 'walkin' ? (customerRecord || null) : null,
+            counterId: counter || null,
+            billingType: payMode,
+            exempted: 'NO',
+            items: submitItems,
+            payments: paymentData.payments,
+            sellNote: paymentData.sellNote,
+            staffNote: paymentData.staffNote,
+            salesChannel: paymentData.salesChannel || '',
+            shipping: Number(shipping || 0),
+            totalAmount: netAmount,
+            paid,
+            exchangeInvoiceId: !editId && exchangeInvoiceId ? exchangeInvoiceId : undefined,
+            exchangeReturnId: !editId && exchangeReturnId ? exchangeReturnId : undefined,
+            exchangeReason: !editId && (isExchange || hasReturnLines) ? exchangeReason : undefined,
+            /* the server re-reads the balance and the master and decides for itself; this is the request, not the ruling */
+            loyaltyRedeemPoints: loyaltyEligible ? redeemPoints : 0,
+            loyaltySchemeId: loyaltyEligible ? (loyalty?.schemeId || '') : '',
+          },
+        }),
+      });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Unable to save POS invoice');
       /* billed - the refresh copy of this bill must not come back */
@@ -1713,7 +1866,7 @@ export default function PosTill() {
           nothing. The Calculator above is the only one of the five that was
           ever wired, and it stays. */}</div>
       <div className={'grid grid-cols-1 gap-2 px-4 ' + ((canReadSalesPerson && canReadCustomer) ? 'md:grid-cols-[1fr_1fr_0.85fr_0.7fr]' : (canReadSalesPerson || canReadCustomer) ? 'md:grid-cols-[1fr_1fr_0.7fr]' : 'md:grid-cols-[1fr_0.7fr]')}><input className="f-input" type="date" value={saleDate} onChange={(e) => setSaleDate(e.target.value)} />{canReadSalesPerson && <MultiSelect mode="single" options={salesPeople} value={salesPerson} placeholder="Sales Person" onChange={pickHeaderSalesPerson} />}{canReadCustomer && <div className="flex items-center gap-2"><div className="min-w-0 flex-1"><MultiSelect mode="single" options={customerOptions} value={customer} placeholder="Walk-in Customer / phone number" filterLocally={false} onSearch={setCustomerSearch} onChange={selectCustomer} /></div></div>}<input className="f-input" value={cashier} readOnly /></div>
-      <div className="mt-2 grid grid-cols-1 items-center gap-2 px-4 md:grid-cols-[1fr_1.5fr_1fr_auto]"><select className="f-input" value={payMode} onChange={(e) => setPayMode(e.target.value)}>{PAYMENT_MODES.map((mode) => <option key={mode}>{mode}</option>)}</select><div className="relative"><input ref={scanRef} data-scan-target="" className="f-input" placeholder="Scan barcode, or type a product name / SKU" value={code} /* typed in CAPITALS (user, 26-10-2026) - the screen only showed capitals, the value stayed as typed */ onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (['Enter', 'F9', 'Tab'].includes(e.key)) { e.preventDefault(); scan(); } }} />{scanBusy && <span className="absolute right-2 top-2 text-[11px] text-inkmuted">checking...</span>}{itemSuggestions.length > 0 && <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-auto rounded border border-line bg-white shadow-lg">{itemSuggestions.map((item) => <button type="button" key={item._id} className="flex w-full items-center gap-2 border-b border-line px-3 py-2 text-left text-[12px] hover:bg-[#f4f7fb]" onClick={() => addBarcodeItem(item)}><ProductImage src={item.productImageUrl} alt={item.itemId || item.itemCode} size={44} /><span className="min-w-0 flex-1"><b className="block truncate">{item.itemId || item.description || item.itemCode}</b><span className="text-inkmuted">{item.barcodeNo} · RSP {money(item.rsp)}{item.availableQty ? ' · ' + item.availableQty + ' ' + (item.uom || '') + ' avail' : ''}</span></span></button>)}</div>}</div><select className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" value={counter} disabled={counterLocked} title={counterLocked ? 'Your assigned cash counter' : undefined} onChange={(e) => setCounter(e.target.value)}><option value="">Select Cash Counter</option>{counterChoices.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><div className="flex items-center gap-3 whitespace-nowrap"><button type="button" className="btn bg-danger px-2 py-1 text-white" title="Process a customer return against a previous bill" onClick={() => { /* a new browser tab, so the bill in progress on the till is not lost */ const w = window.open(`/admin/transaction/sell/pos-return/add?business=${business}&location=${location}&finYear=${finYear}${customer && customer !== 'walkin' ? '&customer=' + customer : ''}`, '_blank'); if (w) { try { w.opener = null; } catch { /* cross-origin */ } } }}><Icon name="undo" size={13} /> Return / Refund</button><label className="flex items-center gap-1" title="Take goods back against a previous bill"><input type="checkbox" checked={isExchange} onChange={(e) => { setIsExchange(e.target.checked); setExchangePick(null); setExchangeInvoiceId(''); }} /> Exchange</label></div></div>
+      <div className="mt-2 grid grid-cols-1 items-center gap-2 px-4 md:grid-cols-[1fr_1.5fr_1fr_auto]"><select className="f-input" value={payMode} onChange={(e) => setPayMode(e.target.value)}>{PAYMENT_MODES.map((mode) => <option key={mode}>{mode}</option>)}</select><div className="relative"><input ref={scanRef} data-scan-target="" className="f-input" placeholder="Scan barcode, or type a product name / SKU" value={code} /* typed in CAPITALS (user, 26-10-2026) - the screen only showed capitals, the value stayed as typed */ onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (['Enter', 'F9', 'Tab'].includes(e.key)) { e.preventDefault(); scan(); } }} />{scanBusy && <span className="absolute right-2 top-2 text-[11px] text-inkmuted">checking...</span>}{itemSuggestions.length > 0 && <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-auto rounded border border-line bg-white shadow-lg">{itemSuggestions.map((item) => <button type="button" key={item._id} className="flex w-full items-center gap-2 border-b border-line px-3 py-2 text-left text-[12px] hover:bg-[#f4f7fb]" onClick={() => addBarcodeItem(item)}><ProductImage src={item.productImageUrl} alt={item.itemId || item.itemCode} size={44} /><span className="min-w-0 flex-1"><b className="block truncate">{item.itemId || item.description || item.itemCode}</b><span className="text-inkmuted">{item.barcodeNo} · RSP {money(item.rsp)}{item.availableQty ? ' · ' + item.availableQty + ' ' + (item.uom || '') + ' avail' : ''}</span></span></button>)}</div>}</div><select className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" value={counter} disabled={counterLocked} title={counterLocked ? 'Your assigned cash counter' : undefined} onChange={(e) => setCounter(e.target.value)}><option value="">Select Cash Counter</option>{counterChoices.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><div className="flex items-center gap-3 whitespace-nowrap"><button type="button" className="btn bg-danger px-2 py-1 text-white disabled:opacity-50" title={!canPosReturn ? 'Requires POS Return permission' : (editId ? 'Return or exchange items from this invoice' : 'Process a customer return against a previous bill')} disabled={permsReady && !canPosReturn} onClick={() => { if (!canPosReturn) { setMsg('You do not have permission to process POS returns.'); beep('err'); return; } if (editId) { setReturnModalExchangeHint(false); setShowReturnModal(true); return; } const activeCode = activeRow !== null ? (items[activeRow]?.barcodeNo || '') : ''; const qs = new URLSearchParams({ business: business || '', location: location || '', finYear: finYear || '' }); if (customer && customer !== 'walkin') qs.set('customer', customer); if (activeCode) qs.set('barcode', activeCode); const w = window.open(`/admin/transaction/sell/pos-return/add?${qs}`, '_blank'); if (w) { try { w.opener = null; } catch { /* cross-origin */ } } }}><Icon name="undo" size={13} /> Return / Refund</button><label className={'flex items-center gap-1 ' + (permsReady && !canPosReturn ? 'cursor-not-allowed opacity-50' : 'cursor-pointer')} title={!canPosReturn ? 'Requires POS Return permission' : (editId ? 'Return an item from this invoice and start a new exchange sale' : 'Take goods back against a previous bill')}><input type="checkbox" disabled={permsReady && !canPosReturn} checked={isExchange} onChange={(e) => { if (!canPosReturn) { setMsg('You do not have permission to process POS returns / exchanges.'); beep('err'); return; } if (editId) { setReturnModalExchangeHint(true); setShowReturnModal(true); return; } setIsExchange(e.target.checked); setExchangePick(null); setExchangeInvoiceId(''); setExchangeParentNo(''); setExchangeReturnId(''); setExchangeReturnNo(''); }} /> Exchange</label></div></div>
       </div>{selectedProduct && <div className="flex shrink-0 flex-col items-center justify-center gap-1 border-l border-line px-4 py-2"><ProductImage src={selectedProduct.image} alt={selectedProduct.name} size={170} width={300} onOpen={() => setPreviewImage({ src: selectedProduct.image, alt: selectedProduct.name })} /><span className="max-w-[300px] truncate text-[12px] font-semibold">{selectedProduct.barcode || selectedProduct.code}</span></div>}</div>
       {/* The customer summary strip that used to sit here - name, contact id,
           phone, Bills / Spent / Last, and an expandable purchase history - has
@@ -1725,6 +1878,39 @@ export default function PosTill() {
           made on every customer change, which is why the row used to sit on
           "Loading history..." for a moment. */}
       {previewImage && <div className={'fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-6' + (previewImage.hover ? ' pointer-events-none' : '')} onClick={() => setPreviewImage(null)}><div className="relative max-h-[70vh] max-w-2xl rounded bg-white p-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>{!previewImage.hover && <button type="button" aria-label="Close image preview" className="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white" onClick={() => setPreviewImage(null)}><Icon name="x" size={16} /></button>}<img src={previewImage.src} alt={previewImage.alt} className="max-h-[65vh] max-w-[60vw] object-contain" /></div></div>}
+      {editId && (
+        <div className="mx-4 mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-[#bfd7ff] bg-[#eef5ff] px-3 py-2 text-[12.5px] text-ink">
+          <div>
+            <b>Editing Invoice {editMeta?.invoiceNo || editId}</b>
+            <span className="ml-2 text-inkmuted">Only prices, discounts &amp; notes save directly. Click <b>Return / Refund</b> or <b>Exchange</b> above to process product returns cleanly.</span>
+            {editMeta?.returns?.length > 0 && (
+              <span className="ml-2 font-medium text-[#92400e]">
+                · Returns: {editMeta.returns.map((r) => `${r.invoiceNo} (${money(r.refundAmount)})`).join(', ')}
+              </span>
+            )}
+          </div>
+          {canPosReturn && (
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn h-7 bg-danger px-2 text-[12px] text-white" onClick={() => { setReturnModalExchangeHint(false); setShowReturnModal(true); }}>
+                <Icon name="undo" size={12} /> Process Return
+              </button>
+              <button type="button" className="btn h-7 bg-[#2563a9] px-2 text-[12px] text-white" onClick={() => { setReturnModalExchangeHint(true); setShowReturnModal(true); }}>
+                <Icon name="shuffle" size={12} /> Exchange Item
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      {!editId && (isExchange || exchangeReturnId) && (exchangeParentNo || exchangeReturnNo) && (
+        <div className="mx-4 mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-[#fde68a] bg-[#fffbeb] px-3 py-2 text-[12.5px] text-[#92400e]">
+          <div>
+            <b>Exchange Mode</b>
+            {exchangeParentNo && <span> · Returning from <b>{exchangeParentNo}</b></span>}
+            {exchangeReturnNo && <span> · Credit Note <b>{exchangeReturnNo}</b></span>}
+            <span className="ml-2">Scan new replacement products; saving creates a new linked exchange invoice without overwriting the original bill.</span>
+          </div>
+        </div>
+      )}
       {msg && <div className="mx-4 mt-2 flash flash-err whitespace-pre-line">{msg}</div>}
       <div className="mt-3 flex-1 overflow-x-auto px-4"><table className="dt"><thead><tr>{['Sl. No.', 'Stock', 'Barcode', 'Print Description', 'Item Code', 'HSN', 'GST%', 'Qty', 'RSP Price', ...(canDiscount ? ['Disc %', 'Disc Amt'] : []), 'Net Amount', ...(canReadSalesPerson ? ['Sales Person'] : []), 'Image', ''].map((heading) => <th key={heading} className={'!whitespace-normal !leading-tight' + (heading === 'Sl. No.' ? ' !w-12 !px-1.5 !text-center' : '') + (heading === 'Print Description' ? ' !w-[250px]' : '') + (heading === 'Qty' ? ' !w-[180px]' : '')}>{heading}</th>)}</tr></thead><tbody>{rows.length === 0 ? <tr><td colSpan={(canReadSalesPerson ? 13 : 12) + (canDiscount ? 2 : 0)} className="dt-empty">No Items Added</td></tr> : rows.map((row, index) => <tr key={`${row.itemId}-${index}`} className={'cursor-pointer ' + (index === activeRow ? '!bg-[#ffe08a] outline outline-2 -outline-offset-2 outline-[#e0a800]' : '!bg-[#FFF3CD]')} onClick={() => { setSelectedProduct(row); setActiveRow(index); }}><td className={'!w-12 !px-1.5 !text-center'}>{index + 1}</td><td>{/* ONE STOCK COLUMN, two ticks. They were two columns headed Stock Issue and Stock Addition, which read as two unrelated settings when they are one question with two answers - and the pair is already exclusive, so ticking Add clears Issue. Nothing about that changed here; this is the same two checkboxes and the same handler under one heading. The click guard moves to the wrapper so it still covers both, and now the labels too - a label click must tick the box, not select the row behind it. */}<span className="flex items-center justify-center gap-3" onClick={(e) => e.stopPropagation()}><label className={'flex items-center gap-1 leading-none ' + (stockAdjustable(row) ? 'cursor-pointer' : 'cursor-not-allowed opacity-40')} title={!canAdjustStock ? 'Stock adjustment requires Adjust Stock permission' : (stockAdjustable(row) ? undefined : 'Stock - / + is for Fabrics and Plain Fabrics only')}><input type="checkbox" disabled={!stockAdjustable(row)} checked={!!row.stockIssue} onChange={(e) => setStockFlag(index, 'stockIssue', e.target.checked)} /> <span className="text-danger" title="Stock Issue" aria-label="Stock Issue"><Icon name="minus" size={14} stroke={2.5} /></span></label><label className={'flex items-center gap-1 leading-none ' + (stockAdjustable(row) ? 'cursor-pointer' : 'cursor-not-allowed opacity-40')} title={stockAdjustable(row) ? undefined : 'Stock - / + is for Fabrics and Plain Fabrics only'}><input type="checkbox" disabled={!stockAdjustable(row)} checked={!!row.stockAddition} onChange={(e) => setStockFlag(index, 'stockAddition', e.target.checked)} /> <span className="text-okgreen" title="Stock Addition" aria-label="Stock Addition"><Icon name="plus" size={14} stroke={2.5} /></span></label></span></td><td className={row.isReturn ? '!text-danger font-semibold' : undefined}>{row.barcode || row.barcodeNo || '-'}</td><td>{row.description || row.printDescription || row.name || '-'}</td><td>{row.itemCode || (row.code && row.code !== (row.description || row.printDescription || row.name || '') ? row.code : '') || '-'}</td><td>{row.hsn}</td><td>{gstPct(row.gst)}</td><td>{(() => { const cfg = posQtyConfig(row); const closing = row.closing; const known = closing !== undefined && closing !== null; const numQty = Number(row.qty || 0); const over = !row.isReturn && known && numQty > Number(closing); const atMin = numQty <= cfg.min; return (<div className="flex flex-col items-center gap-1" onClick={(e) => e.stopPropagation()}><div className="flex items-center justify-center gap-1"><button type="button" aria-label="Decrease quantity" title={atMin ? `Minimum quantity is ${cfg.min} ${cfg.unit}` : `Decrease by ${cfg.step} ${cfg.unit}`} className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded border border-[#dc2626] bg-[#dc2626] text-[15px] font-bold leading-none text-white transition-colors hover:border-[#b91c1c] hover:bg-[#b91c1c] active:bg-[#991b1b] focus:outline-none focus:ring-2 focus:ring-red-400 disabled:cursor-not-allowed disabled:border-[#f87171] disabled:bg-[#f87171] disabled:opacity-60" disabled={atMin} onClick={() => updateItem(index, 'qty', stepPosQty(row.qty, -1, row))}>−</button><input data-qty-row={index} className={'f-input w-16 text-center' + (over ? ' border-[#d97706] bg-[#fffbeb] font-semibold text-[#92400e]' : '')} /* MTR lines take decimals - 0.25, 0.50, 12.75; a text box with the decimal keypad, filtered below */ type={cfg.allowDecimal ? 'text' : 'number'} inputMode={cfg.allowDecimal ? 'decimal' : undefined} min={String(cfg.min)} step={String(cfg.step)} value={row.qty} onWheel={(e) => e.currentTarget.blur()} onFocus={(e) => e.target.select()} onBlur={() => { if (String(row.qty ?? '').trim() === '' || !(Number(row.qty) > 0)) updateItem(index, 'qty', fallbackPosQty(row)); }} /* Enter finishes the quantity and hands the cursor back to the scan box for the next barcode. A box left empty falls back to 1 so a line cannot bill at zero. */ onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (String(row.qty ?? '').trim() === '' || !(Number(row.qty) > 0)) updateItem(index, 'qty', fallbackPosQty(row)); scanRef.current?.focus(); }} /* Manual entry allows any positive qty (including > closing ERP stock for physically verified stock) without negative values. */ onChange={(e) => { const v = e.target.value; if (cfg.allowDecimal) { if (/^\d*\.?\d{0,2}$/.test(v)) updateItem(index, 'qty', v.startsWith('.') ? '0' + v : v); return; } updateItem(index, 'qty', v === '' ? '' : (Number(v) < 1 ? 1 : v)); }} /><button type="button" aria-label="Increase quantity" title={`Increase by ${cfg.step} ${cfg.unit}`} className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded border border-[#16a34a] bg-[#16a34a] text-[15px] font-bold leading-none text-white transition-colors hover:border-[#15803d] hover:bg-[#15803d] active:bg-[#166534] focus:outline-none focus:ring-2 focus:ring-green-400" onClick={() => updateItem(index, 'qty', stepPosQty(row.qty, 1, row))}>+</button></div><span className="text-[11px] text-inkmuted">{known ? `Closing: ${closing} ` : ''}{cfg.unit}</span>{over && (<span role="status" className="max-w-[175px] rounded bg-[#fef3c7] px-1.5 py-0.5 text-center text-[10px] font-medium leading-tight text-[#92400e]">⚠ Billing quantity exceeds ERP closing stock. Please verify physical stock.</span>)}</div>); })()}</td><td><input className="f-input w-full min-w-0" type="number" min="0" step="1" value={row.rsp === '' ? '' : Math.trunc(Number(row.rsp || 0))} onWheel={(e) => e.currentTarget.blur()} /* whole rupees - anything after the point is dropped as it is typed */ onChange={(e) => { const v = e.target.value; updateItem(index, 'rsp', v === '' ? '' : Math.max(0, Math.trunc(Number(v)))); }} /></td>{canDiscount && <td><input className="f-input w-full min-w-0" type="number" min="0" max="100" step="1" value={row.discountPct === '' ? '' : Math.trunc(Number(row.discountPct || 0))} onWheel={(e) => e.currentTarget.blur()} /* a discount over 100% turns the line NEGATIVE - the bill then pays the customer. Clamped here as well as with max= because max only stops the spinner, not typing or pasting. */ onChange={(e) => { const v = e.target.value; updateItem(index, 'discountPct', v === '' ? '' : Math.min(100, Math.max(0, Math.trunc(Number(v))))); }} /></td>}{canDiscount && <td>{money(row.discountAmount)}</td>}<td className={row.isReturn ? '!text-danger font-semibold' : undefined}>{money(row.lineTotal)}</td>{canReadSalesPerson && <td><select className="f-input min-w-35" value={row.salesPerson || ''} onChange={(e) => { updateItem(index, 'salesPerson', e.target.value); /* the row's pick shows at the top too (user, 21-10-2026) */ if (e.target.value) setSalesPerson(e.target.value); }}><option value="">Select...</option>{salesPeople.map((person) => <option key={person.value} value={person.value}>{person.label}</option>)}</select></td>}<td onMouseEnter={() => row.image && setPreviewImage({ src: row.image, alt: row.name, hover: true })} onMouseLeave={() => setPreviewImage((p) => (p && p.hover ? null : p))}><ProductImage src={row.image} alt={row.name} size={56} onOpen={() => { setSelectedProduct(row); setPreviewImage({ src: row.image, alt: row.name, hover: false }); }} /></td><td><button type="button" className="act-btn bg-danger" onClick={(e) => { e.stopPropagation(); setItems((current) => current.filter((_, itemIndex) => itemIndex !== index)); setActiveRow((a) => (a === null || a === index ? null : a > index ? a - 1 : a)); if (selectedProduct?.itemId === row.itemId) setSelectedProduct(null); }}><Icon name="x" size={12} /></button></td></tr>)}</tbody></table></div>
       
@@ -1827,7 +2013,68 @@ export default function PosTill() {
             </div>
           )}</div></div></div>
       <div className="mt-2 flex flex-wrap items-center gap-3 bg-[#eef1f7] px-4 py-3"><button type="button" className="btn bg-[#17a2b8] text-white disabled:opacity-50" disabled={holding} onClick={holdBill}><Icon name="register" size={14} /> {holding ? 'Holding...' : 'Hold'}</button><button type="button" className="btn bg-[#6b7280] text-white disabled:opacity-50" disabled={!holds.length} onClick={() => setShowHolds(true)}><Icon name="register" size={14} /> Held ({holds.length})</button><button type="button" className="btn bg-[#2563a9] text-white" onClick={openPay}><Icon name="register" size={14} /> Multiple Pay</button><span className="text-[15px] font-bold">Total Payable: <span className="text-okgreen">{money(payableAfterPoints)}</span>{redeemAmount > 0 && <span className="ml-2 text-[12px] font-normal text-inkmuted">(net {money(netAmount)} - loyalty {money(redeemAmount)})</span>}</span><button type="button" className="btn bg-[#f2a19b] text-white" onClick={clearTill}><Icon name="x" size={14} /> Clear Screen</button><span className="flex-1" /><button type="button" className="btn btn-primary" onClick={() => router.push('/admin/transaction/sell/pos')}>Recent Transactions</button></div>
-      {showMultiplePay && <MultiplePayDialog totalItems={qty} /* WHAT IS LEFT TO COLLECT, not the value of the goods. Redeemed points are a payment the server adds on top of whatever is taken here (see app/api/sell-pos/route.js), so handing this the full figure would have the cashier collect 1000 in cash on a 1000 bill already part-settled by 300 points - and the customer would pay 1300. */ totalPayable={payableAfterPoints} onClose={() => setShowMultiplePay(false)} onSubmit={submitPayment} saving={submitting} />}
+      {showMultiplePay && <MultiplePayDialog totalItems={qty} /* WHAT IS LEFT TO COLLECT, not the value of the goods. Redeemed points are a payment the server adds on top of whatever is taken here (see app/api/sell-pos/route.js), so handing this the full figure would have the cashier collect 1000 in cash on a 1000 bill already part-settled by 300 points - and the customer would pay 1300. */ totalPayable={payableAfterPoints} initialPayments={editId ? (editMeta?.payments || []) : []} initialSellNote={editId ? (editMeta?.sellNote || '') : ''} initialStaffNote={editId ? (editMeta?.staffNote || '') : ''} initialSalesChannel={editId ? (editMeta?.salesChannel || '') : ''} onClose={() => setShowMultiplePay(false)} onSubmit={submitPayment} saving={submitting} />}
+
+      {showReturnModal && editId && (
+        <PosInvoiceReturnModal
+          invoiceId={editId}
+          business={business}
+          location={location}
+          finYear={finYear}
+          initialBarcode={activeRow !== null ? (items[activeRow]?.barcodeNo || items[activeRow]?.barcode || '') : ''}
+          startAsExchange={returnModalExchangeHint}
+          onClose={() => setShowReturnModal(false)}
+          onReturnCompleted={(result) => {
+            reloadEditMeta(editId);
+            setMsg(`Return processed: Credit Note ${result.invoiceNo} (${money(result.refundAmount)}). Stock restored.`);
+          }}
+          onStartExchange={({ invoice, selectedLines, reason }) => {
+            setShowReturnModal(false);
+            setEditMeta(null);
+            setIsExchange(true);
+            setExchangeInvoiceId(invoice._id);
+            setExchangeParentNo(invoice.invoiceNo || '');
+            setExchangeReturnId('');
+            setExchangeReturnNo('');
+            setExchangeReason(reason || 'Exchange');
+            setSaleDate(new Date().toISOString().slice(0, 10));
+            const nextReturnItems = selectedLines.map((l) => ({
+              itemId: l.itemId || l.barcodeNo,
+              barcodeNo: l.barcodeNo,
+              barcode: l.barcodeNo,
+              code: l.itemCode || '',
+              itemCode: l.itemCode || '',
+              name: l.itemName || l.description || l.itemCode || '',
+              itemName: l.itemName || '',
+              description: l.description || l.itemName || '',
+              hsn: l.hsn || '',
+              gst: Number(l.gst || 0),
+              uom: l.uom || '',
+              uomType: l.uomType || '',
+              qty: Number(l.returnQty),
+              closing: Number(l.availableQty ?? l.soldQty ?? l.returnQty),
+              rsp: Number(l.rsp ?? l.rate ?? 0),
+              rate: Number(l.rate ?? l.rsp ?? 0),
+              discountPct: Number(l.discountPct || 0),
+              salesPerson: canReadSalesPerson ? (l.salesPerson || salesPerson || '') : '',
+              image: l.image || '',
+              isReturn: true,
+            }));
+            scannedRef.current = [];
+            setItems(nextReturnItems);
+            setActiveRow(null);
+            setSelectedProduct(nextReturnItems[0] || null);
+            const qs = new URLSearchParams({
+              business: business || '',
+              location: location || '',
+              finYear: finYear || '',
+            });
+            router.replace(`/admin/pos/add?${qs}`);
+            setMsg(`Exchange started for ${invoice.invoiceNo}. Scan new replacement products and submit payment to save the new exchange invoice.`);
+            scanRef.current?.focus();
+          }}
+        />
+      )}
 
       {/* Add Shipping Charge. Save commits the draft onto the bill; closing or
           clicking the backdrop leaves the previous charge untouched. */}
