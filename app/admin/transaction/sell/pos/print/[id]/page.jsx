@@ -132,15 +132,17 @@ const qtyText = (v) => String(r2(v));
 
 /* what a stored line is worth - netAmount is written on save, lineTotal is
    the till's own figure, and rsp x qty less discount is the last resort */
+const lineQty = (item) => (item?.isReturn ? -1 : 1) * Math.abs(Number(item.qty || 0));
 const lineNet = (item) => {
   const stored = Number(item.netAmount ?? item.lineTotal ?? NaN);
-  if (Number.isFinite(stored)) return stored;
-  const gross = Number(item.rsp || 0) * Number(item.qty || 0);
-  return gross * (1 - Number(item.discountPct || 0) / 100);
+  const val = Number.isFinite(stored)
+    ? stored
+    : Number(item.rsp || 0) * Number(item.qty || 0) * (1 - Number(item.discountPct || 0) / 100);
+  return item?.isReturn ? -Math.abs(val) : val;
 };
 /* A5 / A4 only (19-10-2026): the line's discount in rupees - MRP x qty less
    what it nets to, never negative (the same rule as the Disc Amt total) */
-const lineDisc = (item) => Math.max(0, r2(Number(item.rsp || 0) * Number(item.qty || 0) - lineNet(item)));
+const lineDisc = (item) => Math.max(0, r2((item?.isReturn ? -1 : 1) * Number(item.rsp || 0) * Number(item.qty || 0) - lineNet(item)));
 const lineTax = (item) => {
   const rate = Number(item.gst || 0);
   const net = lineNet(item);
@@ -289,7 +291,7 @@ export default function PrintPosPage() {
   const netSum = r2(items.reduce((a, it) => a + lineNet(it), 0));
   /* Totals line (user, 12-10-2026): MRP x qty over the lines, and what the
      discounts took off it - MRP total less Net Amt, never negative */
-  const mrpSum = r2(items.reduce((a, it) => a + Number(it.rsp || 0) * Number(it.qty || 0), 0));
+  const mrpSum = r2(items.reduce((a, it) => a + (it.isReturn ? -1 : 1) * Number(it.rsp || 0) * Number(it.qty || 0), 0));
   const discSum = r2(Math.max(0, mrpSum - netSum));
   const taxSum = r2(items.reduce((a, it) => a + lineTax(it), 0));
   const taxable = r2(netSum - taxSum);
@@ -309,8 +311,9 @@ export default function PrintPosPage() {
     '',
     'Items:',
     ...items.map((item, i) => (i + 1) + '. '
+      + (item.isReturn ? '[RETURN] ' : '')
       + (item.description || item.itemName || item.name || item.itemCode || 'Item')
-      + ' x ' + (item.qty || 0) + ' = ' + shareRupees(item.netAmount ?? item.lineTotal)),
+      + ' x ' + lineQty(item) + ' = ' + shareRupees(lineNet(item))),
     '',
     'Total: ' + shareRupees(doc.totalAmount),
     'Paid: ' + shareRupees(doc.paid),
@@ -517,8 +520,8 @@ export default function PrintPosPage() {
   }
   /* the whole-rupee correction between the lines and what was charged */
   const roundOff = r2(netAmount - shipping - netSum);
-  const pcs = r2(items.filter((it) => kindOf(it) === 'PC').reduce((a, it) => a + Number(it.qty || 0), 0));
-  const mtr = r2(items.filter((it) => kindOf(it) === 'MTR').reduce((a, it) => a + Number(it.qty || 0), 0));
+  const pcs = r2(items.filter((it) => kindOf(it) === 'PC').reduce((a, it) => a + lineQty(it), 0));
+  const mtr = r2(items.filter((it) => kindOf(it) === 'MTR').reduce((a, it) => a + lineQty(it), 0));
   const changeReturn = Math.max(0, Number(doc.paid || 0) - netAmount);
   const loyaltyPointsEarned = Number.isFinite(Number(doc.loyaltyPointsEarned))
     ? Number(doc.loyaltyPointsEarned)
@@ -770,12 +773,12 @@ export default function PrintPosPage() {
           <div key={i} className="mb-1">
             <div className="grid grid-cols-[6mm_1fr_9mm_15mm]">
               <span>{i + 1}</span>
-              <span className="break-words font-semibold">{it.description || it.itemName || it.name || it.itemCode || '-'}</span>
+              <span className="break-words font-semibold">{it.isReturn ? '[RETURN] ' : ''}{it.description || it.itemName || it.name || it.itemCode || '-'}</span>
               <span className="text-right">{r2(it.gst)}%</span>
               <span className="text-right">{it.hsn || '-'}</span>
             </div>
             <div className="grid grid-cols-[9mm_1fr_13mm_9mm_16mm]">
-              <span>{qtyText(it.qty)}</span>
+              <span>{qtyText(lineQty(it))}</span>
               <span className="break-all">{it.barcodeNo || it.barcode || '-'}</span>
               <span className="text-right">{inr0(it.rsp)}</span>
               <span className="text-right">{r2(it.discountPct)}</span>
@@ -1055,9 +1058,9 @@ function SheetInvoice({
           {items.map((it, i) => (
             <tr key={i}>
               <td className={td}>{i + 1}</td>
-              <td className={td + ' font-semibold'}>{it.description || it.itemName || it.name || it.itemCode || '-'}</td>
+              <td className={td + ' font-semibold'}>{it.isReturn ? '[RETURN] ' : ''}{it.description || it.itemName || it.name || it.itemCode || '-'}</td>
               <td className={td}>{it.barcodeNo || it.barcode || '-'}</td>
-              <td className={td + ' text-right'}>{qtyText(it.qty)}</td>
+              <td className={td + ' text-right'}>{qtyText(lineQty(it))}</td>
               <td className={td + ' text-center'}>{it.hsn || '-'}</td>
               <td className={td + ' text-right'}>{r2(it.gst)}%</td>
               <td className={td + ' text-right'}>{inr0(it.rsp)}</td>
