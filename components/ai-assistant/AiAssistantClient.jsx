@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import AnswerView from './AnswerView';
+import KnowledgeBasePanel from './KnowledgeBasePanel';
 import {
   clearAll, createConversation, loadHistory, newId, saveHistory,
 } from './history';
@@ -90,6 +91,7 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
   const [expanded, setExpanded] = useState(false);
   const [input, setInput] = useState('');
   const [filters, setFilters] = useState({ company: '', branch: '', channel: 'all' });
+  const [view, setView] = useState('chat');
   const [stage, setStage] = useState('');
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState('');
@@ -491,6 +493,7 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
           </p>
         </div>
 
+        {view === 'chat' && (
         <div className="flex shrink-0 items-center gap-1">
           {compact ? (
             <>
@@ -535,7 +538,41 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
             </>
           )}
         </div>
+        )}
       </header>
+
+      {!compact && (
+        <div className="flex items-center gap-1 border-b border-line" role="tablist" aria-label="AI Intelligence sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'chat'}
+            onClick={() => setView('chat')}
+            className={
+              '-mb-px border-b-2 px-3 py-2 text-[12px] font-semibold transition-colors '
+              + (view === 'chat'
+                ? 'border-brand text-brand'
+                : 'border-transparent text-inkmuted hover:text-cell')
+            }
+          >
+            Chat
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'knowledge'}
+            onClick={() => setView('knowledge')}
+            className={
+              '-mb-px border-b-2 px-3 py-2 text-[12px] font-semibold transition-colors '
+              + (view === 'knowledge'
+                ? 'border-brand text-brand'
+                : 'border-transparent text-inkmuted hover:text-cell')
+            }
+          >
+            Knowledge Base
+          </button>
+        </div>
+      )}
 
       {(metaError || banner) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#f3c9c5] bg-[#fdf1f0] px-3 py-2 text-[12px] text-[#a12a22]">
@@ -548,6 +585,10 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
         </div>
       )}
 
+      {!compact && view === 'knowledge' ? (
+        <KnowledgeBasePanel />
+      ) : (
+        <>
       {/* --------------------------------------------------------- filters -- */}
       <div className="flex flex-wrap items-end gap-2 rounded-xl border border-line bg-white px-3 py-2">
         <FilterChip label="Company">
@@ -731,8 +772,10 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
           </div>
         </div>
       </div>
+        </>
+      )}
 
-      {!compact && (
+      {!compact && view === 'chat' && (
         <p className="px-1 text-[10.5px] leading-snug text-inkmuted">
           Every answer is computed from recorded transactions for the period and scope shown. Check critical figures
           against the linked ERP report before acting on them. The assistant is read-only: it cannot change a record.

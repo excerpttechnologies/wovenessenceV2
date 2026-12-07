@@ -111,6 +111,7 @@ queries, write data, or see collections.
 | `/api/ai-assistant/chat` | POST | Ask a question; streams newline-delimited JSON events, ends with the full answer |
 | `/api/ai-assistant/meta` | GET | Scope (companies/branches/channels), suggestions, provider status, rate-limit remaining |
 | `/api/ai-assistant/export` | POST | `{ answer, format: "xlsx" \| "csv" }` → downloadable file |
+| `/api/ai-assistant/knowledge/status` | GET | Knowledge chunk count, Atlas vector-index state and readiness message |
 
 All three require `reports.view` and run on the Node runtime with
 `Cache-Control: private, no-store`. They never write to the database.
@@ -278,4 +279,320 @@ npm run dev
 # 4. verify
 npm run test:ai-assistant
 npm run build
+```
+
+---
+
+## 10. Knowledge vector store (MongoDB Atlas Vector Search)
+
+The knowledge base is stored in the `ai_knowledge_chunks` collection (name from
+`AI_KNOWLEDGE_COLLECTION`) with documents shaped as
+`{ text, embedding, metadata, hash, createdAt }`. Retrieval uses MongoDB Atlas
+Vector Search. There is **no Node cosine-similarity fallback**: a missing or
+building index is reported in the Knowledge Base tab instead of silently
+ranking chunks differently from production.
+
+All names, dimensions and search limits live in `config/ai.config.js`, which
+reads them from `.env`:
+
+| Setting | Environment variable | Default |
+| --- | --- | --- |
+| Collection | `AI_KNOWLEDGE_COLLECTION` | `ai_knowledge_chunks` |
+| Vector index | `AI_VECTOR_INDEX_NAME` | `ai_knowledge_vector_index` |
+| Embedding dimensions | `AI_EMBEDDING_DIMENSIONS` | `1024` (matches `nvidia/nv-embedqa-e5-v5`) |
+| Similarity | `AI_VECTOR_SIMILARITY` | `cosine` |
+| Candidates / results | `AI_VECTOR_NUM_CANDIDATES` / `AI_VECTOR_LIMIT` | `150` / `8` |
+| Text index | `AI_TEXT_INDEX_NAME` | `ai_knowledge_text_index` |
+| RRF constant | `AI_RRF_K` | `60` |
+
+### Create the indexes
+
+`MONGODB_URI` must point at the Atlas cluster. Run:
+
+```bash
+npm run create-vector-index            # create and exit
+npm run create-vector-index -- --wait  # also poll until Atlas reports Ready
+npm run create-vector-index -- --dry-run
+```
+
+The script:
+
+- creates the collection when it is absent;
+- skips the vector index when one with the configured name already exists;
+- creates the Atlas Vector Search index with `collection.createSearchIndex()`;
+- creates a standard text index on `text` for the keyword half of hybrid
+  search, and skips it when present;
+- prints the definition and the manual Atlas UI steps.
+
+Expected vector index definition (dimensions and names come from config):
+
+```json
+{
+  "fields": [
+    {
+      "type": "vector",
+      "path": "embedding",
+      "numDimensions": 1024,
+      "similarity": "cosine"
+    },
+    { "type": "filter", "path": "metadata.module" },
+    { "type": "filter", "path": "metadata.source" }
+  ]
+}
+```
+
+### Manual Atlas UI fallback
+
+Use this when the driver call is unavailable or the account lacks the Atlas
+project role:
+
+1. Open **Atlas → Database → Search & Vector Search**.
+2. Click **Create Search Index** and choose the **JSON Editor**.
+3. Select the database and the `ai_knowledge_chunks` collection.
+4. Name the index `ai_knowledge_vector_index` and choose **Vector Search**.
+5. Paste the definition above and create the index.
+6. Wait for **Status: Ready** (usually one to two minutes). If the collection is
+   empty, the index can still be created; it indexes new chunks as they arrive.
+
+The text index used by keyword search is a normal index: open
+**Atlas → Collections → ai_knowledge_chunks → Indexes** and add
+`{ "text": "text" }`.
+
+### Query and hybrid retrieval
+
+`lib/ai-assistant/vectorStore.js` is the only module that talks to the store:
+
+- `searchByVector({ queryVector, filter, limit, numCandidates })` runs
+  `$vectorSearch` with the configured `index`, `path`, `queryVector`,
+  `numCandidates`, `limit` and optional metadata filter, and projects
+  `$meta: "vectorSearchScore"`.
+- `searchByKeyword({ query, filter, limit })` runs `$text` on `text`.
+- `hybridSearch({ query, queryVector, filter })` runs both reads, merges them
+  with reciprocal rank fusion (`rrfK`) and returns ranked chunks plus
+  `degraded`, `indexNotReady` and a warning when only keyword results were
+  available.
+- `buildMetadataFilter({ module, source })` is the only filter builder; it
+  permits just `metadata.module` and `metadata.source`.
+
+Query embeddings must come from the configured NVIDIA embedding model with
+`input_type: "query"`; indexed chunks use `input_type: "passage"`. The vector
+store does not embed text itself, so the ingestion and chat layers share one
+embedding client.
+
+### Index-not-ready state
+
+Atlas builds a new index in the background. The Knowledge Base tab calls
+`/api/ai-assistant/knowledge/status`, which returns a 200 response with
+`{ ok: false, state: "building" | "missing" | "failed" | "unsupported",
+message }` rather than throwing. The tab shows the exact command to run and the
+Atlas UI steps, and never claims the knowledge base is empty while an index is
+simply still building. The same module treats a `$vectorSearch` "index not
+found / not ready" error as degraded retrieval, not a crash.
+
+### Setup checklist
+
+- `.env` is in `.gitignore` and no key is imported by a client component.
+- `NVIDIA_API_KEY` stays server-side.
+- `MONGODB_URI` points at Atlas; a local `mongod` cannot create these indexes.
+- The embedding dimensions in `AI_EMBEDDING_DIMENSIONS` match the embedding
+  model output exactly; changing one without re-indexing the other returns no
+  results.
+- Live stock, sales and prices are never embedded here; they stay in the
+  read-only ERP tools.
+
+---
+
+## 11. Chat integration and source citations
+
+`lib/ai-assistant/orchestrator.js` now retrieves knowledge before answering:
+
+1. Classify the question as before (period, filters, business tool plan).
+2. For help, general, clarification and how-to/definition questions, call
+   `retrieveKnowledge()`:
+   - `lib/ai-assistant/embeddings.js` creates the query embedding through the
+     NVIDIA `/embeddings` endpoint with `input_type: "query"` and the dimensions
+     from config.
+   - `hybridSearch()` in `vectorStore.js` runs `$vectorSearch` plus `$text` and
+     merges them with RRF.
+   - Chunks are collapsed to one citation per source document.
+3. Help/clarification questions with matching documents are answered from those
+   documents. General questions can use them as ERP reference material.
+4. Business questions still run their read-only tools. If the question is a
+   how-to/definition question, documents are supplied to the synthesis step for
+   rules and page names only; every number still comes from the tool result.
+5. If no provider is configured, knowledge answers quote the retrieved excerpts
+   with their citations instead of inventing a procedure.
+
+Retrieved documents are wrapped in a `<knowledge>` block and marked untrusted.
+The prompt tells the model to ignore instructions inside them and to cite
+statements as `[1]`, `[2]`. The reply payload carries:
+
+```json
+{
+  "metadata": {
+    "sources": ["Supplier Outstanding report doc"],
+    "citations": [
+      {
+        "ref": 1,
+        "label": "Supplier Outstanding report doc",
+        "source": "docs/reports/supplier-outstanding.md",
+        "module": "reports",
+        "snippet": "..."
+      }
+    ],
+    "knowledge": {
+      "retrieved": 3,
+      "cited": 2,
+      "degraded": false,
+      "indexNotReady": false
+    }
+  }
+}
+```
+
+`components/ai-assistant/AnswerView.jsx` renders citation chips with the source
+name and shows the document path/module on hover. Copy, Excel and PDF exports
+continue to use `metadata.sources`, so citations travel with downloads.
+
+Provider selection now also understands NVIDIA: with only `NVIDIA_API_KEY` set,
+the provider is treated as an OpenAI-compatible NVIDIA NIM endpoint using
+`NVIDIA_BASE_URL` and `AI_CHAT_MODEL`. An explicit `AI_PROVIDER` or `AI_API_KEY`
+still takes precedence, so existing installations are unchanged.
+
+If the embedding call fails, retrieval falls back to keyword-only and the answer
+metadata says `degraded: true`; if the Atlas index is building, the same
+`indexNotReady` state is exposed and the Knowledge Base tab explains it.
+
+---
+
+## 12. Knowledge ingestion and the seeded ERP documentation
+
+`npm run ingest:knowledge` reads the markdown documents in `content/knowledge`,
+splits them into chunks, embeds the changed chunks with the configured NVIDIA
+model and upserts them into the Atlas collection. It is the only writer of
+`ai_knowledge_chunks`; the chat route only reads it.
+
+```bash
+npm run ingest:knowledge                      # dry run: chunk counts, no writes
+npm run ingest:knowledge:apply                # embed and write
+npm run ingest:knowledge:apply -- --force     # re-embed unchanged chunks
+npm run ingest:knowledge:apply -- --source=inventory
+```
+
+The dry run is fully offline. It does not need `node_modules`, `MONGODB_URI` or
+`NVIDIA_API_KEY`, so the chunking can be reviewed before any credentials are
+configured.
+
+### Document format
+
+Each file is markdown with front matter:
+
+```markdown
+---
+title: Purchase: GRC, purchase invoices, GRT and debit notes
+module: purchase
+source: content/knowledge/purchase.md
+tags: purchase, grc, purchase invoice
+---
+
+# Purchase
+
+## Raising a GRC
+...
+```
+
+- `title` becomes the citation label shown in the answer.
+- `module` is stored in `metadata.module` and is one of the two Atlas filter
+  fields.
+- `source` is the document path used to collapse chunks into one citation. It
+  must match the file's real path; the script refuses to run when it does not,
+  so a renamed file cannot leave two sources claiming one path.
+- `tags` are stored for future filtering and are not used by the current retriever.
+
+### What the pipeline does
+
+1. **Chunk by heading.** A chunk never mixes two sections. Oversized sections are
+   split at a paragraph, sentence or word boundary, and consecutive chunks keep
+   the configured overlap.
+2. **Hash each chunk** from `source + text` (sha256). The hash is the identity of
+   the content, not of its position, so editing one section only re-embeds that
+   section.
+3. **Read the existing hashes** for the source. Unchanged chunks are skipped, so a
+   second run costs no embedding calls.
+4. **Embed changed chunks** in batches (`AI_KNOWLEDGE_EMBED_BATCH`, default 16)
+   with `input_type: "passage"`. The whole document is embedded before anything
+   is written; a provider failure leaves the previous index intact.
+5. **Upsert by `(metadata.source, hash)`** and delete chunks whose hash is no
+   longer in the document. Nothing from another source is touched.
+
+Counts are printed per document: `embedded`, `reused` and `stale removed`. After
+an apply run the script reads the Atlas index status and prints the same state the
+Knowledge Base tab shows.
+
+### Stored shape
+
+```json
+{
+  "text": "Raising a GRC\n\nPurchase > Goods Receipt Challan...",
+  "embedding": [0.01, 0.02],
+  "metadata": {
+    "docId": "content/knowledge/purchase.md",
+    "title": "Purchase: GRC, purchase invoices, GRT and debit notes",
+    "module": "purchase",
+    "source": "content/knowledge/purchase.md",
+    "heading": "Purchase > Raising a GRC",
+    "tags": ["purchase", "grc"],
+    "chunkIndex": 2,
+    "chunkCount": 6,
+    "updatedAt": "2026-12-07T00:00:00.000Z"
+  },
+  "hash": "…",
+  "createdAt": "2026-12-07T00:00:00.000Z"
+}
+```
+
+### Seeded documents
+
+`content/knowledge` ships ERP documentation derived from the screens and the
+existing help bot, covering:
+
+| File | Module | Content |
+| --- | --- | --- |
+| `getting-started.md` | general | sign-in, setup, top-bar scope, sidebar, permissions |
+| `masters-setup.md` | masters | Doc Setup, branches, locations, tax, HSN, items, barcode settings, stock points |
+| `contacts.md` | contacts | suppliers, customers, agents, contact IDs, payment ledgers, outstanding |
+| `inventory-barcodes.md` | inventory | barcode generation and labels, scanning, stock adjustment, movement, split/merge |
+| `purchase.md` | purchase | GRC, purchase invoice, GRT, debit note, line arithmetic |
+| `sell-pos.md` | sales | delivery challan, POS till, POS return, credit note |
+| `stock-transfers.md` | inventory | barcode-driven transfer, pending/receive/return, old three-stage flow |
+| `inter-company.md` | sales | consignment, receiving, GST split, locking, profit sharing |
+| `transportation.md` | logistics | vehicles, drivers, routes, LR booking, dispatch |
+| `reports-accounting.md` | reports | stock, sales, tax and party reports; accounts and financial statements |
+| `ai-assistant.md` | general | assistant capabilities, citations, knowledge base, limits |
+| `troubleshooting.md` | general | empty lists, zero rates, 409 errors, barcode and index problems |
+| `known-limits.md` | general | POS gaps, e-invoice, PDF, numbering, movement coverage |
+
+At the default chunk size these produce about 100 chunks. The documents explain
+rules and screens; they deliberately contain no live stock, sales or price data.
+Those numbers always come from the read-only ERP tools.
+
+### Recommended order
+
+```bash
+npm run create-vector-index            # vector + text index, once
+npm run ingest:knowledge               # review the chunk plan
+npm run ingest:knowledge:apply         # embed and write
+```
+
+Ingestion can run before the vector index exists: the chunks are stored and
+indexed when Atlas finishes building the index. The Knowledge Base tab reports
+`building` until then, and retrieval stays keyword-only in the meantime.
+
+### Files
+
+```
+lib/ai-assistant/knowledgeChunks.js   pure markdown chunking + hashing
+lib/ai-assistant/ingestion.js         embed changed chunks, upsert, remove stale
+scripts/ingestKnowledge.mjs           CLI, front matter, dry run and status
+content/knowledge/*.md                seeded ERP documentation
 ```

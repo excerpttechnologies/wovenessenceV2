@@ -324,11 +324,21 @@ export default function AnswerView({ answer, onAsk, onRetry, compact = false }) 
       <footer className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-inkmuted">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="font-semibold text-cell">Sources:</span>
-          {(meta.sources || []).length
-            ? meta.sources.map((source) => (
-              <span key={source} className="rounded-full bg-pillgrey px-2 py-0.5">{source}</span>
+          {meta.citations?.length
+            ? meta.citations.map((citation) => (
+              <span
+                key={`${citation.ref || ''}-${citation.label}`}
+                title={[citation.source, citation.module].filter(Boolean).join(' · ')}
+                className="max-w-[320px] truncate rounded-full bg-pillgrey px-2 py-0.5"
+              >
+                {citation.ref ? `[${citation.ref}] ` : ''}{citation.label}
+              </span>
             ))
-            : <span>Not available</span>}
+            : (meta.sources || []).length
+              ? meta.sources.map((source) => (
+                <span key={source} className="rounded-full bg-pillgrey px-2 py-0.5">{source}</span>
+              ))
+              : <span>Not available</span>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {(answer.links || []).map((link) => (
