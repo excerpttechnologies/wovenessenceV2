@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Icon from './Icon';
 import MultiSelect from './MultiSelect';
 import NumberedPager from './NumberedPager';
+import BarcodeSvg from './BarcodeSvg';
 import { useOptions } from './useOptions';
 import { useScope } from './ScopeContext';
 import { download, fmt, toCsv } from '@/lib/format';
@@ -122,58 +123,131 @@ function ReportField({ label, children }) {
 }
 
 
-function Card({ card, onOpen }) {
+function money(value) {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(value) || 0);
+}
+
+function Card({ card, onOpen, onZoom }) {
   const [broken, setBroken] = useState(false);
   const showImage = card.imageUrl && !broken;
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(card)}
-      className="overflow-hidden rounded-lg border border-line bg-white text-left transition hover:border-brand hover:shadow-sm"
-    >
-      {showImage ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={card.imageUrl}
-          alt={card.itemName || card.itemCode}
-          className="h-40 w-full object-cover"
-          onError={() => setBroken(true)}
-        />
-      ) : (
-        <div className="flex h-40 w-full items-center justify-center bg-[#f2f4f8] text-[26px] font-bold text-[#9aa6ba]">
-          {(card.itemCode || card.itemName || '?').slice(0, 2).toUpperCase()}
-        </div>
-      )}
-      <div className="p-3">
-        <div className="truncate text-[13.5px] font-bold text-ink" title={card.itemName}>
-          {card.itemName || card.itemCode || '(untitled)'}
-        </div>
-        <div className="truncate text-[12px] text-inkmuted">{card.itemCode}</div>
-        {(card.groupName || card.subGroupName) && (
-          <div className="mt-1 truncate text-[11.5px] text-inkmuted">
-            {[card.groupName, card.subGroupName].filter(Boolean).join(' / ')}
+    <article className="overflow-hidden rounded-xl border border-line bg-white text-left shadow-sm transition hover:border-brand hover:shadow-md">
+      <button
+        type="button"
+        onClick={() => showImage && onZoom(card)}
+        disabled={!showImage}
+        aria-label={showImage ? `Preview image for ${card.itemName || card.itemCode}` : `No image available for ${card.itemCode}`}
+        className="group relative block h-[360px] w-full overflow-hidden bg-[#f4f3ef] p-3 sm:h-[400px] lg:h-[450px]"
+      >
+        {showImage ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={card.imageUrl}
+            alt={card.itemName || card.itemCode}
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full rounded-lg object-contain transition-transform duration-300 group-hover:scale-[1.02]"
+            onError={() => setBroken(true)}
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-[#cbd3dd] bg-[#f7f8fa] text-[#7b8797]">
+            <span className="text-2xl font-bold">{card.itemCode || 'Product image'}</span>
+            <span className="text-sm">Image not available</span>
           </div>
         )}
-        {(card.supplier || card.supplierCode) && (
-          <div className="truncate text-[11.5px] text-inkmuted" title={card.supplier}>
-            {card.supplier}
-            {card.supplierCode ? ` · ${card.supplierCode}` : ''}
+        {showImage ? (
+          <span className="absolute bottom-5 right-5 rounded-full bg-black/65 px-3 py-1.5 text-xs font-semibold text-white opacity-0 transition group-hover:opacity-100">
+            Click to enlarge
+          </span>
+        ) : null}
+      </button>
+
+      <div className="space-y-4 p-4 sm:p-5">
+        <section>
+          <div className="text-xs font-bold uppercase tracking-[0.12em] text-brand">
+            {card.itemCode || 'Item code unavailable'}
           </div>
-        )}
-        <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[12px]">
-          <span className="text-inkmuted">QOH</span>
-          <span className="text-right font-semibold">{card.qoh}</span>
-          <span className="text-inkmuted">Pur. Rate</span>
-          <span className="text-right">{card.purchaseRate.toFixed(2)}</span>
-          <span className="text-inkmuted">RSP</span>
-          <span className="text-right">{card.rsp.toFixed(2)}</span>
-          <span className="text-inkmuted">Value</span>
-          <span className="text-right font-semibold">{card.stockValue.toFixed(2)}</span>
-          <span className="text-inkmuted">Age</span>
-          <span className="text-right">{card.age === null ? '-' : card.age + ' d'}</span>
-        </div>
+          <h3 className="mt-1 text-lg font-bold leading-snug text-ink" title={card.itemName}>
+            {card.itemName || card.itemCode || '(untitled)'}
+          </h3>
+          {(card.groupName || card.subGroupName) ? (
+            <p className="mt-1 text-sm text-inkmuted">
+              {[card.groupName, card.subGroupName].filter(Boolean).join(' / ')}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="border-t border-line pt-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Barcode</h4>
+            {card.barcodeNo ? (
+              <span className="break-all text-right font-mono text-xs font-semibold text-ink">{card.barcodeNo}</span>
+            ) : null}
+          </div>
+          {card.barcodeValue ? (
+            <div className="rounded-md border border-line bg-white px-2 py-2">
+              <BarcodeSvg
+                value={card.barcodeValue}
+                height={48}
+                width={1.5}
+                quietZone={10}
+                className="block h-[64px] w-full"
+              />
+              {card.barcodeValue !== card.barcodeNo ? (
+                <p className="mt-1 break-all text-center font-mono text-[11px] text-inkmuted">{card.barcodeValue}</p>
+              ) : null}
+            </div>
+          ) : (
+            <p className="rounded-md bg-[#f7f8fa] px-3 py-4 text-center text-sm text-inkmuted">Barcode Not Available</p>
+          )}
+        </section>
+
+        <section className="border-t border-line pt-4">
+          <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Supplier</h4>
+          {card.suppliers?.length ? (
+            <div className="mt-2 space-y-2">
+              {card.suppliers.map((supplier) => (
+                <div key={supplier.id || supplier.code || supplier.name} className="min-w-0">
+                  <p className="break-words text-sm font-semibold text-ink">{supplier.name || 'Supplier name unavailable'}</p>
+                  {supplier.code ? <p className="text-xs text-inkmuted">Code: {supplier.code}</p> : null}
+                  {supplier.number ? <p className="text-xs text-inkmuted">Phone: {supplier.number}</p> : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-2 text-sm text-inkmuted">Supplier Not Assigned</p>
+          )}
+        </section>
+
+        <section className="border-t border-line pt-4">
+          <div className="mb-3 rounded-lg bg-[#f5f8fc] px-4 py-3">
+            <p className="text-xs font-bold uppercase tracking-wide text-inkmuted">Current stock</p>
+            <p className="mt-1 text-2xl font-extrabold text-ink">
+              {Number(card.qoh).toLocaleString('en-IN')} <span className="text-base font-bold">{card.uom || 'PC'}</span>
+            </p>
+          </div>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm">
+            <dt className="text-inkmuted">Purchase Rate</dt>
+            <dd className="text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
+            <dt className="text-inkmuted">RSP / Selling Price</dt>
+            <dd className="text-right font-semibold text-ink">{money(card.rsp)}</dd>
+            <dt className="text-inkmuted">Stock Value</dt>
+            <dd className="text-right font-bold text-ink">{money(card.stockValue)}</dd>
+            <dt className="text-inkmuted">Stock Age</dt>
+            <dd className="text-right font-semibold text-ink">{card.age === null ? '—' : `${card.age} days`}</dd>
+          </dl>
+        </section>
+
+        <button type="button" className="btn w-full justify-center" onClick={() => onOpen(card)}>
+          View stock units
+        </button>
       </div>
-    </button>
+    </article>
   );
 }
 
@@ -584,6 +658,8 @@ export default function StockGallery({ stockImageReport = false }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [previewZoomed, setPreviewZoomed] = useState(false);
 
   const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
 
@@ -610,6 +686,15 @@ export default function StockGallery({ stockImageReport = false }) {
         : null
   );
   const suppliers = useOptions('supplier', '', Boolean(business));
+
+  useEffect(() => {
+    if (!preview) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setPreview(null);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [preview]);
 
   const query = useCallback((pg) => {
     const q = new URLSearchParams({
@@ -698,20 +783,23 @@ export default function StockGallery({ stockImageReport = false }) {
   }
 
   function exportCsv() {
-    const headers = ['Item Code', 'Item Name', 'Group', 'Sub Group', 'Supplier', 'QOH', 'Purchase Rate', 'RSP', 'Stock Value', 'Age'];
+    const headers = ['Item Code', 'Item Name', 'Group', 'Sub Group', 'Barcode', 'Supplier', 'Supplier Code', 'QOH', 'UOM', 'Purchase Rate', 'RSP', 'Stock Value', 'Age'];
     const rows = cards.map((c) => [
-      c.itemCode, c.itemName, c.groupName, c.subGroupName, c.supplier,
-      c.qoh, c.purchaseRate.toFixed(2), c.rsp.toFixed(2), c.stockValue.toFixed(2),
+      c.itemCode, c.itemName, c.groupName, c.subGroupName, c.barcodeNo, c.supplier, c.supplierCode,
+      c.qoh, c.uom, c.purchaseRate.toFixed(2), c.rsp.toFixed(2), c.stockValue.toFixed(2),
       c.age === null ? '' : c.age,
     ]);
     download('stock-gallery.csv', toCsv(headers, rows), 'text/csv');
   }
 
+  const totalQtyLabel = (data?.tiles?.totalQtyByUom || [])
+    .map((row) => `${Number(row.quantity).toLocaleString('en-IN')} ${row.uom}`)
+    .join(' · ') || '0';
   const tiles = useMemo(() => ([
     { label: 'Total Products', value: fmt('count', data?.tiles?.totalProducts ?? 0) },
-    { label: 'Total Quantity', value: fmt('amount', data?.tiles?.totalQty ?? 0) },
+    { label: 'Total Quantity', value: totalQtyLabel },
     { label: 'Total Stock Value', value: fmt('amount', data?.tiles?.totalValue ?? 0) },
-  ]), [data]);
+  ]), [data, totalQtyLabel]);
 
   return (
     <>
@@ -865,7 +953,7 @@ export default function StockGallery({ stockImageReport = false }) {
                   <label className="mb-[5px] block text-[12.5px] text-ink">Search</label>
                   <input
                     className="f-input"
-                    placeholder="Item code, name or barcode"
+                    placeholder="Item code, name, barcode or supplier"
                     value={draft.search}
                     onChange={(e) => set('search', e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') search(); }}
@@ -928,9 +1016,17 @@ export default function StockGallery({ stockImageReport = false }) {
       )}
 
       {!loading && cards.length > 0 && (
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 2xl:grid-cols-3">
           {cards.map((c) => (
-            <Card key={(c.itemId || c.itemCode) + '|' + c.itemName} card={c} onOpen={setOpen} />
+            <Card
+              key={`${c.itemId || c.itemCode}|${c.itemName}|${c.uom}`}
+              card={c}
+              onOpen={setOpen}
+              onZoom={(card) => {
+                setPreview(card);
+                setPreviewZoomed(false);
+              }}
+            />
           ))}
         </div>
       )}
@@ -957,6 +1053,43 @@ export default function StockGallery({ stockImageReport = false }) {
           stockImageReport={stockImageReport}
           onClose={() => setOpen(null)}
         />
+      )}
+
+      {preview && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-3 sm:p-6"
+          role="presentation"
+          onClick={() => setPreview(null)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Image preview: ${preview.itemName || preview.itemCode}`}
+            className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="flex items-center gap-3 border-b border-line p-3 sm:px-5">
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate font-bold text-ink">{preview.itemName || preview.itemCode}</h2>
+                <p className="text-sm text-inkmuted">{preview.itemCode}</p>
+              </div>
+              <button type="button" className="btn" onClick={() => setPreviewZoomed((zoomed) => !zoomed)}>
+                {previewZoomed ? 'Fit image' : 'Zoom'}
+              </button>
+              <button type="button" className="btn" onClick={() => setPreview(null)} aria-label="Close image preview">
+                <Icon name="x" size={14} /> Close
+              </button>
+            </header>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#f4f3ef] p-3 sm:p-6">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={preview.imageUrl}
+                alt={preview.itemName || preview.itemCode}
+                className={`max-h-full max-w-full object-contain transition-transform duration-200 ${previewZoomed ? 'scale-150' : ''}`}
+              />
+            </div>
+          </section>
+        </div>
       )}
     </>
   );

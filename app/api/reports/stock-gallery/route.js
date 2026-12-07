@@ -1,12 +1,14 @@
 import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import Item from '@/models/Item';
+import ProductImage from '@/models/ProductImage';
 import ProductGroup from '@/models/ProductGroup';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { imageUrl } from '@/lib/inventory';
 import { requireSession } from '@/lib/session';
 import { json, num, r2, requireReportScope, pageOf } from '@/lib/reports';
 import { supplierKeysForFilters, loadSupplierMap } from '@/lib/stockPosition';
+import { Supplier } from '@/lib/contacts';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { escapeRegex } from '@/lib/validate';
 
@@ -200,7 +202,30 @@ export async function GET(req) {
   const search = s(sp.get('search'));
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
-    and.push({ $or: [{ itemCode: rx }, { itemName: rx }, { barcodeNo: rx }] });
+    const supplierMatches = await Supplier.find({
+      ...(scope.businessId ? { businessId: scope.businessId } : {}),
+      $or: [
+        { businessName: rx },
+        { firstName: rx },
+        { middleName: rx },
+        { lastName: rx },
+        { contactId: rx },
+      ],
+    }).select('_id contactId').lean();
+    const supplierSearchKeys = supplierMatches.flatMap((supplier) => [
+      String(supplier._id),
+      s(supplier.contactId),
+    ]).filter(Boolean);
+    and.push({
+      $or: [
+        { itemCode: rx },
+        { itemName: rx },
+        { barcodeNo: rx },
+        { barcodeGenerated: rx },
+        { supplierId: rx },
+        ...(supplierSearchKeys.length ? [{ supplierId: { $in: supplierSearchKeys } }] : []),
+      ],
+    });
   }
 
   if (and.length) filter.$and = and;
@@ -268,18 +293,23 @@ export async function GET(req) {
       $group: {
         /* one card per item: the real reference when the row has it, else the
            code the row carries */
-        _id: { $ifNull: ['$itemId', CODE_EXPR] },
+        _id: {
+          item: { $ifNull: ['$itemId', CODE_EXPR] },
+          uom: { $ifNull: ['$uomType', 'PC'] },
+        },
         itemCode: { $first: '$itemCode' },
         itemName: { $first: '$itemName' },
+        uomType: { $first: '$uomType' },
         qoh: { $sum: UNIT_QTY },
         value: { $sum: { $multiply: [UNIT_QTY, UNIT_COST] } },
         rate: { $max: UNIT_COST },
         rsp: { $max: toNum('$retailPrice') },
         age: { $max: UNIT_AGE },
-        supplierKey: { $max: '$supplierId' },
+        supplierKeys: { $addToSet: '$supplierId' },
         image: { $max: '$imageUrl' },
         filePath: { $max: '$filePath' },
-        barcodeNo: { $max: '$barcodeNo' },
+        barcodeNo: { $first: '$barcodeNo' },
+        barcodeGenerated: { $first: '$barcodeGenerated' },
         itemId: { $max: '$itemId' },
       },
     },
@@ -294,7 +324,11 @@ export async function GET(req) {
         rows: [{ $sort: sort }, { $skip: (page - 1) * allowed }, { $limit: allowed }],
         total: [{ $count: 'n' }],
         summary: [{
-          $group: { _id: null, qoh: { $sum: '$qoh' }, value: { $sum: '$value' } },
+          $group: {
+            _id: { $ifNull: ['$uomType', 'PC'] },
+            qoh: { $sum: '$qoh' },
+            value: { $sum: '$value' },
+          },
         }],
       },
     },
@@ -302,7 +336,11 @@ export async function GET(req) {
 
   const [facet] = await BarcodeLabel.aggregate(pipeline).allowDiskUse(true);
   const total = facet?.total?.[0]?.n || 0;
-  const summary = facet?.summary?.[0] || { qoh: 0, value: 0 };
+  const summaryByUom = (facet?.summary || []).map((row) => ({
+    uom: s(row._id) || 'PC',
+    quantity: r2(row.qoh),
+  }));
+  const totalStockValue = r2((facet?.summary || []).reduce((total, row) => total + num(row.value), 0));
   const raw = facet?.rows || [];
 
   /* ---- one batched pass for the names, groups, suppliers and images ---- */
@@ -338,7 +376,30 @@ export async function GET(req) {
     { group: g.parentId ? (parentName.get(String(g.parentId)) || '') : '', subGroup: s(g.name) },
   ]));
 
-  const vendors = await loadSupplierMap(raw.map((r) => s(r.supplierKey)), scope.businessId);
+  const cardSupplierKeys = [...new Set(raw.flatMap((row) => row.supplierKeys || []).map(s).filter(Boolean))];
+  const vendors = await loadSupplierMap(cardSupplierKeys, scope.businessId);
+
+  const imageBarcodeKeys = [...new Set(raw.map((row) => s(row.barcodeGenerated)).filter(Boolean))];
+  const imageItemCodes = [...new Set(raw.map((row) => s(row.itemCode)).filter(Boolean))];
+  const imageLookups = [];
+  if (imageBarcodeKeys.length) imageLookups.push({ barcodeGenerated: { $in: imageBarcodeKeys } });
+  if (imageItemCodes.length) imageLookups.push({ itemCode: { $in: imageItemCodes } });
+  const productImages = imageLookups.length
+    ? await ProductImage.find({ $or: imageLookups })
+      .sort({ updatedAt: -1, _id: -1 })
+      .select('barcodeGenerated itemCode imageUrl filePath')
+      .lean()
+    : [];
+  const productImageByBarcode = new Map();
+  const productImageByItemCode = new Map();
+  productImages.forEach((photo) => {
+    const url = imageUrl(s(photo.imageUrl) || s(photo.filePath));
+    if (!url) return;
+    const barcode = s(photo.barcodeGenerated).toLowerCase();
+    const itemCode = s(photo.itemCode).toLowerCase();
+    if (barcode && !productImageByBarcode.has(barcode)) productImageByBarcode.set(barcode, url);
+    if (itemCode && !productImageByItemCode.has(itemCode)) productImageByItemCode.set(itemCode, url);
+  });
 
   const cards = raw.map((r) => {
     const item = (r.itemId && itemById.get(String(r.itemId)))
@@ -346,7 +407,9 @@ export async function GET(req) {
       || (s(r.itemName) && itemByCode.get(s(r.itemName)))
       || null;
     const groups = item?.subGroupId ? groupById.get(String(item.subGroupId)) : null;
-    const vendor = vendors.get(s(r.supplierKey)) || null;
+    const supplierList = [...new Set((r.supplierKeys || []).map(s).filter(Boolean))]
+      .map((key) => vendors.get(key))
+      .filter(Boolean);
     const qoh = r2(r.qoh);
     const value = r2(r.value);
     return {
@@ -358,22 +421,29 @@ export async function GET(req) {
       itemName: s(item?.name) || s(r.itemName) || s(r.itemCode) || '',
       groupName: groups?.group || '',
       subGroupName: groups?.subGroup || '',
-      supplier: vendor?.name || (s(r.supplierKey) ? s(r.supplierKey) : ''),
-      supplierCode: vendor?.code || '',
+      suppliers: supplierList,
+      supplier: supplierList.map((supplier) => supplier.name).filter(Boolean).join(', '),
+      supplierCode: supplierList.map((supplier) => supplier.code).filter(Boolean).join(', '),
       qoh,
+      uom: s(r.uomType) || 'PC',
       purchaseRate: qoh > 0 ? r2(value / qoh) : r2(r.rate),
       rsp: r2(r.rsp),
       stockValue: value,
       age: r.age === null || r.age === undefined ? null : Math.max(0, Math.round(r.age)),
-      imageUrl: imageUrl(s(r.image) || s(r.filePath), s(r.barcodeNo)) || imageUrl(s(item?.image)),
+      barcodeNo: s(r.barcodeNo),
+      barcodeValue: s(r.barcodeGenerated) || s(r.barcodeNo),
+      imageUrl: productImageByBarcode.get(s(r.barcodeGenerated).toLowerCase())
+        || productImageByItemCode.get(s(item?.itemCode || r.itemCode).toLowerCase())
+        || imageUrl(s(r.image) || s(r.filePath), s(r.barcodeNo))
+        || imageUrl(s(item?.image)),
     };
   });
 
   return json({
     tiles: {
       totalProducts: total,
-      totalQty: r2(summary.qoh),
-      totalValue: r2(summary.value),
+      totalQtyByUom: summaryByUom,
+      totalValue: totalStockValue,
     },
     sections: [{ key: 'items', rows: cards, count: total }],
     total,
