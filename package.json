@@ -102,6 +102,9 @@
     "hsr:sync:apply": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/seedHsrOpening.mjs --sync --apply",
     "test:barcode-import": "node --max-old-space-size=4096 --env-file=.env --import ./scripts/aliasRegister.mjs scripts/testBarcodeMasterImport.mjs",
     "test:ai-assistant": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/testAiAssistant.mjs",
+    "create-vector-index": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/createVectorIndex.mjs",
+    "ingest:knowledge": "node --env-file-if-exists=.env --import ./scripts/aliasRegister.mjs scripts/ingestKnowledge.mjs",
+    "ingest:knowledge:apply": "node --env-file-if-exists=.env --import ./scripts/aliasRegister.mjs scripts/ingestKnowledge.mjs --apply",
     "test:export": "node --env-file=.env scripts/testExport.mjs",
     "seed:releases": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/seedReleaseNotes.mjs"
   },
