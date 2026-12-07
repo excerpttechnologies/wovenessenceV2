@@ -1,6 +1,7 @@
 'use client';
 
 import styles from './dashboard.module.css';
+import ProductImage from '../ProductImage';
 import { EmptyState, Glyph, SectionHead } from './ui';
 import { inr, percent, units } from './format';
 
@@ -23,9 +24,10 @@ export default function TopProducts({ products, loading }) {
         />
       ) : (
         <div className={styles.tableWrap}>
-          <table className={styles.productTable}>
+          <table className={`${styles.productTable} ${styles.topProductsTable}`}>
             <thead>
               <tr>
+                <th scope="col">Image</th>
                 <th scope="col">#</th>
                 <th scope="col">Product</th>
                 <th scope="col">Category</th>
@@ -40,6 +42,15 @@ export default function TopProducts({ products, loading }) {
                 const good = change !== null && Number(change) > 0;
                 return (
                   <tr key={row.key}>
+                    <td>
+                      <ProductImage
+                        src={row.image}
+                        alt={row.itemCode || row.code || row.name}
+                        size={50}
+                        fit="contain"
+                        className={styles.topProductImage}
+                      />
+                    </td>
                     <td>
                       <span className={`${styles.rank} ${index === 0 ? styles.rankFirst : ''}`}>
                         {String(index + 1).padStart(2, '0')}
