@@ -9,6 +9,9 @@ import RevenueTrend from './RevenueTrend';
 import InsightsPanel from './InsightsPanel';
 import CategoryDonut from './CategoryDonut';
 import TopProducts from './TopProducts';
+import FastestSellingProducts from './FastestSellingProducts';
+import TopSuppliers from './TopSuppliers';
+import ProductDetailModal from './ProductDetailModal';
 import RegionPerformance from './RegionPerformance';
 import ChannelPerformance from './ChannelPerformance';
 import ForecastPanel from './ForecastPanel';
@@ -103,6 +106,7 @@ export default function DashboardClient() {
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState('');
   const [datesForFinancialYear, setDatesForFinancialYear] = useState('');
+  const [detailKey, setDetailKey] = useState('');
   const requestSeq = useRef(0);
 
   useEffect(() => {
@@ -311,6 +315,10 @@ export default function DashboardClient() {
     && Number(data.kpis?.current?.orders || 0) === 0
     && Number(data.kpis?.current?.revenue || 0) === 0;
   const statusTone = error ? 'warning' : loading ? 'gold' : 'positive';
+  /* The detail modal reads the latest response, so a refresh or a filter
+     change updates it in place; when the product drops out of the selection
+     the modal simply disappears rather than showing stale figures. */
+  const detailProduct = data?.fastestSelling?.rows?.find((row) => row.key === detailKey) || null;
 
   return (
     <div className={styles.shell}>
@@ -436,6 +444,15 @@ export default function DashboardClient() {
             <TopProducts products={data.products} loading={loading} />
           </div>
 
+          <div className={`${styles.grid} ${styles.gridSales}`}>
+            <FastestSellingProducts
+              data={data.fastestSelling}
+              loading={loading}
+              onOpenProduct={setDetailKey}
+            />
+            <TopSuppliers data={data.topSuppliers} loading={loading} />
+          </div>
+
           <RegionPerformance
             branches={data.branches}
             branchLabel={data.meta?.branchLabel}
@@ -462,6 +479,8 @@ export default function DashboardClient() {
           </footer>
         </div>
       ) : null}
+
+      <ProductDetailModal product={detailProduct} onClose={() => setDetailKey('')} />
     </div>
   );
 }
