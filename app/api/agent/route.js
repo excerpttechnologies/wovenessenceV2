@@ -11,6 +11,7 @@ import { nextContactId } from '@/lib/contactId';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { sortedPage } from '@/lib/listSort';
+import { applyMasterScope, resolveRecordScope } from '@/lib/masterDataScope';
 
 const AGENT = { screen: SCREENS.AGENT, label: 'agents' };
 
@@ -53,6 +54,14 @@ export async function GET(req) {
   if (contactBiz) filter.businessId = contactBiz;
   /* pinned server-side so the discriminator can't be spoofed */
   filter.contactKind = 'Agent';
+
+  /* Master data scope: a Location Based Agents module lists only the records
+     assigned to this account's locations. */
+  await applyMasterScope(filter, {
+    businessId: scope.businessId || sp.get('business'),
+    moduleKey: 'agent',
+    locationIds: scope.access?.unrestricted ? null : scope.locationIds,
+  });
 
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
@@ -115,6 +124,20 @@ export async function POST(req) {
 
   /* stamped here, never taken from the client */
   doc.contactKind = 'Agent';
+
+  /* Availability scope, defaulted from the Agents module's setting. */
+  const recordScope = await resolveRecordScope({
+    businessId: scope.businessId || body.business,
+    moduleKey: 'agent',
+    requestedScope: doc.scope,
+    requestedLocationIds: doc.locationIds,
+    allowedLocationIds: scope.access?.unrestricted ? null : scope.locationIds,
+    defaultLocationId: body.location || scope.locationId || '',
+    role: session.role,
+  });
+  if (recordScope.error) return json({ errors: { scope: recordScope.error } }, 422);
+  doc.scope = recordScope.scope;
+  doc.locationIds = recordScope.locationIds;
   doc.contactId = await nextContactId(ContactType, doc.typeId);
 
   const created = await Agent.create(doc);

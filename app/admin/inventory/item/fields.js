@@ -28,6 +28,15 @@ export const FIELDS = [
        code typed into "Item Code" was the only identifier stored. */
     { k: "name", label: "Item Name", type: "text", req: true },
     { k: "itemCode", label: "Item Code", type: "text", req: true },
+    /* AVAILABILITY SCOPE - see Masters > Roles & Permissions > Master Data
+       Scope. Blank uses the Items module's saved setting; a location-based
+       item is offered only in the locations it is assigned to. */
+    { k: "scope", label: "Availability Scope", type: "select", opts: [
+      { v: "", l: "Use master default" },
+      { v: "universal", l: "Universal - All Locations" },
+      { v: "locations", l: "Selected Locations" },
+    ] },
+    { k: "locationIds", label: "Availability Locations", type: "multiref", ref: "companylocations" },
     { k: "subGroupId", label: "Group", type: "ref", ref: "product/group", req: true },
     { k: "uomId", label: "UOM", type: "ref", ref: "uom", req: true },
     { k: "hsnId", label: "HSN", type: "ref", ref: "hsn", req: true },

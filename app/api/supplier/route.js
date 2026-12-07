@@ -15,6 +15,7 @@ import { nextContactId } from '@/lib/contactId';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { sortedPage } from '@/lib/listSort';
+import { applyMasterScope, resolveRecordScope } from '@/lib/masterDataScope';
 
 const SUPPLIER = { screen: SCREENS.SUPPLIER, label: 'suppliers' };
 
@@ -98,6 +99,15 @@ export async function GET(req) {
   /* pinned server-side so the discriminator can't be spoofed */
   filter.contactKind = 'Supplier';
 
+  /* Master data scope: when Suppliers is configured Location Based, only the
+     suppliers assigned to this account's locations are listed. Universal
+     (the default) leaves the list exactly as it was. */
+  await applyMasterScope(filter, {
+    businessId: scope.businessId || sp.get('business'),
+    moduleKey: 'supplier',
+    locationIds: scope.access?.unrestricted ? null : scope.locationIds,
+  });
+
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
     filter.$or = [{ gstNo: rx }, { businessName: rx }, { shortName: rx }, { firstName: rx }, { middleName: rx }, { lastName: rx }, { userName: rx }, { billingAddressLine1: rx }];
@@ -155,6 +165,23 @@ export async function POST(req) {
 
   /* stamped here, never taken from the client */
   doc.contactKind = 'Supplier';
+
+  /* Availability scope. The Suppliers module's setting decides the default;
+     a record-level choice is honoured only when it is safe (see
+     lib/masterDataScope.js). Nothing is written when the module cannot store
+     an assignment. */
+  const recordScope = await resolveRecordScope({
+    businessId: scope.businessId || body.business,
+    moduleKey: 'supplier',
+    requestedScope: doc.scope,
+    requestedLocationIds: doc.locationIds,
+    allowedLocationIds: scope.access?.unrestricted ? null : scope.locationIds,
+    defaultLocationId: body.location || scope.locationId || '',
+    role: session.role,
+  });
+  if (recordScope.error) return json({ errors: { scope: recordScope.error } }, 422);
+  doc.scope = recordScope.scope;
+  doc.locationIds = recordScope.locationIds;
   /* Checked here even though the form checked on blur: the form's answer can
      be seconds old, and a request need not come from the form at all. */
   const conflict = await findSupplierGstConflict({ gstNo: doc.gstNo });

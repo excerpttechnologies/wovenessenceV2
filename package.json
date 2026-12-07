@@ -25,6 +25,7 @@
     "migrate:barcodes:apply": "node --env-file=.env scripts/migrateBarcodeLifecycle.mjs --apply",
     "smoke": "node --env-file=.env scripts/smokeAllRoutes.mjs",
     "test:dashboard": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/testDashboard.mjs",
+    "test:master-scope": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/verifyMasterDataScope.mjs",
     "test:website-analytics": "node --env-file=.env scripts/verifyWebsiteAnalytics.mjs",
     "backfill:history": "node --env-file=.env scripts/backfillMovementHistory.mjs",
     "backfill:history:apply": "node --env-file=.env scripts/backfillMovementHistory.mjs --apply",

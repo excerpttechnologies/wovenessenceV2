@@ -48,6 +48,14 @@ export const LABEL_FIELD = 'name';
 const ItemSchema = new mongoose.Schema(
   {
     businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },
+    /* AVAILABILITY SCOPE (Masters > Master Data Scope).
+
+       Items are usually configured Location Based, so a record can belong to
+       one or more locations. `null` means it predates the setting and stays
+       visible everywhere until it is assigned - no existing item disappears
+       because somebody changed a module's scope. */
+    scope: { type: String, enum: ['universal', 'locations', null], default: null, index: true },
+    locationIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'companyLocation', default: [] },
     name: { type: String, default: '' },
     subGroupId: { type: mongoose.Schema.Types.ObjectId, ref: 'productGroup', default: null },
     uomId: { type: mongoose.Schema.Types.ObjectId, ref: 'uom', default: null },

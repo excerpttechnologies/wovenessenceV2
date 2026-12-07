@@ -5728,6 +5728,8 @@ import {
 } from '@/lib/screenPermission';
 import { MASTER_STOCK_OPTION_REF_PERM, hasMasterStockPerm } from '@/lib/masterStockPermissions';
 import { globalContactBusinessFilter } from '@/lib/contacts';
+import { applyMasterScope } from '@/lib/masterDataScope';
+import { moduleByOptionRef } from '@/lib/masterDataRegistry';
 
 const TRANSFER_DEST_SCREENS = [
   SCREENS.TRANSFER_PACKET,
@@ -6424,6 +6426,37 @@ export async function GET(req) {
       filter._id = { $in: [...new Set(suppliers.map((supplier) => supplier.agentId).filter(Boolean).map(String))] };
     }
   }
+  /* MASTER DATA SCOPE, for every picker this endpoint feeds.
+
+     A module configured Location Based offers only the records assigned to
+     the caller's locations; a Universal module is left exactly as it was.
+     Applied here rather than in each of the two dozen form components,
+     because a dropdown that forgot the rule would be a way around it.
+
+     The caller's locations are the ones their account is assigned to. An
+     unrestricted account (null) is not narrowed - it may read every location
+     of the business, which is not the same as every business. */
+  const scopeModule = moduleByOptionRef(ref);
+  if (scopeModule) {
+    const requestedLocation = sp.get('location');
+    const scopeLocationIds = access.isRestricted
+      ? (requestedLocation && isValidObjectId(requestedLocation)
+        && access.allowedLocationIdSet.has(requestedLocation)
+        ? [requestedLocation]
+        : access.allowedLocationIds)
+      : null;
+    const scopeBusiness = isValidObjectId(sp.get('business') || '')
+      ? sp.get('business')
+      : (access.isRestricted && access.allowedBusinessIds.length === 1
+        ? access.allowedBusinessIds[0]
+        : '');
+    await applyMasterScope(filter, {
+      businessId: scopeBusiness,
+      moduleKey: scopeModule.key,
+      locationIds: scopeLocationIds,
+    });
+  }
+
   if (entry.kind) filter.contactKind = entry.kind;
   /* a ref can narrow its own pool - see 'delivery-unassigned' */
   if (entry.where) Object.assign(filter, entry.where);

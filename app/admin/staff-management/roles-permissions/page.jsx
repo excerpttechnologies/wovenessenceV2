@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Icon from '@/components/Icon';
 import { useScope } from '@/components/ScopeContext';
 import { useClientTable } from '@/components/NumberedPager';
+import MasterDataScopePanel from './MasterDataScopePanel';
 import {
   ROLES as BUILT_IN_ROLES, ACTIONS, RESOURCES, RESOURCE_GROUPS, DEFAULT_MATRIX,
   DEFAULT_NAVBAR, DEFAULT_MASTER_STOCK_FIELDS, MASTER_STOCK_PERMISSION_GROUPS, MASTER_STOCK_ALL_KEYS,
@@ -37,7 +38,14 @@ import {
    things ListView does. It borrows ListView's look so it does not read as a
    screen from another application. */
 
-const TABS = [['users', 'Users'], ['roles', 'Roles'], ['permissions', 'Permissions']];
+const TABS = [
+  ['users', 'Users'],
+  ['roles', 'Roles'],
+  ['permissions', 'Permissions'],
+  /* Whether each master's records are shared across locations. Separate from
+     the role matrix on purpose - see MasterDataScopePanel.jsx. */
+  ['scope', 'Master Data Scope'],
+];
 
 const EMPTY_USER_FORM = {
   mode: 'add',
@@ -1501,6 +1509,9 @@ export default function RolesPermissionsPage() {
           </div>
         </>
       )}
+
+      {/* ============================================ MASTER DATA SCOPE ==== */}
+      {tab === 'scope' && <MasterDataScopePanel scope={scope} />}
 
       {/* ======================================================== ROLE ===== */}
       {roleForm && (

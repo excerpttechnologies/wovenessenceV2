@@ -35,6 +35,20 @@ export function buildContactSchema({ kind } = {}) {
   const schema = new mongoose.Schema(
     {
       businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },
+      /* AVAILABILITY SCOPE (Masters > Master Data Scope).
+
+         'universal' - available in every location of the business
+         'locations' - available only where locationIds names it
+         absent      - a record that predates the setting; treated as
+                       universal, so an upgrade hides nothing
+
+         Kept here rather than on one kind, because suppliers, customers and
+         agents share this field set and all three have their own scope row on
+         the Masters screen. Nothing about the existing relationships changes:
+         supplierId / customerId / agentId on transactions still point at the
+         same _id. */
+      scope: { type: String, enum: ['universal', 'locations', null], default: null, index: true },
+      locationIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'companyLocation', default: [] },
       typeId: { type: mongoose.Schema.Types.ObjectId, ref: 'contactType', default: null },
       businessType: { type: String, default: '' },
       gstNo: { type: String, default: '' },

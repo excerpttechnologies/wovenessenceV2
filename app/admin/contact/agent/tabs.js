@@ -26,6 +26,25 @@ export const TABS = [
               "req": true,
               "span": 2
             },
+            /* AVAILABILITY SCOPE - see Masters > Master Data Scope. Blank
+               uses the Agents module's saved setting. */
+            {
+              "k": "scope",
+              "label": "Availability Scope",
+              "type": "select",
+              "opts": [
+                { "v": "", "l": "Use master default" },
+                { "v": "universal", "l": "Universal - All Locations" },
+                { "v": "locations", "l": "Selected Locations" }
+              ]
+            },
+            {
+              "k": "locationIds",
+              "label": "Availability Locations",
+              "type": "multiref",
+              "ref": "companylocations",
+              "span": 2
+            },
             {
               "k": "shortName",
               "label": "Short Name",

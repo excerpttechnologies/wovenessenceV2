@@ -12,6 +12,7 @@ import {
 } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { globalContactBusinessFilter } from '@/lib/contacts';
+import { applyMasterScope, resolveRecordScope } from '@/lib/masterDataScope';
 
 /* Permission gate for this screen.
 
@@ -90,6 +91,15 @@ export async function GET(req) {
   const itemBiz = globalContactBusinessFilter(scope.access);
   if (itemBiz) filter.businessId = itemBiz;
 
+  /* Master data scope: when Items is configured Location Based, only the items
+     assigned to this account's locations are listed. Universal (the default)
+     leaves the list exactly as it was. */
+  await applyMasterScope(filter, {
+    businessId: scope.businessId || sp.get('business'),
+    moduleKey: 'item',
+    locationIds: scope.access?.unrestricted ? null : scope.locationIds,
+  });
+
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
     /* a barcode may be typed with or without the spaces around '*' */
@@ -155,6 +165,20 @@ export async function POST(req) {
   if (!ok) return json({ errors }, 422);
   if (scope.businessId) doc.businessId = scope.businessId;
   else if (body.business && isValidObjectId(body.business)) doc.businessId = body.business;
+
+  /* Availability scope, defaulted from the Items module's setting. */
+  const recordScope = await resolveRecordScope({
+    businessId: scope.businessId || body.business,
+    moduleKey: 'item',
+    requestedScope: doc.scope,
+    requestedLocationIds: doc.locationIds,
+    allowedLocationIds: scope.access?.unrestricted ? null : scope.locationIds,
+    defaultLocationId: body.location || scope.locationId || '',
+    role: session.role,
+  });
+  if (recordScope.error) return json({ errors: { scope: recordScope.error } }, 422);
+  doc.scope = recordScope.scope;
+  doc.locationIds = recordScope.locationIds;
 
   const created = await Item.create(doc);
   return json({ ok: true, id: String(created._id) });

@@ -56,6 +56,12 @@ export const LABEL_FIELD = 'businessName';
 const ContactSchema = new mongoose.Schema(
   {
     businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },
+    /* AVAILABILITY SCOPE (Masters > Master Data Scope). Same two fields the
+       split kind models carry - while CONTACT_STORAGE is unset this schema is
+       what suppliers, customers and agents are actually written through, so
+       omitting them here would silently drop a record's assignment. */
+    scope: { type: String, enum: ['universal', 'locations', null], default: null, index: true },
+    locationIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'companyLocation', default: [] },
     typeId: { type: mongoose.Schema.Types.ObjectId, ref: 'contactType', default: null },
     businessType: { type: String, default: '' },
     gstNo: { type: String, default: '' },

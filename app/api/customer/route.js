@@ -137,6 +137,7 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { globalContactBusinessFilter } from '@/lib/contacts';
 import { sortedPage } from '@/lib/listSort';
+import { applyMasterScope, resolveRecordScope } from '@/lib/masterDataScope';
 import { validateCustomerLoyaltySettings } from '@/lib/loyalty';
 
 const CUSTOMER = { screen: SCREENS.CUSTOMER, label: 'customers' };
@@ -199,6 +200,14 @@ export async function GET(req) {
   if (contactBiz) filter.businessId = contactBiz;
   /* pinned server-side so the discriminator can't be spoofed */
   filter.contactKind = 'Customer';
+
+  /* Master data scope: a Location Based Customers module lists only the
+     records assigned to this account's locations. */
+  await applyMasterScope(filter, {
+    businessId: scope.businessId || sp.get('business'),
+    moduleKey: 'customer',
+    locationIds: scope.access?.unrestricted ? null : scope.locationIds,
+  });
 
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
@@ -265,6 +274,20 @@ export async function POST(req) {
 
   /* stamped here, never taken from the client */
   doc.contactKind = 'Customer';
+
+  /* Availability scope, defaulted from the Customers module's setting. */
+  const recordScope = await resolveRecordScope({
+    businessId: scope.businessId || body.business,
+    moduleKey: 'customer',
+    requestedScope: doc.scope,
+    requestedLocationIds: doc.locationIds,
+    allowedLocationIds: scope.access?.unrestricted ? null : scope.locationIds,
+    defaultLocationId: body.location || scope.locationId || '',
+    role: session.role,
+  });
+  if (recordScope.error) return json({ errors: { scope: recordScope.error } }, 422);
+  doc.scope = recordScope.scope;
+  doc.locationIds = recordScope.locationIds;
 
   /* The POS Add Customer popup defaults to this business's POS CUSTOMER
      contact type but the Type box is editable - a cashier may file the

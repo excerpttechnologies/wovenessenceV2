@@ -23,6 +23,27 @@ export const TABS = [
               "ref": "contact-type",
               "req": true
             },
+            /* AVAILABILITY SCOPE - see Masters > Roles & Permissions >
+               Master Data Scope. Blank uses the module's saved setting; the
+               server refuses a universal record when the module is Location
+               Based and the caller may not widen it. */
+            {
+              "k": "scope",
+              "label": "Availability Scope",
+              "type": "select",
+              "opts": [
+                { "v": "", "l": "Use master default" },
+                { "v": "universal", "l": "Universal - All Locations" },
+                { "v": "locations", "l": "Selected Locations" }
+              ]
+            },
+            {
+              "k": "locationIds",
+              "label": "Availability Locations",
+              "type": "multiref",
+              "ref": "companylocations",
+              "span": 2
+            },
             {
               "k": "gstNo",
               "label": "GST NO",

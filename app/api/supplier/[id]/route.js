@@ -3,6 +3,7 @@ import dbConnect from '@/lib/db';
 import { Supplier } from '@/lib/contacts';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { availabilityDenial, resolveRecordScope } from '@/lib/masterDataScope';
 import {
   assertDocumentLocationAccess, resolveAuthorizedScope, scopeErrorResponse,
 } from '@/lib/locationAccess';
@@ -38,6 +39,9 @@ export async function GET(req, { params }) {
   const docDenied = await assertDocumentLocationAccess(session, doc);
   if (docDenied) return docDenied;
 
+  const availability = await availabilityDenial(session, doc);
+  if (availability) return availability;
+
   const denied = await screenDenial({
     session, ...SUPPLIER, action: PERM.READ, businessId: doc.businessId,
   });
@@ -56,11 +60,17 @@ export async function PUT(req, { params }) {
 
   /* Scoped to the business this supplier belongs to, not to whichever
      business the screen happens to be switched to. */
-  const current = isValidObjectId(id) ? await Supplier.findById(id, { businessId: 1 }).lean() : null;
+  const current = isValidObjectId(id)
+    ? await Supplier.findById(id, { businessId: 1, scope: 1, locationIds: 1 }).lean()
+    : null;
   if (!current) return json({ error: 'Not found' }, 404);
 
   const docDenied = await assertDocumentLocationAccess(session, current);
   if (docDenied) return docDenied;
+
+  /* A location based supplier assigned elsewhere is not reachable by URL. */
+  const availability = await availabilityDenial(session, current);
+  if (availability) return availability;
 
   if (body.business) {
     const scope = await resolveAuthorizedScope(session, { businessId: body.business });
@@ -84,6 +94,31 @@ export async function PUT(req, { params }) {
   if (Object.keys(errors).length) return json({ errors }, 422);
   /* Supplier No left blank keeps the number it already has */
   if (!doc.contactId) delete doc.contactId;
+
+  /* Availability scope, when the form offered it. The module's setting
+     decides the default and the server decides what is allowed. */
+  if (Object.prototype.hasOwnProperty.call(body.data || {}, 'scope')) {
+    const scopeInfo = await resolveAuthorizedScope(session, { businessId });
+    const recordScope = await resolveRecordScope({
+      businessId,
+      moduleKey: 'supplier',
+      /* An untouched "Use master default" box must not reassign a record
+         that already has an assignment - the stored value wins. */
+      requestedScope: doc.scope || current.scope || '',
+      /* Same reasoning for the locations: a picker that came back empty must
+         not blank an existing assignment. */
+      requestedLocationIds: (doc.locationIds || []).length ? doc.locationIds : current.locationIds,
+      allowedLocationIds: scopeInfo.ok && !scopeInfo.access.unrestricted ? scopeInfo.locationIds : null,
+      defaultLocationId: body.location || '',
+      role: session.role,
+    });
+    if (recordScope.error) return json({ errors: { scope: recordScope.error } }, 422);
+    doc.scope = recordScope.scope;
+    doc.locationIds = recordScope.locationIds;
+  } else {
+    delete doc.scope;
+    delete doc.locationIds;
+  }
 
   /* _id excluded: a supplier's own GST number is never its own duplicate */
   const conflict = await findSupplierGstConflict({ gstNo: doc.gstNo, excludeId: id });
