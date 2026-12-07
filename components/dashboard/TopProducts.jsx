@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import styles from './dashboard.module.css';
 import ProductImage from '../ProductImage';
 import { EmptyState, Glyph, SectionHead } from './ui';
@@ -7,6 +8,16 @@ import { inr, percent, units } from './format';
 
 export default function TopProducts({ products, loading }) {
   const rows = (products || []).slice(0, 5);
+  const [preview, setPreview] = useState(null);
+
+  useEffect(() => {
+    if (!preview) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setPreview(null);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [preview]);
 
   return (
     <div className={`${styles.card} ${styles.productsCard}`}>
@@ -49,6 +60,10 @@ export default function TopProducts({ products, loading }) {
                         size={50}
                         fit="contain"
                         className={styles.topProductImage}
+                        onOpen={() => setPreview({
+                          src: row.image,
+                          alt: row.itemCode || row.code || row.name,
+                        })}
                       />
                     </td>
                     <td>
@@ -97,6 +112,37 @@ export default function TopProducts({ products, loading }) {
       </p>
 
       {loading ? <span className={styles.cardLoading} aria-hidden="true" /> : null}
+
+      {preview ? (
+        <div
+          className={styles.imagePreviewBackdrop}
+          role="presentation"
+          onClick={() => setPreview(null)}
+        >
+          <section
+            className={styles.imagePreviewDialog}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Product image: ${preview.alt}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              type="button"
+              className={styles.imagePreviewClose}
+              onClick={() => setPreview(null)}
+              aria-label="Close image preview"
+            >
+              Close
+            </button>
+            <img
+              src={preview.src}
+              alt={preview.alt}
+              decoding="async"
+              className={styles.imagePreview}
+            />
+          </section>
+        </div>
+      ) : null}
     </div>
   );
 }
