@@ -20,6 +20,11 @@ export const ENTRY_GROUPS = [
   { key: 'improvements', label: 'Improvements', icon: LuTrendingUp, tone: 'amber' },
 ];
 
+/* A release date is a calendar day, not an instant. Formatting it in the
+   browser's own zone turns a stored 2026-11-10T00:00:00Z into "09 Nov" for
+   anyone behind UTC. The business runs on India time (see the dashboard's
+   date boundaries), so format in that zone and every viewer sees the day that
+   was published. */
 export function formatReleaseDate(value) {
   if (!value) return '';
   const date = value instanceof Date ? value : new Date(value);
@@ -28,7 +33,16 @@ export function formatReleaseDate(value) {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
+    timeZone: 'Asia/Kolkata',
   });
+}
+
+/* The version is stored without a leading "v" and the UI adds it. Normalise
+   before display anyway so a hand-entered "v1.2.0" cannot become "vv1.2.0",
+   and an empty value renders nothing rather than a bare "v". */
+export function formatReleaseVersion(value) {
+  const version = String(value ?? '').trim().replace(/^v+/i, '');
+  return version ? 'v' + version : '';
 }
 
 function byModule(entries) {
@@ -52,7 +66,7 @@ export default function ReleaseDetail({ release }) {
   return (
     <article className="rel-detail">
       <div className="rel-detail-head">
-        <span className="rel-version">v{release.version}</span>
+        <span className="rel-version">{formatReleaseVersion(release.version)}</span>
 
         {release.isLatest && <span className="pill pill-green">Latest</span>}
         {release.status === 'draft' && <span className="pill pill-yellow">Draft</span>}

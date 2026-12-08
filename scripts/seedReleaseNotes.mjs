@@ -5,12 +5,12 @@
 
    WHAT IS SEEDED, AND WHY ONLY THIS
 
-   Version 1.0.0 describes the work that actually shipped with this change:
+   Version 1.2.0 describes the work that actually shipped with this change:
    the Frequently Visited Pages section, the three header quick actions, the
    dashboard announcement and the administrative Release Notes screen. Nothing
    from before this release is claimed, and no fix is listed that was not made.
 
-   IDEMPOTENT. If 1.0.0 already exists the script leaves it alone - an
+   IDEMPOTENT. If 1.2.0 already exists the script leaves it alone - an
    administrator may have edited the wording since it was first published, and
    re-running a seed must not overwrite that work. If it does not exist, it is
    created as the latest release only when no published release already holds
@@ -20,7 +20,7 @@ import mongoose from 'mongoose';
 import dbConnect from '@/lib/db';
 import Release from '@/models/Release';
 
-const VERSION = '1.0.0';
+const VERSION = '1.2.0';
 
 const RELEASE = {
   version: VERSION,

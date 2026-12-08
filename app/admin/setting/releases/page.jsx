@@ -8,7 +8,7 @@ import ConfirmDialog from '@/components/ConfirmDialog';
 import Modal from '@/components/Modal';
 import { useScope } from '@/components/ScopeContext';
 import ReleaseDetail, {
-  ENTRY_GROUPS, formatReleaseDate,
+  ENTRY_GROUPS, formatReleaseDate, formatReleaseVersion,
 } from '@/components/releases/ReleaseDetail';
 
 /* ==========================================================================
@@ -289,7 +289,7 @@ export default function ReleaseNotesPage() {
           </span>
           <span className="card-sub">
             {published} published · {releases.length - published} draft
-            {latest ? ' · latest v' + latest.version : ''}
+            {latest ? ' · latest ' + formatReleaseVersion(latest.version) : ''}
           </span>
           <button type="button" className="btn btn-primary" onClick={openNew}>
             <LuPlus size={15} strokeWidth={2.2} />
@@ -339,7 +339,7 @@ export default function ReleaseNotesPage() {
                     <tr key={release.id}>
                       <td>
                         <span className="rel-admin-version">
-                          v{release.version}
+                          {formatReleaseVersion(release.version)}
                           {release.isLatest && <span className="pill pill-green">Latest</span>}
                         </span>
                       </td>
@@ -409,7 +409,7 @@ export default function ReleaseNotesPage() {
       <Modal
         open={formOpen}
         onClose={closeForm}
-        title={editing ? 'Edit release v' + editing.version : 'New release'}
+        title={editing ? 'Edit release ' + formatReleaseVersion(editing.version) : 'New release'}
         size="lg"
         footer={(
           <>
@@ -544,7 +544,7 @@ export default function ReleaseNotesPage() {
       <Modal
         open={Boolean(preview)}
         onClose={() => setPreview(null)}
-        title={preview ? 'Release v' + preview.version : 'Release'}
+        title={preview ? 'Release ' + formatReleaseVersion(preview.version) : 'Release'}
         size="lg"
         footer={(
           <button type="button" className="btn" onClick={() => setPreview(null)}>
@@ -558,7 +558,7 @@ export default function ReleaseNotesPage() {
       <ConfirmDialog
         open={Boolean(deleting)}
         title="Delete this release?"
-        recordName={deleting ? 'v' + deleting.version + ' — ' + deleting.title : ''}
+        recordName={deleting ? formatReleaseVersion(deleting.version) + ' — ' + deleting.title : ''}
         message="The announcement disappears from the dashboard and the version cannot be reused until it is created again."
         confirmLabel="Delete release"
         busy={deleteBusy}

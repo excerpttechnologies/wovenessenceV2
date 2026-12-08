@@ -7,7 +7,7 @@ import {
 import Modal from '@/components/Modal';
 import { useScope } from '@/components/ScopeContext';
 import ReleaseDetail, {
-  ENTRY_GROUPS, formatReleaseDate,
+  ENTRY_GROUPS, formatReleaseDate, formatReleaseVersion,
 } from '@/components/releases/ReleaseDetail';
 
 /* ==========================================================================
@@ -142,8 +142,48 @@ export default function ReleaseAnnouncement() {
     );
   }
 
-  /* No releases in the database yet — render nothing rather than a broken panel. */
-  if (!latest) return null;
+  if (!latest) {
+    return (
+      <>
+        <section className="rel-panel" aria-label="Release notes">
+          <span className="rel-panel-accent" aria-hidden="true" />
+          <div className="rel-panel-main">
+            <span className="rel-eyebrow">
+              <LuMegaphone size={13} strokeWidth={2.2} />
+              Release notes
+            </span>
+            <h2 className="rel-panel-title">No published releases yet</h2>
+            <p className="rel-panel-desc">
+              Published release information will appear here.
+            </p>
+          </div>
+          <div className="rel-panel-actions">
+            <button
+              type="button"
+              className="btn rel-action-secondary"
+              onClick={openAllReleases}
+            >
+              All releases
+            </button>
+          </div>
+        </section>
+
+        <Modal
+          open={modalOpen}
+          onClose={() => setModalOpen(false)}
+          title="All releases"
+          size="lg"
+          footer={(
+            <button type="button" className="btn" onClick={() => setModalOpen(false)}>
+              Close
+            </button>
+          )}
+        >
+          <div className="rel-empty">No published releases are available yet.</div>
+        </Modal>
+      </>
+    );
+  }
 
   /* Wait for the dismiss-check effect to settle so we don't flash the panel
      for a frame before realising it was already dismissed. */
@@ -154,7 +194,7 @@ export default function ReleaseAnnouncement() {
       <button type="button" className="rel-reopen" onClick={reopen}>
         <span className="rel-reopen-ico"><LuMegaphone size={15} strokeWidth={2} /></span>
         <span className="rel-reopen-copy">
-          <b>What&apos;s new in v{latest.version}</b>
+          <b>What&apos;s new in {formatReleaseVersion(latest.version)}</b>
           <span>{latest.title}</span>
         </span>
         <LuArrowRight size={15} strokeWidth={2} className="rel-reopen-arrow" />
@@ -173,7 +213,7 @@ export default function ReleaseAnnouncement() {
               <LuMegaphone size={13} strokeWidth={2.2} />
               Latest release
             </span>
-            <span className="rel-version">v{latest.version}</span>
+            <span className="rel-version">{formatReleaseVersion(latest.version)}</span>
             <span className="pill pill-green">Latest</span>
             <span className="rel-date">
               <LuCalendar size={13} strokeWidth={2} />
@@ -253,7 +293,7 @@ export default function ReleaseAnnouncement() {
                 }
               >
                 <span className="rel-modal-item-top">
-                  <span className="rel-version">v{release.version}</span>
+                  <span className="rel-version">{formatReleaseVersion(release.version)}</span>
                   {release.id === latest?.id && <span className="pill pill-green">Latest</span>}
                 </span>
                 <span className="rel-modal-item-title">{release.title}</span>
