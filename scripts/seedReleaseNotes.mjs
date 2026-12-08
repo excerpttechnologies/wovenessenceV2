@@ -29,7 +29,10 @@ const RELEASE = {
     'A shorter path to the documents an operator creates every day, a sidebar '
     + 'that remembers the screens each account uses most, and a dashboard '
     + 'announcement that tells the team what changed.',
-  releaseDate: new Date('2026-11-10T00:00:00.000Z'),
+  /* Published on the day the seed runs. The dashboard formats the day in
+     India time, so a fresh install announces the day it went live rather
+     than a date fixed in the past. */
+  releaseDate: new Date(),
   status: 'published',
 
   features: [
