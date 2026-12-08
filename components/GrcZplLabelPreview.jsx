@@ -7,17 +7,41 @@ import { getSingleLabelZplWithHeader, DEFAULT_ZPL_CONFIG } from '@/lib/zpl90x68'
 // Client-side cache to make label switching instantaneous (< 1ms)
 const clientPreviewCache = new Map();
 
+function decodeZplCode128Text(rawData) {
+  let out = '';
+  const src = String(rawData || '').trim();
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] === '>' && i + 1 < src.length) {
+      const next = src[i + 1];
+      if (next === '0') {
+        out += '>';
+        i += 1;
+        continue;
+      }
+      if (/[1-9:;<=]/.test(next)) {
+        i += 1;
+        continue;
+      }
+    }
+    out += src[i];
+  }
+  return out;
+}
+
 /**
  * High-Fidelity Local ZPL Canvas Parser (Offline Engine).
- * Parses the reference ZPL commands and paints them on a 1033 × 803 Canvas.
+ * Parses the ZPL commands using the exact module width (^BY), coordinates,
+ * and label bounds (^PW / ^LL) and returns a PNG data URL when ready.
  */
-function renderZplToCanvas(canvas, zplStr) {
+function renderZplToCanvas(canvas, zplStr, onReady) {
   if (!canvas || !zplStr) return;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const width = 1033;
-  const height = 803;
+  const pwMatch = /\^PW(\d+)/.exec(zplStr);
+  const llMatch = /\^LL(\d+)/.exec(zplStr);
+  const width = pwMatch ? parseInt(pwMatch[1], 10) : 1033;
+  const height = llMatch ? parseInt(llMatch[1], 10) : 803;
   canvas.width = width;
   canvas.height = height;
 
@@ -25,22 +49,59 @@ function renderZplToCanvas(canvas, zplStr) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
 
-  // 1. Draw Barcode: ^FO333,177^BY4^BCR,105,N,N^FD...^FS
-  const bcMatch = /\^FO(\d+),(\d+)[\s\S]*?\^BY(\d+)\^BCR,(\d+)[\s\S]*?\^FD([^^]+)\^FS/.exec(zplStr);
+  // 1. Draw Text Fields first (^FO or ^FT, rotated R or upright N, optional ^FB)
+  const textRegex = /\^(?:FT|FO)(\d+),(\d+)[\s\S]*?(?:\^FB(\d+),\d+,\d+,([LCR])[\s\S]*?)?\^A0([RN]),(\d+),(\d+)\^FD([^^]*?)\^FS/g;
+  let match;
+  while ((match = textRegex.exec(zplStr)) !== null) {
+    const x = parseInt(match[1], 10);
+    const y = parseInt(match[2], 10);
+    const fbWidth = match[3] ? parseInt(match[3], 10) : 0;
+    const fbAlign = match[4] || 'L';
+    const orient = match[5];
+    const fontH = parseInt(match[6], 10);
+    const text = match[8];
+    if (!text) continue;
+
+    ctx.save();
+    ctx.fillStyle = '#000000';
+    ctx.font = `900 ${fontH}px "Arial Black", Arial, Helvetica, sans-serif`;
+    if (orient === 'R') {
+      ctx.translate(x, y);
+      ctx.rotate(Math.PI / 2); // 90° clockwise (^A0R)
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText(text, 0, 0);
+    } else {
+      ctx.textBaseline = 'top';
+      let drawX = x;
+      if (fbWidth > 0) {
+        if (fbAlign === 'C') {
+          ctx.textAlign = 'center';
+          drawX = x + fbWidth / 2;
+        } else if (fbAlign === 'R') {
+          ctx.textAlign = 'right';
+          drawX = x + fbWidth;
+        }
+      }
+      ctx.fillText(text, drawX, y);
+    }
+    ctx.restore();
+  }
+
+  // 2. Draw Barcode: ^FOx,y ... ^BYw^BC[RN],h,...,^FD...^FS
+  const bcMatch = /\^FO(\d+),(\d+)[\s\S]*?\^BY(\d+)\^BC([RN]),(\d+)[\s\S]*?\^FD([^^]+)\^FS/.exec(zplStr);
   if (bcMatch) {
     const originX = parseInt(bcMatch[1], 10);
     const originY = parseInt(bcMatch[2], 10);
-    const bcHeight = parseInt(bcMatch[4], 10) || 105;
-    let rawData = bcMatch[5].trim();
-
-    // Strip ZPL Code 128 subset shift markers like >: or >5 or >6
-    const cleanBarcode = rawData.replace(/>[0-9:;<=]/g, '').trim();
+    const moduleWidth = Math.max(1, parseInt(bcMatch[3], 10) || 3);
+    const orient = bcMatch[4];
+    const bcHeight = parseInt(bcMatch[5], 10) || 120;
+    const cleanBarcode = decodeZplCode128Text(bcMatch[6]);
 
     try {
       const tempSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       JsBarcode(tempSvg, cleanBarcode, {
         format: 'CODE128',
-        width: 4,
+        width: moduleWidth,
         height: bcHeight,
         displayValue: false,
         margin: 0,
@@ -52,37 +113,32 @@ function renderZplToCanvas(canvas, zplStr) {
       img.onload = () => {
         ctx.save();
         ctx.translate(originX, originY);
-        ctx.rotate(Math.PI / 2); // 90° clockwise (^BCR)
+        if (orient === 'R') {
+          ctx.rotate(Math.PI / 2); // 90° clockwise (^BCR)
+        }
         ctx.drawImage(img, 0, 0);
         ctx.restore();
+        if (typeof onReady === 'function') {
+          try {
+            onReady(canvas.toDataURL('image/png'));
+          } catch {
+            // ignore canvas export errors
+          }
+        }
       };
       img.src = 'data:image/svg+xml;base64,' + svg64;
+      return;
     } catch (e) {
       console.warn('Canvas barcode render failed:', e);
     }
   }
 
-  // 2. Draw Text Fields: ^FT(x),(y)...^A0R,(h),(w)^FD(text)^FS
-  const textRegex = /\^FT(\d+),(\d+)[\s\S]*?\^A0R,(\d+),(\d+)\^FD([^^]*?)\^FS/g;
-  let match;
-  while ((match = textRegex.exec(zplStr)) !== null) {
-    const x = parseInt(match[1], 10);
-    const y = parseInt(match[2], 10);
-    const fontH = parseInt(match[3], 10);
-    const fontW = parseInt(match[4], 10);
-    const text = match[5];
-
-    if (!text) continue;
-
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(Math.PI / 2); // 90° clockwise (^A0R)
-    ctx.fillStyle = '#000000';
-    // Use bold sans-serif with fontH to match Zebra Smooth Font 0
-    ctx.font = `900 ${fontH}px "Arial Black", Arial, Helvetica, sans-serif`;
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(text, 0, 0);
-    ctx.restore();
+  if (typeof onReady === 'function') {
+    try {
+      onReady(canvas.toDataURL('image/png'));
+    } catch {
+      // ignore canvas export errors
+    }
   }
 }
 
@@ -107,6 +163,7 @@ export default function GrcZplLabelPreview({
   const [readingView, setReadingView] = useState(true);
   const [showZpl, setShowZpl] = useState(false);
   const [previewImg, setPreviewImg] = useState(null);
+  const [canvasDataUrl, setCanvasDataUrl] = useState(null);
   const [loading, setLoading] = useState(false);
   const [renderSource, setRenderSource] = useState('canvas'); // 'labelary' | 'canvas'
 
@@ -130,19 +187,28 @@ export default function GrcZplLabelPreview({
       return;
     }
 
-    // Immediately render local canvas as instant preview / offline fallback
-    if (canvasRef.current) {
-      renderZplToCanvas(canvasRef.current, activeZpl);
+    // Immediately render local canvas (using offscreen fallback if DOM canvas was replaced by preview img)
+    let cancelled = false;
+    setPreviewImg(null);
+    setCanvasDataUrl(null);
+    const targetCanvas = canvasRef.current || (typeof document !== 'undefined' ? document.createElement('canvas') : null);
+    if (targetCanvas) {
+      renderZplToCanvas(targetCanvas, activeZpl, (url) => {
+        if (!cancelled) setCanvasDataUrl(url);
+      });
       setRenderSource('canvas');
     }
 
-    let cancelled = false;
     setLoading(true);
+    const pw = Number(config?.printWidth) || 1033;
+    const ll = Number(config?.labelLength) || 803;
+    const widthIn = Number((pw / 300).toFixed(2)) || 3.54;
+    const heightIn = Number((ll / 300).toFixed(2)) || 2.68;
 
     fetch('/api/zpl/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ zpl: activeZpl, width: 3.54, height: 2.68, dpmm: 12 }),
+      body: JSON.stringify({ zpl: activeZpl, width: widthIn, height: heightIn, dpmm: 12 }),
     })
       .then((r) => r.json())
       .then((data) => {
@@ -189,9 +255,10 @@ export default function GrcZplLabelPreview({
           background: '#fff',
         }}
       >
-        {previewImg ? (
+        {(previewImg || canvasDataUrl) ? (
           <img
-            src={previewImg}
+            data-zpl-barcode="1"
+            src={previewImg || canvasDataUrl}
             alt="ZPL Label"
             style={{ width: '90mm', height: '68mm', objectFit: 'contain', display: 'block' }}
           />
@@ -287,9 +354,9 @@ export default function GrcZplLabelPreview({
               justifyContent: 'center',
             }}
           >
-            {previewImg ? (
+            {(previewImg || canvasDataUrl) ? (
               <img
-                src={previewImg}
+                src={previewImg || canvasDataUrl}
                 alt="Exact ZPL Preview"
                 className="pointer-events-none"
                 style={{

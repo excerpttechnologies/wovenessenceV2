@@ -7234,7 +7234,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
       return sum + (isBatch ? (Number(r.copies) || batchAvailableQty(r) || 1) : (Number(r.copies) || 1));
     }, 0);
     downloadPrnFile(zpl, `grc_labels_90x68_${Date.now()}.prn`);
-    setZplNotice(`Downloaded 90×68 mm .PRN file with ${totalCount} label(s). Matches BOXB BP 4304e printer output!`);
+    setZplNotice(`Downloaded 90×68 mm .PRN file with ${totalCount} label(s). Matches BOXP BP 4304e printer output!`);
   };
 
   const [directPrinting, setDirectPrinting] = useState(false);
@@ -7524,33 +7524,55 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
 
         root.render(<>{sheetsHTML}</>);
 
-        /* Wait for React to mount and JsBarcode to draw */
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        if (cancelled) return;
-
-        /* Check if all barcodes are drawn in hidden container */
-        const drawn = Array.from(hiddenContainer.querySelectorAll('svg[data-barcode]'));
-        const blank = drawn.filter((svg) => {
-          const box = svg.getBoundingClientRect();
-          return !svg.firstChild || box.width < 1 || box.height < 1;
-        });
-
-        const wanted = wantedRef.current;
-        if (drawn.length !== wanted || blank.length) {
-          setPrintError(
-            'Printing stopped: ' + drawn.length + ' of ' + wanted +
-            ' barcodes were drawn' + (blank.length ? ', ' + blank.length + ' of them empty' : '') +
-            '. Nothing was sent to the printer.'
-          );
-          setPrinting(false);
-          printLockRef.current = false;
-          if (hiddenContainer.parentNode) {
-            hiddenContainer.parentNode.removeChild(hiddenContainer);
+        /* Wait for React to mount and barcodes / ZPL label images to draw */
+        if (isBoxp || is90x68) {
+          for (let attempt = 0; attempt < 15; attempt++) {
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const readyImgs = hiddenContainer.querySelectorAll('.zpl-print-label img[data-zpl-barcode="1"]');
+            if (readyImgs.length >= wantedRef.current) break;
+            await new Promise((resolve) => setTimeout(resolve, 60));
           }
-          if (iframe.parentNode) {
-            iframe.parentNode.removeChild(iframe);
+          if (cancelled) return;
+          const drawnImgs = Array.from(hiddenContainer.querySelectorAll('.zpl-print-label img[data-zpl-barcode="1"]'));
+          if (drawnImgs.length !== wantedRef.current) {
+            setPrintError(
+              'Printing stopped: ' + drawnImgs.length + ' of ' + wantedRef.current +
+              ' ZPL labels were rendered. Nothing was sent to the printer.'
+            );
+            setPrinting(false);
+            printLockRef.current = false;
+            if (hiddenContainer.parentNode) hiddenContainer.parentNode.removeChild(hiddenContainer);
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+            return;
           }
-          return;
+        } else {
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          if (cancelled) return;
+
+          /* Check if all barcodes are drawn in hidden container */
+          const drawn = Array.from(hiddenContainer.querySelectorAll('svg[data-barcode]'));
+          const blank = drawn.filter((svg) => {
+            const box = svg.getBoundingClientRect();
+            return !svg.firstChild || box.width < 1 || box.height < 1;
+          });
+
+          const wanted = wantedRef.current;
+          if (drawn.length !== wanted || blank.length) {
+            setPrintError(
+              'Printing stopped: ' + drawn.length + ' of ' + wanted +
+              ' barcodes were drawn' + (blank.length ? ', ' + blank.length + ' of them empty' : '') +
+              '. Nothing was sent to the printer.'
+            );
+            setPrinting(false);
+            printLockRef.current = false;
+            if (hiddenContainer.parentNode) {
+              hiddenContainer.parentNode.removeChild(hiddenContainer);
+            }
+            if (iframe.parentNode) {
+              iframe.parentNode.removeChild(iframe);
+            }
+            return;
+          }
         }
 
         /* Copy the rendered HTML (with drawn barcodes) to iframe */
