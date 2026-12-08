@@ -132,7 +132,7 @@ function money(value) {
   }).format(Number(value) || 0);
 }
 
-function Card({ card, onOpen, onZoom }) {
+function Card({ card, onOpen, onZoom, showSupplier = false }) {
   const [broken, setBroken] = useState(false);
   const showImage = card.imageUrl && !broken;
   return (
@@ -207,22 +207,24 @@ function Card({ card, onOpen, onZoom }) {
           )}
         </section>
 
-        <section className="border-t border-line pt-4">
-          <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Supplier</h4>
-          {card.suppliers?.length ? (
-            <div className="mt-2 space-y-2">
-              {card.suppliers.map((supplier) => (
-                <div key={supplier.id || supplier.code || supplier.name} className="min-w-0">
-                  <p className="break-words text-sm font-semibold text-ink">{supplier.name || 'Supplier name unavailable'}</p>
-                  {supplier.code ? <p className="text-xs text-inkmuted">Code: {supplier.code}</p> : null}
-                  {supplier.number ? <p className="text-xs text-inkmuted">Phone: {supplier.number}</p> : null}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-2 text-sm text-inkmuted">Supplier Not Assigned</p>
-          )}
-        </section>
+        {showSupplier ? (
+          <section className="border-t border-line pt-4">
+            <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Supplier</h4>
+            {card.suppliers?.length ? (
+              <div className="mt-2 space-y-2">
+                {card.suppliers.map((supplier) => (
+                  <div key={supplier.id || supplier.code || supplier.name} className="min-w-0">
+                    <p className="break-words text-sm font-semibold text-ink">{supplier.name || 'Supplier name unavailable'}</p>
+                    {supplier.code ? <p className="text-xs text-inkmuted">Code: {supplier.code}</p> : null}
+                    {supplier.number ? <p className="text-xs text-inkmuted">Phone: {supplier.number}</p> : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-inkmuted">Supplier Not Assigned</p>
+            )}
+          </section>
+        ) : null}
 
         <section className="border-t border-line pt-4">
           <div className="mb-3 rounded-lg bg-[#f5f8fc] px-4 py-3">
@@ -1022,6 +1024,7 @@ export default function StockGallery({ stockImageReport = false }) {
               key={`${c.itemId || c.itemCode}|${c.itemName}|${c.uom}`}
               card={c}
               onOpen={setOpen}
+              showSupplier={stockImageReport}
               onZoom={(card) => {
                 setPreview(card);
                 setPreviewZoomed(false);
