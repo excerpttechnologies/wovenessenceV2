@@ -144,7 +144,7 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
         onClick={() => showImage && onZoom({ ...card, imageUrl: img.src })}
         disabled={!showImage}
         aria-label={showImage ? `Preview image for ${card.itemName || card.itemCode}` : `No image available for ${card.itemCode}`}
-        className={`group relative block w-full shrink-0 overflow-hidden bg-[#f4f3ef] ${compact ? 'h-[120px] p-1' : 'h-[360px] p-3 sm:h-[400px] lg:h-[450px]'}`}
+        className={`group relative block w-full shrink-0 overflow-hidden bg-[#f4f3ef] ${compact ? 'h-[100px] p-1' : 'h-[360px] p-3 sm:h-[400px] lg:h-[450px]'}`}
       >
         {showImage ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -170,7 +170,7 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
         ) : null}
       </button>
 
-      <div className={compact ? 'flex flex-1 flex-col gap-2 p-2.5' : 'space-y-4 p-4 sm:p-5'}>
+      <div className={compact ? 'flex flex-1 flex-col gap-1.5 p-2' : 'space-y-4 p-4 sm:p-5'}>
         <section>
           <div className={`${compact ? 'text-[11px]' : 'text-xs'} font-bold uppercase tracking-[0.12em] text-brand`}>
             {card.itemCode || 'Item code unavailable'}
@@ -184,6 +184,15 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
             </p>
           ) : null}
         </section>
+
+        {compact && card.barcodeNo ? (
+          <div className="flex min-w-0 items-center justify-between gap-2 border-t border-line pt-1 text-[11px] leading-tight">
+            <span className="shrink-0 text-inkmuted">Barcode</span>
+            <span className="min-w-0 break-all text-right font-mono font-semibold text-ink" title={card.barcodeNo}>
+              {card.barcodeNo}
+            </span>
+          </div>
+        ) : null}
 
         {!compact ? (
           <section className="border-t border-line pt-4">
@@ -231,23 +240,44 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
           </section>
         ) : null}
 
-        <section className={`border-t border-line ${compact ? 'pt-1.5' : 'pt-4'}`}>
-          <div className={`rounded-lg bg-[#f5f8fc] ${compact ? 'mb-1.5 px-2 py-1.5' : 'mb-3 px-4 py-3'}`}>
+        <section className={`border-t border-line ${compact ? 'pt-1' : 'pt-4'}`}>
+          <div className={`rounded-lg bg-[#f5f8fc] ${compact ? 'mb-1 px-1.5 py-1.5' : 'mb-3 px-4 py-3'}`}>
             <p className="text-xs font-bold uppercase tracking-wide text-inkmuted">Current stock</p>
-            <p className={`${compact ? 'mt-0.5 text-lg' : 'mt-1 text-2xl'} font-extrabold text-ink`}>
-              {Number(card.qoh).toLocaleString('en-IN')} <span className="text-base font-bold">{card.uom || 'PC'}</span>
+            <p className={`${compact ? 'mt-0.5 text-base' : 'mt-1 text-2xl'} font-extrabold text-ink`}>
+              {Number(card.qoh).toLocaleString('en-IN')} <span className={`${compact ? 'text-sm' : 'text-base'} font-bold`}>{card.uom || 'PC'}</span>
             </p>
           </div>
-          <dl className={`grid grid-cols-2 ${compact ? 'gap-x-2 gap-y-1 text-xs' : 'gap-x-3 gap-y-3 text-sm'}`}>
-            <dt className="text-inkmuted">Purchase Rate</dt>
-            <dd className="text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
-            <dt className="text-inkmuted">RSP / Selling Price</dt>
-            <dd className="text-right font-semibold text-ink">{money(card.rsp)}</dd>
-            <dt className="text-inkmuted">Stock Value</dt>
-            <dd className="text-right font-bold text-ink">{money(card.stockValue)}</dd>
-            <dt className="text-inkmuted">Stock Age</dt>
-            <dd className="text-right font-semibold text-ink">{card.age === null ? '—' : `${card.age} days`}</dd>
-          </dl>
+          {compact ? (
+            <dl className="space-y-1 text-[11px] leading-tight">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="min-w-0 text-inkmuted">Purchase Rate</dt>
+                <dd className="shrink-0 whitespace-nowrap text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="min-w-0 text-inkmuted">RSP / Selling Price</dt>
+                <dd className="shrink-0 whitespace-nowrap text-right font-semibold text-ink">{money(card.rsp)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="min-w-0 text-inkmuted">Stock Value</dt>
+                <dd className="shrink-0 whitespace-nowrap text-right font-bold text-ink">{money(card.stockValue)}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="min-w-0 text-inkmuted">Stock Age</dt>
+                <dd className="shrink-0 whitespace-nowrap text-right font-semibold text-ink">{card.age === null ? '—' : `${card.age} days`}</dd>
+              </div>
+            </dl>
+          ) : (
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm">
+              <dt className="text-inkmuted">Purchase Rate</dt>
+              <dd className="text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
+              <dt className="text-inkmuted">RSP / Selling Price</dt>
+              <dd className="text-right font-semibold text-ink">{money(card.rsp)}</dd>
+              <dt className="text-inkmuted">Stock Value</dt>
+              <dd className="text-right font-bold text-ink">{money(card.stockValue)}</dd>
+              <dt className="text-inkmuted">Stock Age</dt>
+              <dd className="text-right font-semibold text-ink">{card.age === null ? '—' : `${card.age} days`}</dd>
+            </dl>
+          )}
         </section>
 
         <button type="button" className={`btn w-full justify-center ${compact ? 'mt-auto px-2 py-1.5 text-xs' : ''}`} onClick={() => onOpen(card)}>
