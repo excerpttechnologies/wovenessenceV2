@@ -118,7 +118,6 @@ export const POST = handler(async (req) => {
       const { qtyByKey } = returnedQtyByBarcode(prior);
       const returned = key ? (qtyByKey.get(key) || 0) : 0;
       unit.returnableQty = Math.max(0, Math.round((soldQty - returned) * 1000) / 1000);
-      console.log('[POS_RETURN DEBUG]', { intent, invoiceId, unitCode, key, soldQty, returned, returnableQty: unit.returnableQty });
     }
   }
 

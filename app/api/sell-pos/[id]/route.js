@@ -12,6 +12,8 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import PosReturn from '@/models/PosReturn';
+import StockMovement from '@/models/StockMovement';
+import { withTransaction, returnSoldUnits, loadUnits, BARCODE_STATUS } from '@/lib/inventory';
 import { ROLES } from '@/models/User';
 import { roundRupee } from '@/lib/posRounding';
 
@@ -292,7 +294,7 @@ export async function DELETE(req, { params }) {
   if (!isValidObjectId(id)) return json({ error: 'Invalid POS invoice ID.' }, 400);
   await dbConnect();
 
-  const target = await PosInvoice.findById(id).select('businessId locationId').lean();
+  const target = await PosInvoice.findById(id).lean();
   if (!target) return json({ ok: true });
 
   const locDenied = await assertDocumentLocationAccess(session, target);
@@ -303,6 +305,94 @@ export async function DELETE(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  await PosInvoice.findByIdAndDelete(id);
-  return json({ ok: true });
+  /* DELETE GUARD 1 - invoices with returns are finalized history. Returned
+     units must stay returned and the return ledger must not be rewritten.
+     Those bills are corrected through the return/exchange flow instead. */
+  const returnCount = await PosReturn.countDocuments({ parentInvoiceId: id });
+  if (returnCount > 0) {
+    return json({
+      error: 'This invoice has return records and cannot be deleted. Use the return/exchange flow instead.',
+      code: 'INVOICE_HAS_RETURNS',
+    }, 409);
+  }
+
+  /* DELETE GUARD 2 - check for stock movements referencing this invoice.
+     If none exist, the invoice was never actually billed (draft/cancelled),
+     so we can safely delete without stock reversal. */
+  const movements = await StockMovement.find({
+    refModel: 'posInvoice',
+    refId: id,
+  }).select('_id').lean();
+
+  if (movements.length === 0) {
+    /* No stock was moved - safe to delete directly */
+    await PosInvoice.findByIdAndDelete(id);
+    return json({ ok: true });
+  }
+
+  /* DELETE GUARD 3 - reverse stock for all items using returnSoldUnits.
+     This puts the sold units back into stock and logs POS_RETURN_IN movements.
+     Wrapped in a transaction so stock reversal and invoice deletion are atomic. */
+  try {
+    await withTransaction(async (dbSession) => {
+      const items = (target.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
+      if (items.length > 0) {
+        const codes = items.map((l) => l.barcodeNo);
+        /* Load units that were actually sold on THIS invoice (billingId matches)
+           to ensure we reverse the exact stock that was deducted, not just any
+           sold unit with the same barcode. */
+        const allUnits = await loadUnits(codes, {
+          businessId: target.businessId,
+          session: dbSession,
+          prefer: BARCODE_STATUS.SOLD,
+        });
+        /* Filter to units actually sold on THIS invoice. Some legacy rows may
+           have billingId as ObjectId, others as string - compare both ways. */
+        const units = allUnits.filter((u) => {
+          const bid = u.billingId;
+          return bid && (String(bid) === String(id) || String(bid._id) === String(id));
+        });
+        /* If no units matched by billingId (legacy data), fall back to all sold units
+           with matching barcodes - this preserves backward compatibility. */
+        const unitsToUse = units.length > 0 ? units : allUnits;
+
+        const unitMap = new Map(unitsToUse.map((u) => [String(u.barcodeNo || u.barcodeGenerated), u]));
+        const unitsToReturn = [];
+        const qtyByUnit = new Map();
+
+        for (const item of items) {
+          const unit = unitMap.get(String(item.barcodeNo));
+          if (unit) {
+            unitsToReturn.push(unit);
+            qtyByUnit.set(String(unit._id), Number(item.qty) || 0);
+          }
+        }
+
+        if (unitsToReturn.length > 0) {
+          await returnSoldUnits({
+            units: unitsToReturn,
+            credit: { _id: id, invoiceNo: target.invoiceNo, date: target.date },
+            locationId: target.locationId,
+            businessId: target.businessId,
+            stockPointId: target.stockPointId,
+            reason: 'POS Invoice Deleted',
+            user: session.user,
+            session: dbSession,
+            invoiceId: id,
+            qtyByUnit,
+          });
+        }
+      }
+
+      await PosInvoice.findByIdAndDelete(id).session(dbSession);
+    });
+
+    return json({ ok: true });
+  } catch (err) {
+    console.error('POS invoice delete failed:', err);
+    return json({
+      error: err.message || 'Failed to delete invoice. Stock reversal may have failed.',
+      code: err.code || 'DELETE_FAILED',
+    }, 500);
+  }
 }
