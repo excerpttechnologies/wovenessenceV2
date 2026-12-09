@@ -142,7 +142,7 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
         onClick={() => showImage && onZoom(card)}
         disabled={!showImage}
         aria-label={showImage ? `Preview image for ${card.itemName || card.itemCode}` : `No image available for ${card.itemCode}`}
-        className={`group relative block w-full shrink-0 overflow-hidden bg-[#f4f3ef] ${compact ? 'h-[140px] p-1' : 'h-[360px] p-3 sm:h-[400px] lg:h-[450px]'}`}
+        className={`group relative block w-full shrink-0 overflow-hidden bg-[#f4f3ef] ${compact ? 'h-[120px] p-1' : 'h-[360px] p-3 sm:h-[400px] lg:h-[450px]'}`}
       >
         {showImage ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -167,7 +167,7 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
         ) : null}
       </button>
 
-      <div className={compact ? 'flex flex-1 flex-col gap-2.5 p-3' : 'space-y-4 p-4 sm:p-5'}>
+      <div className={compact ? 'flex flex-1 flex-col gap-2 p-2.5' : 'space-y-4 p-4 sm:p-5'}>
         <section>
           <div className={`${compact ? 'text-[11px]' : 'text-xs'} font-bold uppercase tracking-[0.12em] text-brand`}>
             {card.itemCode || 'Item code unavailable'}
@@ -182,30 +182,32 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
           ) : null}
         </section>
 
-        <section className={`border-t border-line ${compact ? 'pt-2' : 'pt-4'}`}>
-          <div className={`flex items-center justify-between gap-2 ${compact ? 'mb-1' : 'mb-2'}`}>
-            <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Barcode</h4>
-            {card.barcodeNo ? (
-              <span className="break-all text-right font-mono text-xs font-semibold text-ink">{card.barcodeNo}</span>
-            ) : null}
-          </div>
-          {card.barcodeValue ? (
-            <div className={`rounded-md border border-line bg-white ${compact ? 'px-1.5 py-1' : 'px-2 py-2'}`}>
-              <BarcodeSvg
-                value={card.barcodeValue}
-                height={compact ? 36 : 48}
-                width={1.5}
-                quietZone={10}
-                className={`block w-full ${compact ? 'h-9' : 'h-[64px]'}`}
-              />
-              {card.barcodeValue !== card.barcodeNo ? (
-                <p className="mt-1 break-all text-center font-mono text-[11px] text-inkmuted">{card.barcodeValue}</p>
+        {!compact ? (
+          <section className="border-t border-line pt-4">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Barcode</h4>
+              {card.barcodeNo ? (
+                <span className="break-all text-right font-mono text-xs font-semibold text-ink">{card.barcodeNo}</span>
               ) : null}
             </div>
-          ) : (
-            <p className={`rounded-md bg-[#f7f8fa] text-center text-inkmuted ${compact ? 'px-2 py-2 text-xs' : 'px-3 py-4 text-sm'}`}>Barcode Not Available</p>
-          )}
-        </section>
+            {card.barcodeValue ? (
+              <div className="rounded-md border border-line bg-white px-2 py-2">
+                <BarcodeSvg
+                  value={card.barcodeValue}
+                  height={48}
+                  width={1.5}
+                  quietZone={10}
+                  className="block h-[64px] w-full"
+                />
+                {card.barcodeValue !== card.barcodeNo ? (
+                  <p className="mt-1 break-all text-center font-mono text-[11px] text-inkmuted">{card.barcodeValue}</p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="rounded-md bg-[#f7f8fa] px-3 py-4 text-center text-sm text-inkmuted">Barcode Not Available</p>
+            )}
+          </section>
+        ) : null}
 
         {showSupplier ? (
           <section className="border-t border-line pt-4">
@@ -226,14 +228,14 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
           </section>
         ) : null}
 
-        <section className={`border-t border-line ${compact ? 'pt-2' : 'pt-4'}`}>
-          <div className={`rounded-lg bg-[#f5f8fc] ${compact ? 'mb-2 px-2 py-2' : 'mb-3 px-4 py-3'}`}>
+        <section className={`border-t border-line ${compact ? 'pt-1.5' : 'pt-4'}`}>
+          <div className={`rounded-lg bg-[#f5f8fc] ${compact ? 'mb-1.5 px-2 py-1.5' : 'mb-3 px-4 py-3'}`}>
             <p className="text-xs font-bold uppercase tracking-wide text-inkmuted">Current stock</p>
             <p className={`${compact ? 'mt-0.5 text-lg' : 'mt-1 text-2xl'} font-extrabold text-ink`}>
               {Number(card.qoh).toLocaleString('en-IN')} <span className="text-base font-bold">{card.uom || 'PC'}</span>
             </p>
           </div>
-          <dl className={`grid grid-cols-2 ${compact ? 'gap-x-2 gap-y-1.5 text-xs' : 'gap-x-3 gap-y-3 text-sm'}`}>
+          <dl className={`grid grid-cols-2 ${compact ? 'gap-x-2 gap-y-1 text-xs' : 'gap-x-3 gap-y-3 text-sm'}`}>
             <dt className="text-inkmuted">Purchase Rate</dt>
             <dd className="text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
             <dt className="text-inkmuted">RSP / Selling Price</dt>
