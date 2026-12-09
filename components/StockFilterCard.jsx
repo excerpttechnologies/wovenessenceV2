@@ -560,9 +560,12 @@ export default function StockFilterCard({
                       );
                     }
                     const [lo, hi] = entry.range;
-                    const hasLo = byKey.has(lo);
-                    const hasHi = byKey.has(hi);
+                    const loField = byKey.get(lo);
+                    const hiField = byKey.get(hi);
+                    const hasLo = Boolean(loField);
+                    const hasHi = Boolean(hiField);
                     if (!hasLo && !hasHi) return null;
+                    const [startPh, endPh] = entry.placeholders || ['Start', 'End'];
                     return (
                       <div key={lo} className="stock-filter-field stock-filter-field-range">
                         <label className={GROUP_LABEL}>{entry.label}</label>
@@ -570,8 +573,10 @@ export default function StockFilterCard({
                           {hasLo && (
                             <input
                               type="text"
+                              inputMode={loField.inputMode}
+                              aria-label={`${entry.label} ${startPh}`}
                               className="f-input min-w-0 flex-1"
-                              placeholder="Start"
+                              placeholder={startPh}
                               value={draft[lo] || ''}
                               onChange={(e) => onChange?.(lo, e.target.value)}
                               onKeyDown={(e) => {
@@ -585,8 +590,10 @@ export default function StockFilterCard({
                           {hasHi && (
                             <input
                               type="text"
+                              inputMode={hiField.inputMode}
+                              aria-label={`${entry.label} ${endPh}`}
                               className="f-input min-w-0 flex-1"
-                              placeholder="End"
+                              placeholder={endPh}
                               value={draft[hi] || ''}
                               onChange={(e) => onChange?.(hi, e.target.value)}
                               onKeyDown={(e) => {

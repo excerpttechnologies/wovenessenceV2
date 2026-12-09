@@ -668,6 +668,8 @@ export const REPORT = {
        Supplier & Inventory order puts Agent first. */
     { k: 'agentId', label: 'Agent', type: 'ref', ref: 'agent', multi: true, all: 'Type to search' },
     { k: 'uom', label: 'UOM', type: 'ref', ref: 'uom', all: 'All UOM' },
+    { k: 'qtyMin', label: 'Start Quantity', type: 'text', placeholder: 'Start Quantity', inputMode: 'decimal' },
+    { k: 'qtyMax', label: 'End Quantity', type: 'text', placeholder: 'End Quantity', inputMode: 'decimal' },
 
     { k: 'ageMin', label: 'Age Min (days)', type: 'text', placeholder: 'Min age' },
     { k: 'ageMax', label: 'Age Max (days)', type: 'text', placeholder: 'Max age' },
@@ -713,7 +715,13 @@ export const REPORT = {
       icon: 'truck',
       color: '#16a34a',
       cols: 4,
-      fields: ['agentId', 'city', 'supplierId', 'uom'],
+      fields: [
+        'agentId',
+        'city',
+        'supplierId',
+        'uom',
+        { label: 'QUANTITY', range: ['qtyMin', 'qtyMax'], placeholders: ['Start Quantity', 'End Quantity'] },
+      ],
     },
     {
       title: 'Price Filters',

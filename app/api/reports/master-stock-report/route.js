@@ -688,6 +688,11 @@ const COST_EXPR = {
   },
 };
 
+/* Actual stock quantity field used by Master Stock Report (`qtyNum ?? qty`).
+   Evaluated as nullable double so unrecorded/corrupt quantities never match <= Max
+   while numeric 0 matches Start=0 / End=0 accurately. */
+const STOCK_QTY_EXPR = { $ifNull: [asNum('$qtyNum'), asNum('$qty')] };
+
 // export async function GET(req) {
 //   const session = await requireSession();
 //   if (!session) return json({ error: 'Unauthorized' }, 401);
@@ -1290,6 +1295,22 @@ export async function GET(req) {
     }
   }
 
+  const qtyMinRaw = s(sp.get('qtyMin'));
+  const qtyMaxRaw = s(sp.get('qtyMax'));
+  const qtyMinNum = Number(qtyMinRaw);
+  const qtyMaxNum = Number(qtyMaxRaw);
+  const hasQtyMin = qtyMinRaw !== '';
+  const hasQtyMax = qtyMaxRaw !== '';
+  if ((hasQtyMin && !Number.isFinite(qtyMinNum)) || (hasQtyMax && !Number.isFinite(qtyMaxNum))) {
+    return json({ error: 'Quantity filter values must be valid numbers.', code: 'INVALID_QUANTITY_RANGE' }, 400);
+  }
+  if ((hasQtyMin && qtyMinNum < 0) || (hasQtyMax && qtyMaxNum < 0)) {
+    return json({ error: 'Quantity filter values cannot be negative.', code: 'INVALID_QUANTITY_RANGE' }, 400);
+  }
+  if (hasQtyMin && hasQtyMax && qtyMinNum > qtyMaxNum) {
+    return json({ error: 'Start Quantity cannot be greater than End Quantity.', code: 'INVALID_QUANTITY_RANGE' }, 400);
+  }
+
   const selectedLocId = rawLocationFilter && rawLocationFilter !== 'all' ? rawLocationFilter : '';
   if (selectedLocId || locationId) {
     const checkLocId = selectedLocId || String(locationId);
@@ -1585,6 +1606,7 @@ export async function GET(req) {
     if (hasLo) exprs.push({ $gte: [expr, lo] });
     if (hasHi) exprs.push({ $lte: [expr, hi] });
   };
+  addRange(STOCK_QTY_EXPR, 'qtyMin', 'qtyMax');
   addRange(COST_EXPR, 'costPriceMin', 'costPriceMax');
   addRange(asNum('$retailPrice'), 'rspMin', 'rspMax');
   addRange(asNum('$offerPrice'), 'rspOfferPriceMin', 'rspOfferPriceMax');

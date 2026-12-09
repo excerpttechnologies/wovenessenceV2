@@ -4170,7 +4170,7 @@ function reportQuery({ page, perPage, business, location, finYear, tab, applied,
   if (tab) qs.set('tab', tab);
   Object.entries(applied).forEach(([k, v]) => {
     if (Array.isArray(v)) { if (v.length) qs.set(k, v.join(',')); }
-    else if (v) qs.set(k, v);
+    else if (v !== undefined && v !== null && String(v).trim() !== '') qs.set(k, String(v));
   });
   Object.entries(extra).forEach(([k, v]) => qs.set(k, v));
   return qs;
@@ -4357,18 +4357,21 @@ export default function ReportView({ spec, toolbar = null }) {
      depends on one of those keys is blanked too - clearing City must not leave
      a Supplier picked for the old city behind. The values stay in the draft
      until Search is pressed, the same as typing into a box does. */
-  const clearGroup = (keys) => setDraft((d) => {
-    const next = { ...d };
-    const blank = (key) => {
-      const f = filterByKey.get(key);
-      next[key] = f?.multi ? [] : '';
-    };
-    keys.forEach(blank);
-    (spec.filters || []).forEach((f) => {
-      if (keys.includes(f.dependsOn)) blank(f.k);
+  const clearGroup = (keys) => {
+    setDraft((d) => {
+      const next = { ...d };
+      const blank = (key) => {
+        const f = filterByKey.get(key);
+        next[key] = f?.multi ? [] : '';
+      };
+      keys.forEach(blank);
+      (spec.filters || []).forEach((f) => {
+        if (keys.includes(f.dependsOn)) blank(f.k);
+      });
+      return next;
     });
-    return next;
-  });
+    setError('');
+  };
 
   const required = (spec.filters || []).filter((f) => f.req);
 
@@ -4596,11 +4599,31 @@ export default function ReportView({ spec, toolbar = null }) {
       setError('Enter ' + oneOf.map((f) => f.label).join(' or ') + '.');
       return;
     }
+    for (const group of effectiveFilterGroups) {
+      for (const entry of (group.fields || [])) {
+        if (!entry?.range) continue;
+        const [loKey, hiKey] = entry.range;
+        const loRaw = String(draft[loKey] ?? '').trim();
+        const hiRaw = String(draft[hiKey] ?? '').trim();
+        const lo = Number(loRaw);
+        const hi = Number(hiRaw);
+        const isQtyRange = loKey === 'qtyMin' || hiKey === 'qtyMax';
+        if (isQtyRange) {
+          if (loRaw !== '' && !Number.isFinite(lo)) { setError('Start Quantity must be a valid number.'); return; }
+          if (hiRaw !== '' && !Number.isFinite(hi)) { setError('End Quantity must be a valid number.'); return; }
+          if ((loRaw !== '' && lo < 0) || (hiRaw !== '' && hi < 0)) { setError('Quantity cannot be negative.'); return; }
+          if (loRaw !== '' && hiRaw !== '' && lo > hi) { setError('Start Quantity cannot be greater than End Quantity.'); return; }
+        } else if (loRaw !== '' && hiRaw !== '' && Number.isFinite(lo) && Number.isFinite(hi) && lo > hi) {
+          setError(`Start ${entry.label} cannot be greater than End ${entry.label}.`);
+          return;
+        }
+      }
+    }
     setError('');
     /* new filters start at page 1 in the same render - so they are asked for
        once, not at the old page and then again at page 1 */
     if (draft !== applied) setPage(1);
-    setApplied(draft);
+    setApplied({ ...draft });
     setSearched(true);
   }
 
