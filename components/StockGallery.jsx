@@ -6,7 +6,7 @@ import NumberedPager from './NumberedPager';
 import BarcodeSvg from './BarcodeSvg';
 import { useOptions } from './useOptions';
 import { useScope } from './ScopeContext';
-import { download, fmt, toCsv } from '@/lib/format';
+import { download, fmt, printTable, toCsv, toXlsHtml } from '@/lib/format';
 import { useImageWithFallback } from '@/lib/useImageFallback';
 import { FallbackImg } from './ProductImage';
 
@@ -190,6 +190,14 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
             <span className="shrink-0 text-inkmuted">Barcode</span>
             <span className="min-w-0 break-all text-right font-mono font-semibold text-ink" title={card.barcodeNo}>
               {card.barcodeNo}
+            </span>
+          </div>
+        ) : null}
+        {compact && card.locationName ? (
+          <div className="flex min-w-0 items-center justify-between gap-2 text-[11px] leading-tight">
+            <span className="shrink-0 text-inkmuted">Location</span>
+            <span className="min-w-0 truncate text-right font-medium text-ink" title={card.locationName}>
+              {card.locationName}
             </span>
           </div>
         ) : null}
@@ -380,7 +388,14 @@ function UnitsDrawer({
     });
     if (allLocations) q.set('allLocations', '1');
     if (stockImageReport) q.set('screen', 'stock-image');
-    if (card.itemId) q.set('itemId', card.itemId);
+    if (stockImageReport) {
+      if (card.itemId) q.set('itemId', card.itemId);
+    } else {
+      if (card.barcodeNo) q.set('barcodeNo', card.barcodeNo);
+      if (card.stockRowId) q.set('stockRowId', card.stockRowId);
+      q.set('stockLocationId', card.locationId || '');
+      q.set('stockUom', card.uom || 'PC');
+    }
     fetch('/api/reports/stock-gallery?' + q.toString(), { cache: 'no-store' })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
@@ -390,7 +405,7 @@ function UnitsDrawer({
       })
       .catch(() => { if (!off) setState({ loading: false, units: [], note: '', error: 'Could not reach the server.' }); });
     return () => { off = true; };
-  }, [card.itemCode, card.itemId, business, location, finYear, allLocations, stockImageReport]);
+  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.locationId, business, location, finYear, allLocations, stockImageReport]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
@@ -402,7 +417,9 @@ function UnitsDrawer({
           <div className="min-w-0">
             <h3 className="truncate text-[15px] font-bold text-ink">{card.itemName || card.itemCode}</h3>
             <p className="text-[12.5px] text-inkmuted">
-              {card.itemCode} - {card.qoh} in stock, {card.stockValue.toFixed(2)} value
+              {stockImageReport
+                ? `${card.itemCode} - ${card.qoh} in stock, ${card.stockValue.toFixed(2)} value`
+                : `${card.itemCode} - ${card.barcodeNo || ''} - ${card.qoh} ${card.uom || 'PC'} in stock, ${card.stockValue.toFixed(2)} value${card.locationName ? ` - ${card.locationName}` : ''}`}
             </p>
           </div>
           <span className="flex-1" />
@@ -414,33 +431,57 @@ function UnitsDrawer({
         {state.loading ? (
           <div className="dt-empty"><span className="spin" /></div>
         ) : (
-          <table className="dt">
+          <div className={!stockImageReport ? 'overflow-x-auto' : ''}>
+          <table className={stockImageReport ? 'dt' : 'dt min-w-[700px]'}>
             <thead>
               <tr>
                 <th>Barcode</th>
-                <th className="text-right">Qty</th>
+                {!stockImageReport && <th>Batch</th>}
+                <th className="text-right">Qty / UOM</th>
                 <th className="text-right">Cost</th>
+                {!stockImageReport && <th className="text-right">Value</th>}
                 <th className="text-right">RSP</th>
                 <th className="text-right">Age</th>
+                {!stockImageReport && <th>Location</th>}
                 <th>Received</th>
               </tr>
             </thead>
             <tbody>
               {state.units.length === 0 && (
-                <tr><td colSpan={6} className="dt-empty">No units in stock.</td></tr>
+                <tr><td colSpan={stockImageReport ? 6 : 9} className="dt-empty">No units in stock.</td></tr>
               )}
               {state.units.map((u) => (
-                <tr key={u.barcodeNo}>
+                <tr key={u.id || `${u.barcodeNo}-${u.stockDate || ''}`}>
                   <td>{u.barcodeNo}</td>
-                  <td className="text-right">{u.qty}</td>
+                  {!stockImageReport && <td>{u.batchNo || '-'}</td>}
+                  <td className="text-right">{u.qty} {u.uom}</td>
                   <td className="text-right">{u.cost.toFixed(2)}</td>
+                  {!stockImageReport && <td className="text-right">{Number(u.value || 0).toFixed(2)}</td>}
                   <td className="text-right">{u.rsp.toFixed(2)}</td>
                   <td className="text-right">{u.age === null ? '-' : u.age}</td>
+                  {!stockImageReport && <td>{u.locationName || u.locationId || 'Unassigned'}</td>}
                   <td>{u.stockDate ? String(u.stockDate).slice(0, 10) : '-'}</td>
                 </tr>
               ))}
             </tbody>
+            {!stockImageReport && state.units.length > 0 && (
+              <tfoot>
+                <tr className="font-bold">
+                  <td colSpan={2}>Total</td>
+                  <td className="text-right">
+                    {state.units.reduce((total, unit) => total + Number(unit.qty || 0), 0)
+                      .toLocaleString('en-IN', { maximumFractionDigits: 2 })} {card.uom || 'PC'}
+                  </td>
+                  <td />
+                  <td className="text-right">
+                    {state.units.reduce((total, unit) => total + Number(unit.value || 0), 0).toFixed(2)}
+                  </td>
+                  <td colSpan={4} />
+                </tr>
+              </tfoot>
+            )}
           </table>
+          </div>
         )}
         {state.note && <p className="mt-2 text-[12.5px] text-inkmuted">{state.note}</p>}
       </div>
@@ -819,14 +860,56 @@ export default function StockGallery({ stockImageReport = false }) {
     setError('');
   }
 
-  function exportCsv() {
-    const headers = ['Item Code', 'Item Name', 'Group', 'Sub Group', 'Barcode', 'Supplier', 'Supplier Code', 'QOH', 'UOM', 'Purchase Rate', 'RSP', 'Stock Value', 'Age'];
-    const rows = cards.map((c) => [
-      c.itemCode, c.itemName, c.groupName, c.subGroupName, c.barcodeNo, c.supplier, c.supplierCode,
-      c.qoh, c.uom, c.purchaseRate.toFixed(2), c.rsp.toFixed(2), c.stockValue.toFixed(2),
-      c.age === null ? '' : c.age,
+  async function fetchExportCards() {
+    const res = await fetch('/api/reports/stock-gallery?' + query(1) + '&export=1', { cache: 'no-store' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(d.error || 'Could not export Stock Gallery.');
+      return null;
+    }
+    return d?.sections?.[0]?.rows || [];
+  }
+
+  function formatExportRows(list) {
+    const headers = [
+      'Item Code', 'Item Name', 'Group', 'Sub Group', 'Barcode',
+      ...(!stockImageReport ? ['Location'] : []),
+      'Supplier', 'Supplier Code', 'QOH', 'UOM', 'Purchase Rate', 'RSP', 'Stock Value', 'Age',
+    ];
+    const rows = list.map((c) => [
+      c.itemCode, c.itemName, c.groupName, c.subGroupName, c.barcodeNo,
+      ...(!stockImageReport ? [c.locationName] : []),
+      c.supplier, c.supplierCode,
+      c.qoh, c.uom, Number(c.purchaseRate || 0).toFixed(2), Number(c.rsp || 0).toFixed(2),
+      Number(c.stockValue || 0).toFixed(2), c.age === null || c.age === undefined ? '' : c.age,
     ]);
-    download('stock-gallery.csv', toCsv(headers, rows), 'text/csv');
+    const offset = stockImageReport ? 0 : 1;
+    return { headers, rows, numeric: [7 + offset, 9 + offset, 10 + offset, 11 + offset, 12 + offset] };
+  }
+
+  async function exportCsv() {
+    const list = await fetchExportCards();
+    if (!list) return;
+    const { headers, rows, numeric } = formatExportRows(list);
+    download('stock-gallery.csv', toCsv(headers, rows, numeric), 'text/csv');
+  }
+
+  async function exportExcel() {
+    const list = await fetchExportCards();
+    if (!list) return;
+    const { headers, rows, numeric } = formatExportRows(list);
+    download(
+      'stock-gallery.xls',
+      toXlsHtml(stockImageReport ? 'Stock Image Report' : 'Stock Gallery View', headers, rows, numeric),
+      'application/vnd.ms-excel',
+    );
+  }
+
+  async function printReport() {
+    const list = await fetchExportCards();
+    if (!list) return;
+    const { headers, rows } = formatExportRows(list);
+    printTable(stockImageReport ? 'Stock Image Report' : 'Stock Gallery View', headers, rows);
   }
 
   const totalQtyLabel = (data?.tiles?.totalQtyByUom || [])
@@ -934,7 +1017,7 @@ export default function StockGallery({ stockImageReport = false }) {
               <Icon name="grid" size={18} /> Stock Gallery View
             </h2>
             <p className="text-[13px] text-inkmuted">
-              Every item currently in stock, as a card - quantity, cost, RSP, value and age, with its own photo where one exists.
+              One card per barcode currently in stock, with its quantity, cost, RSP, value and age.
             </p>
           </div>
           <div className="card">
@@ -1039,6 +1122,12 @@ export default function StockGallery({ stockImageReport = false }) {
         <button type="button" className="btn" onClick={exportCsv} disabled={!cards.length}>
           <Icon name="file" size={14} /> Export CSV
         </button>
+        <button type="button" className="btn" onClick={exportExcel} disabled={!cards.length}>
+          <Icon name="download" size={14} /> Export Excel
+        </button>
+        <button type="button" className="btn" onClick={printReport} disabled={!cards.length}>
+          <Icon name="printer" size={14} /> Print
+        </button>
         </div>
       )}
 
@@ -1059,7 +1148,7 @@ export default function StockGallery({ stockImageReport = false }) {
         >
           {cards.map((c) => (
             <Card
-              key={`${c.itemId || c.itemCode}|${c.itemName}|${c.uom}`}
+              key={c.cardKey || `${c.itemId || c.itemCode}|${c.itemName}|${c.uom}`}
               card={c}
               onOpen={setOpen}
               showSupplier={stockImageReport}
