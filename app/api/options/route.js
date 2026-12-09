@@ -5940,7 +5940,7 @@ const REFS = {
      the operator knows the vendor by. */
   supplier:                  { load: () => import('@/models/Contact'), kind: 'Supplier', label: 'businessName', nameFallback: ['firstName', 'lastName'], codeField: 'contactId', cityFields: ['billingCity', 'shippingCity'] },
   agent:                     { load: () => import('@/lib/contacts').then((m) => ({ default: m.Agent })), kind: 'Agent', label: 'businessName', nameFallback: ['firstName', 'lastName'], codeField: 'contactId', cityViaSupplier: true },
-  customer:                  { load: () => import('@/models/Contact'), kind: 'Customer', label: 'businessName', nameFallback: ['firstName', 'lastName'], codeField: 'contactId' },
+  customer:                  { load: () => import('@/lib/contacts').then((m) => ({ default: m.Customer })), kind: 'Customer', label: 'businessName', nameFallback: ['firstName', 'lastName'], codeField: 'contactId' },
  
   'product/filter':          { load: () => import('@/models/ProductFilter') },
 'product/group':           { load: () => import('@/models/ProductGroup'), parentField: 'parentId', parentParam: 'parentId', includeAll: true },
@@ -6307,6 +6307,7 @@ export async function GET(req) {
        vendor first; an id is used as it stands. Either way the answer is a
        list of ids, and a pick that matches no vendor means no bills. */
     const rawSupplier = (sp.get('supplierId') || sp.get('supplierNo') || '').trim();
+    let labelSupplierKeys = null;
     if (rawSupplier) {
       const picks = rawSupplier.split(',').map((v) => v.trim()).filter(Boolean);
       const ids = picks.filter((v) => isValidObjectId(v));
@@ -6315,19 +6316,30 @@ export async function GET(req) {
       if (ids.length) or.push({ _id: { $in: ids } });
       if (codes.length) or.push({ contactId: { $in: codes } });
       const { Supplier } = await import('@/lib/contacts');
-      const supplierIds = or.length
-        ? await Supplier.distinct('_id', {
+      const supplierDocs = or.length
+        ? await Supplier.find({
           contactKind: 'Supplier',
           $or: or,
-          /* codes are global - resolve the picked code whatever branch the
-             supplier was created under; the GRC filter itself stays
-             business-scoped */
-        })
+        }).select('_id contactId').lean()
         : [];
+      const supplierIds = supplierDocs.map((d) => d._id);
       filter.supplierId = { $in: supplierIds };
+      labelSupplierKeys = [...new Set([
+        ...picks,
+        ...supplierDocs.flatMap((d) => [String(d._id), String(d.contactId || '').trim()]).filter(Boolean),
+      ])];
     }
 
-    const numbers = await Grc.distinct('grcNumber', filter);
+    const { BarcodeLabel } = await import('@/lib/barcodeLabel');
+    const blFilter = { grcNo: { $nin: ['', null] } };
+    if (business && isValidObjectId(business)) blFilter.businessId = business;
+    if (labelSupplierKeys) blFilter.supplierId = { $in: labelSupplierKeys };
+
+    const [grcNumbers, labelGrcNumbers] = await Promise.all([
+      Grc.distinct('grcNumber', filter),
+      BarcodeLabel.distinct('grcNo', blFilter),
+    ]);
+    const numbers = [...new Set([...grcNumbers, ...labelGrcNumbers])];
     return json({
       options: numbers
         .map((number) => String(number || '').trim())
@@ -6349,7 +6361,19 @@ export async function GET(req) {
        master data: the picker offers every record across the branches the
        account may access, not only the business selected in the top bar.
        Other refs keep per-business scoping. */
-    if (['Supplier', 'Customer', 'Agent'].includes(entry.kind)
+    if (entry.kind === 'Customer') {
+      const b = sp.get('business');
+      if (b && isValidObjectId(b)) {
+        if (access.isRestricted && !access.allowedBusinessIdSet.has(b)) {
+          return json({ options: [] });
+        }
+        filter.businessId = b;
+      } else if (access.isRestricted) {
+        filter.businessId = access.allowedBusinessIds.length === 1
+          ? access.allowedBusinessIds[0]
+          : { $in: access.allowedBusinessIds };
+      }
+    } else if (['Supplier', 'Agent'].includes(entry.kind)
       || ref.startsWith('contact-type')
       || ['item', 'item-code', 'product/group', 'product/group-parent'].includes(ref)) {
       const contactBiz = globalContactBusinessFilter(access);
@@ -6457,12 +6481,13 @@ export async function GET(req) {
   const scopeModule = moduleByOptionRef(ref);
   if (scopeModule) {
     const requestedLocation = sp.get('location');
-    const scopeLocationIds = access.isRestricted
-      ? (requestedLocation && isValidObjectId(requestedLocation)
-        && access.allowedLocationIdSet.has(requestedLocation)
-        ? [requestedLocation]
-        : access.allowedLocationIds)
-      : null;
+    const validLoc = requestedLocation && isValidObjectId(requestedLocation);
+    if (access.isRestricted && validLoc && !access.allowedLocationIdSet.has(requestedLocation)) {
+      return json({ options: [] });
+    }
+    const scopeLocationIds = validLoc
+      ? [requestedLocation]
+      : (access.isRestricted ? access.allowedLocationIds : null);
     const scopeBusiness = isValidObjectId(sp.get('business') || '')
       ? sp.get('business')
       : (access.isRestricted && access.allowedBusinessIds.length === 1
@@ -6472,6 +6497,7 @@ export async function GET(req) {
       businessId: scopeBusiness,
       moduleKey: scopeModule.key,
       locationIds: scopeLocationIds,
+      respectRecordScope: ref === 'customer',
     });
   }
 

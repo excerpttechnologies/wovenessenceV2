@@ -124,7 +124,7 @@
 
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
-import Contact from '@/models/Contact';
+import { Customer } from '@/lib/contacts';
 import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { validate, escapeRegex } from '@/lib/validate';
@@ -135,7 +135,6 @@ import { ROLES } from '@/models/User';
 import { nextContactId } from '@/lib/contactId';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
-import { globalContactBusinessFilter } from '@/lib/contacts';
 import { sortedPage } from '@/lib/listSort';
 import { applyMasterScope, resolveRecordScope } from '@/lib/masterDataScope';
 import { validateCustomerLoyaltySettings } from '@/lib/loyalty';
@@ -169,7 +168,7 @@ const QUICK_FIELDS = FIELDS.filter((field) => [
   'billingCountry', 'billingDistrict', 'billingTaluk', 'billingZipCode',
   'billingMobile', 'billingAlternateContactNumber', 'billingLandline', 'billingFax',
   'billingEmail', 'billingEmail2', 'billingWebsiteUrl',
-  'additionalDetails',
+  'additionalDetails', 'scope', 'locationIds',
 ].includes(field.k));
 
 export async function GET(req) {
@@ -183,7 +182,10 @@ export async function GET(req) {
   const perPage = Math.min(500, Number(sp.get('perPage') || PER_PAGE));
   const search = (sp.get('search') || '').trim();
 
-  const scope = await resolveAuthorizedScope(session, { businessId: sp.get('business') });
+  const scope = await resolveAuthorizedScope(session, {
+    businessId: sp.get('business'),
+    locationId: sp.get('location'),
+  });
   if (!scope.ok) return scopeErrorResponse(scope);
 
   /* Only refuses when this role has a saved permission matrix that withholds
@@ -194,41 +196,56 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const filter = {};
-  /* contacts are shared across branches - list every business the account
-     may access, not just the one selected in the top bar */
-  const contactBiz = globalContactBusinessFilter(scope.access);
-  if (contactBiz) filter.businessId = contactBiz;
+  /* Strict company isolation: Universal customers are visible across all
+     branches of the same company, never across different companies. */
+  if (scope.businessFilter) filter.businessId = scope.businessFilter;
   /* pinned server-side so the discriminator can't be spoofed */
   filter.contactKind = 'Customer';
 
-  /* Master data scope: a Location Based Customers module lists only the
-     records assigned to this account's locations. */
+  /* Master Data Scope + per-record scope filtering:
+     - Customer Master list for unrestricted company admins (master=1) views all
+       branches of the selected company so admins can manage branch-specific
+       records across branches.
+     - POS and all branch-scoped requests filter strictly to Universal customers
+       + customers assigned to the active/authorized branch(es). */
+  const isMasterList = sp.get('master') === '1';
+  const targetLocationIds = (isMasterList && scope.access?.unrestricted)
+    ? null
+    : (scope.locationId
+      ? [scope.locationId]
+      : (scope.access?.unrestricted ? null : scope.locationIds));
+
   await applyMasterScope(filter, {
     businessId: scope.businessId || sp.get('business'),
     moduleKey: 'customer',
-    locationIds: scope.access?.unrestricted ? null : scope.locationIds,
+    locationIds: targetLocationIds,
+    respectRecordScope: true,
   });
 
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
-    filter.$or = [{ gstNo: rx }, { businessName: rx }, { shortName: rx }, { firstName: rx }, { middleName: rx }, { lastName: rx }, { userName: rx }, { billingAddressLine1: rx }, { billingMobile: rx }, { billingAlternateContactNumber: rx }];
+    filter.$or = [{ contactId: rx }, { gstNo: rx }, { businessName: rx }, { shortName: rx }, { firstName: rx }, { middleName: rx }, { lastName: rx }, { userName: rx }, { billingAddressLine1: rx }, { billingMobile: rx }, { billingAlternateContactNumber: rx }];
   }
 
-  const total = await Contact.countDocuments(filter);
+  const total = await Customer.countDocuments(filter);
   /* column-header sort (lib/listSort.js); without ?sortBy= the query
      below runs exactly as before */
-  const rows = (await sortedPage(Contact, filter, sp, {
+  const rows = (await sortedPage(Customer, filter, sp, {
     page,
     perPage,
     keys: ['businessName', 'contactId', 'firstName', 'billingMobile', 'billingEmail', 'billingAddressLine1'],
-  })) ?? await Contact.find(filter)
+  })) ?? await Customer.find(filter)
     .sort({ createdAt: -1 })
     .skip((page - 1) * perPage)
     .limit(perPage)
     .lean();
 
   return json({
-    rows: rows.map((r) => ({ ...r, _id: String(r._id) })),
+    rows: rows.map((r) => ({
+      ...r,
+      _id: String(r._id),
+      locationIds: (Array.isArray(r.locationIds) ? r.locationIds : []).map(String),
+    })),
     labels: await resolveRefLabels(rows),
     total,
     page,
@@ -255,7 +272,10 @@ export async function POST(req) {
 
      Asked before the fields are validated: a request that is not allowed to
      happen should be refused as not allowed. */
-  const scope = await resolveAuthorizedScope(session, { businessId: body.business });
+  const scope = await resolveAuthorizedScope(session, {
+    businessId: body.business,
+    locationId: body.location,
+  });
   if (!scope.ok) return scopeErrorResponse(scope);
 
   const denied = await screenDenial({
@@ -338,8 +358,8 @@ export async function POST(req) {
   if (mobile) {
     const dupFilter = { contactKind: 'Customer', billingMobile: mobile };
     if (doc.businessId) dupFilter.businessId = doc.businessId;
-    const existingCustomer = await Contact.findOne(dupFilter)
-      .select('_id businessId typeId contactKind contactId businessName firstName middleName lastName billingMobile')
+    const existingCustomer = await Customer.findOne(dupFilter)
+      .select('_id businessId typeId contactKind contactId businessName firstName middleName lastName billingMobile scope locationIds')
       .lean();
     if (existingCustomer) {
       return json({
@@ -351,6 +371,8 @@ export async function POST(req) {
           _id: String(existingCustomer._id),
           businessId: existingCustomer.businessId ? String(existingCustomer.businessId) : '',
           typeId: existingCustomer.typeId ? String(existingCustomer.typeId) : '',
+          scope: existingCustomer.scope || '',
+          locationIds: (Array.isArray(existingCustomer.locationIds) ? existingCustomer.locationIds : []).map(String),
         },
       }, 409);
     }
@@ -363,7 +385,7 @@ export async function POST(req) {
      agents have always called it this way. */
   doc.contactId = await nextContactId(ContactType, doc.typeId);
 
-  const created = await Contact.create(doc);
+  const created = await Customer.create(doc);
   return json({
     ok: true,
     id: String(created._id),
@@ -377,6 +399,8 @@ export async function POST(req) {
       firstName: created.firstName || '',
       lastName: created.lastName || '',
       billingMobile: created.billingMobile || '',
+      scope: created.scope || '',
+      locationIds: (Array.isArray(created.locationIds) ? created.locationIds : []).map(String),
     },
   });
 }

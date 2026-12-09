@@ -363,7 +363,10 @@ import Uom from '@/models/Uom';
 import Tax from '@/models/Tax';
 import CompanyLocation from '@/models/CompanyLocation';
 import Business from '@/models/Business';
+import Grc from '@/models/Grc';
+import Contact from '@/models/Contact';
 import { Supplier } from '@/lib/contacts';
+import { resolveAgeDays } from '@/lib/stockAge';
 import { requireSession } from '@/lib/session';
 import { barcodeFilter, unitFor, imageUrl, withTransaction, MOVEMENT_TYPES } from '@/lib/inventory';
 import { handler } from '@/lib/apiError';
@@ -1070,7 +1073,17 @@ export async function GET(req) {
     ...barcodeFilter([code]),
     ...(scope.businessFilter ? { businessId: scope.businessFilter } : (business && isValidObjectId(business) ? { businessId: business } : {})),
   }).limit(50).lean();
-  const unit = unitFor(matches, code) || matches[0] || null;
+  /* Across companies (when no single company was specified), prefer an active
+     IN_STOCK unit carrying positive quantity over an IN_TRANSIT source shell
+     left behind after an inter-company delivery challan. */
+  const rankedMatches = (!business && matches.length > 1)
+    ? [...matches].sort((a, b) => {
+      const aActive = a.status === BARCODE_STATUS.IN_STOCK && Number(a.qtyNum ?? a.qty ?? 0) > 0 ? 1 : 0;
+      const bActive = b.status === BARCODE_STATUS.IN_STOCK && Number(b.qtyNum ?? b.qty ?? 0) > 0 ? 1 : 0;
+      return bActive - aActive;
+    })
+    : matches;
+  const unit = unitFor(rankedMatches, code) || rankedMatches[0] || null;
 
   if (!unit) return json({ error: 'Barcode ' + code + ' was not found.' }, 404);
   const unitLocDeny = await assertDocumentLocationAccess(session, unit, {
@@ -1081,7 +1094,34 @@ export async function GET(req) {
   /* The labels behind the ids. Each is optional: a row whose item or location
      has since been deleted still has to render, so a missing name falls back
      to what the barcode row itself carries. */
-  const [item, currentLoc, originLoc, supplier] = await Promise.all([
+  const supSelect = 'businessId businessName firstName lastName contactId gstNo billingMobile billingEmail billingAddressLine1 billingAddressLine2 billingCity billingState billingZipCode';
+  const rawSupKey = str(unit.supplierId);
+  const supQuery = rawSupKey
+    ? (isValidObjectId(rawSupKey) ? { _id: rawSupKey } : { contactId: rawSupKey })
+    : null;
+  const resolveSupplierDoc = async () => {
+    if (!supQuery) return null;
+    const fromSup = await Supplier.findOne(supQuery).select(supSelect).lean();
+    if (fromSup) return fromSup;
+    if (Supplier !== Contact) {
+      return Contact.findOne(supQuery).select(supSelect).lean();
+    }
+    return null;
+  };
+  const resolveGrcDoc = async () => {
+    if (unit.grcId && isValidObjectId(String(unit.grcId))) {
+      const g = await Grc.findById(unit.grcId).select('grcNumber grcDate vendorDocNo').lean();
+      if (g) return g;
+    }
+    if (str(unit.grcNo)) {
+      const q = { grcNumber: str(unit.grcNo) };
+      if (unit.businessId && isValidObjectId(String(unit.businessId))) q.businessId = unit.businessId;
+      return Grc.findOne(q).select('grcNumber grcDate vendorDocNo').lean();
+    }
+    return null;
+  };
+
+  const [item, currentLoc, originLoc, supplier, grcDoc] = await Promise.all([
     unit.itemId && isValidObjectId(String(unit.itemId))
       ? Item.findById(unit.itemId).select('name itemCode description image subGroupId hsnId').lean() : null,
     /* currentLocationId is where the piece is NOW; locationId is where it was
@@ -1090,10 +1130,8 @@ export async function GET(req) {
       ? CompanyLocation.findById(unit.currentLocationId).select('name').lean() : null,
     unit.locationId && isValidObjectId(String(unit.locationId))
       ? CompanyLocation.findById(unit.locationId).select('name').lean() : null,
-    unit.supplierId && isValidObjectId(String(unit.supplierId))
-      ? Supplier.findById(unit.supplierId).select(
-        'businessId businessName firstName lastName contactId gstNo billingMobile billingEmail billingAddressLine1 billingAddressLine2 billingCity billingState billingZipCode'
-      ).lean() : null,
+    resolveSupplierDoc(),
+    resolveGrcDoc(),
   ]);
 
   /* THE COMPANY (user, 27-10-2026). companyId when a save from this screen
@@ -1146,7 +1184,7 @@ export async function GET(req) {
       ...(unit._id ? [{ barcodeId: unit._id }] : []),
       { barcodeNo: str(unit.barcodeNo) || code },
     ],
-  }).sort({ createdAt: 1, _id: 1 }).lean();
+  }).sort({ at: 1, createdAt: 1, _id: 1 }).lean();
 
   const locIds = [...new Set(
     movements.flatMap((m) => [m.fromLocationId, m.toLocationId])
@@ -1160,7 +1198,11 @@ export async function GET(req) {
 
   /* Receipts and issues are the two halves of the signed qty the ledger
      stores, and the balance is their running sum - so the last row of the
-     table is the quantity the barcode holds today. */
+     table is the quantity the barcode holds today. Use finalNet > 0 else purRate
+     for line valuation parity with Master Stock & GRC. */
+  const effectiveFinalPrice = Number(unit.finalNet) > 0
+    ? Number(unit.finalNet)
+    : Number(unit.purRate || 0);
   let balance = 0;
   const rows = movements.map((m) => {
     const qty = Number(m.qty || 0);
@@ -1169,17 +1211,19 @@ export async function GET(req) {
     return {
       _id: String(m._id),
       location: locName.get(String(at)) || '',
-      docDate: m.createdAt || null,
+      docDate: m.at || m.createdAt || null,
       docNo: m.refNo || '',
       message: m.type || '',
       stockPoint: m.stockPoint || '',
       receipts: qty > 0 ? qty : null,
       issues: qty < 0 ? Math.abs(qty) : null,
       balanceQty: balance,
-      finalPrice: Number(unit.purRate || 0),
-      netAmount: Math.abs(qty) * Number(unit.purRate || 0),
+      finalPrice: effectiveFinalPrice,
+      netAmount: Math.abs(qty) * effectiveFinalPrice,
     };
   });
+  const latestTransfer = [...movements].reverse().find((m) => /TRANSFER/i.test(String(m.type || '')) && str(m.refNo));
+  const latestBilling = [...movements].reverse().find((m) => /POS_OUT|SALE/i.test(String(m.type || '')) && str(m.refNo));
 
   const supplierName = supplier
     ? [supplier.businessName || [supplier.firstName, supplier.lastName].filter(Boolean).join(' ')]
@@ -1280,13 +1324,18 @@ export async function GET(req) {
       originLocationId: String(unit.locationId || ''),
       currentLocation: currentLoc?.name || '',
       originLocation: originLoc?.name || '',
-      grcNo: str(unit.grcNo),
-      grcDate: unit.stockDate || unit.createdAt || null,
-      stockAge: (unit.stockAge !== undefined && unit.stockAge !== null) ? unit.stockAge : null,
+      grcNo: str(unit.grcNo) || str(grcDoc?.grcNumber),
+      grcDate: unit.stockDate || grcDoc?.grcDate || unit.createdAt || null,
+      stockAge: resolveAgeDays({
+        stockDate: unit.stockDate,
+        grcDate: grcDoc?.grcDate,
+        createdAt: unit.createdAt,
+        stockAge: unit.stockAge,
+      }),
       serialNo: unit.serialNo ?? unit.billSlNo ?? '',
       batchNo: str(unit.batchNo),
-      transferNo: str(unit.transferNo),
-      billingNo: str(unit.billingNo),
+      transferNo: str(unit.transferNo) || str(latestTransfer?.refNo),
+      billingNo: str(unit.billingNo) || str(latestBilling?.refNo),
     },
     movements: rows,
     /* what the other ERP's Details page said about a unit imported from it

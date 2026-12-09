@@ -1,6 +1,7 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import Grc from '@/models/Grc';
+import { BarcodeLabel } from '@/lib/barcodeLabel';
 import { requireSession } from '@/lib/session';
 import { json, requireReportScope, pageOf } from '@/lib/reports';
 import {
@@ -97,10 +98,8 @@ export async function GET(req) {
     });
   }
 
-  /* BILL NUMBERS. Grc is where a bill number is defined, and a bill filter
-     is a search over that column - "contains", so a half-typed number still
-     finds it. The matching numbers are resolved first and the stock engine
-     is given the exact list. */
+  /* BILL NUMBERS. Resolve matching numbers across BOTH Grc and BarcodeLabel so
+     imported bills (e.g. 'V1' without a Grc doc) remain searchable too. */
   const billPicks = many(sp, 'billNo');
   let grcNos = null;
   if (billPicks.length) {
@@ -109,10 +108,22 @@ export async function GET(req) {
     if (scope.locationFilter) grcFilter.locationId = scope.locationFilter;
     const supplierIds = (supplierKeys || []).filter((k) => isValidObjectId(k));
     if (supplierIds.length) grcFilter.supplierId = { $in: supplierIds };
-    grcFilter.$or = billPicks.map((v) => ({
-      grcNumber: { $regex: escapeRegex(v), $options: 'i' },
+    const billContainsRegexes = billPicks.map((v) => ({
+      $regex: escapeRegex(v),
+      $options: 'i',
     }));
-    grcNos = [...new Set((await Grc.distinct('grcNumber', grcFilter)).map(s).filter(Boolean))];
+    grcFilter.$or = billContainsRegexes.map((rx) => ({ grcNumber: rx }));
+
+    const blFilter = {};
+    if (scope.businessId) blFilter.businessId = String(scope.businessId);
+    if (supplierKeys?.length) blFilter.supplierId = { $in: supplierKeys };
+    blFilter.$or = billContainsRegexes.map((rx) => ({ grcNo: rx }));
+
+    const [grcNumsFromDocs, grcNumsFromLabels] = await Promise.all([
+      (!supplierKeys || supplierIds.length) ? Grc.distinct('grcNumber', grcFilter) : Promise.resolve([]),
+      BarcodeLabel.distinct('grcNo', blFilter),
+    ]);
+    grcNos = [...new Set([...grcNumsFromDocs, ...grcNumsFromLabels].map(s).filter(Boolean))];
   }
 
   const itemFilter = await itemCodePatternsForFilters({

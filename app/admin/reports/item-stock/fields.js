@@ -43,6 +43,7 @@ export const REPORT = {
   subtitle: 'Opening, inward, outward and closing stock, by group or by item code.',
   filterTitle: 'Item Stock Report Filters',
   hint: 'Opening, inward, outward and closing stock for the selected window. The tabs share these filters.',
+  exportAll: true,
   perPage: 15,
   /* The Location filter offers All Locations, and choosing it overrides the
      top-bar location rather than falling back to it. */

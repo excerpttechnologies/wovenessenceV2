@@ -199,5 +199,8 @@ const ContactSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+ContactSchema.index({ businessId: 1, contactKind: 1, createdAt: -1 });
+ContactSchema.index({ businessId: 1, contactKind: 1, scope: 1, locationIds: 1 });
+
 export default mongoose.models.contact ||
   mongoose.model('contact', ContactSchema, 'contact');

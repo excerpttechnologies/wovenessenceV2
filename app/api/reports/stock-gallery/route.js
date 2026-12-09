@@ -8,7 +8,8 @@ import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { imageUrl } from '@/lib/inventory';
 import { requireSession } from '@/lib/session';
 import { json, num, r2, requireReportScope, pageOf, barcodeLocationFilter } from '@/lib/reports';
-import { supplierKeysForFilters, loadSupplierMap } from '@/lib/stockPosition';
+import { supplierKeysForFilters, loadSupplierMap, idVariants, resolveGroupHierarchy } from '@/lib/stockPosition';
+import { resolveAgeDays } from '@/lib/stockAge';
 import { Supplier } from '@/lib/contacts';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { escapeRegex } from '@/lib/validate';
@@ -60,20 +61,38 @@ const UNIT_COST = {
     in: { $cond: [{ $gt: ['$$fn', 0] }, '$$fn', '$$pr'] },
   },
 };
-/* stockAge was supplied by the opening import; a unit without one is aged
-   from its stock date. Both are real dates on the row - neither is guessed. */
+/* Always derive elapsed IST calendar days from stockDate/createdAt when present
+   so age advances dynamically every day rather than freezing on stale stockAge.
+   Fall back to stored stockAge only when no date exists. */
+const IST_DAY_UTC = (expr) => ({
+  $dateFromString: {
+    dateString: { $dateToString: { format: '%Y-%m-%d', date: expr, timezone: 'Asia/Kolkata', onNull: null } },
+    onError: null,
+    onNull: null,
+  },
+});
+
 const UNIT_AGE = {
-  $cond: [
-    { $ne: [{ $ifNull: ['$stockAge', null] }, null] },
-    '$stockAge',
-    {
+  $let: {
+    vars: { d: { $ifNull: ['$stockDate', '$createdAt'] } },
+    in: {
       $cond: [
-        { $ne: [{ $ifNull: ['$stockDate', null] }, null] },
-        { $floor: { $divide: [{ $subtract: ['$$NOW', '$stockDate'] }, 86400000] } },
-        null,
+        { $ne: ['$$d', null] },
+        {
+          $max: [
+            0,
+            {
+              $round: [
+                { $divide: [{ $subtract: [IST_DAY_UTC('$$NOW'), IST_DAY_UTC('$$d')] }, 86400000] },
+                0,
+              ],
+            },
+          ],
+        },
+        '$stockAge',
       ],
     },
-  ],
+  },
 };
 
 const CURRENT_LOCATION = {
@@ -225,21 +244,6 @@ export async function GET(req) {
   });
   if (supplierKeys) and.push({ supplierId: { $in: supplierKeys } });
 
-  const idVariants = (vals) => {
-    const out = [];
-    const seen = new Set();
-    for (const v of vals) {
-      const str = s(v);
-      if (!str) continue;
-      if (!seen.has(`s:${str}`)) { seen.add(`s:${str}`); out.push(str); }
-      if (isValidObjectId(str) && !seen.has(`o:${str}`)) {
-        seen.add(`o:${str}`);
-        out.push(new Types.ObjectId(str));
-      }
-    }
-    return out;
-  };
-
   /* ITEM picks: id, code or name, because which one a row carries depends on
      which import wrote it. */
   const itemPicks = many(sp, 'itemId').filter((v) => isValidObjectId(v));
@@ -259,46 +263,28 @@ export async function GET(req) {
     });
   }
 
-  /* GROUP / SUBGROUP: one collection with parentId (models/ProductGroup.js),
-     so a group is its own id plus every child's id. Items inside those are
-     resolved once and matched on id, code and name (supporting both String and
-     ObjectId subGroupId values on imported items). */
+  /* GROUP / SUBGROUP: expand duplicate same-named groups across companies
+     (e.g. 'DUPATTA' vs 'dupatta') + child subgroups + String/ObjectId refs. */
   const groupPicks = many(sp, 'groupId').filter((v) => isValidObjectId(v));
   if (groupPicks.length) {
-    const kids = await ProductGroup.collection.find(
-      { parentId: { $in: idVariants(groupPicks) } },
-      { projection: { _id: 1 } },
-    ).toArray();
-    const allGroupVars = idVariants([...groupPicks, ...kids.map((k) => k._id)]);
-    const items = await Item.collection.find(
-      { subGroupId: { $in: allGroupVars } },
-      { projection: { _id: 1, itemCode: 1, name: 1 } },
-    ).toArray();
-    const itemIdVars = idVariants(items.map((i) => i._id));
-    const keys = [...new Set(items.flatMap((i) => [s(i.itemCode), s(i.name)]).filter(Boolean))];
+    const { groupVars, itemIdVars, itemKeys } = await resolveGroupHierarchy(groupPicks);
     and.push({
       $or: [
         { itemId: { $in: itemIdVars } },
-        { groupId: { $in: allGroupVars } },
-        ...(keys.length ? [{ itemCode: { $in: keys } }, { itemName: { $in: keys } }] : []),
+        { groupId: { $in: groupVars } },
+        ...(itemKeys.length ? [{ itemCode: { $in: itemKeys } }, { itemName: { $in: itemKeys } }] : []),
       ],
     });
   }
 
   const subGroupPicks = many(sp, 'subGroupId').filter((v) => isValidObjectId(v));
   if (subGroupPicks.length) {
-    const subGroupVars = idVariants(subGroupPicks);
-    const items = await Item.collection.find(
-      { subGroupId: { $in: subGroupVars } },
-      { projection: { _id: 1, itemCode: 1, name: 1 } },
-    ).toArray();
-    const itemIdVars = idVariants(items.map((i) => i._id));
-    const keys = [...new Set(items.flatMap((i) => [s(i.itemCode), s(i.name)]).filter(Boolean))];
+    const { groupVars, itemIdVars, itemKeys } = await resolveGroupHierarchy(subGroupPicks);
     and.push({
       $or: [
         { itemId: { $in: itemIdVars } },
-        { groupId: { $in: subGroupVars } },
-        ...(keys.length ? [{ itemCode: { $in: keys } }, { itemName: { $in: keys } }] : []),
+        { groupId: { $in: groupVars } },
+        ...(itemKeys.length ? [{ itemCode: { $in: itemKeys } }, { itemName: { $in: itemKeys } }] : []),
       ],
     });
   }
@@ -422,11 +408,7 @@ export async function GET(req) {
           ? (num(u.finalNet) || num(u.purRate))
           : (num(u.finalNet) > 0 ? num(u.finalNet) : num(u.purRate));
         const stockDate = u.stockDate || null;
-        const age = stockImageReport
-          ? (u.stockAge ?? null)
-          : (u.stockAge ?? (stockDate
-            ? Math.floor((Date.now() - new Date(stockDate).getTime()) / 86400000)
-            : null));
+        const age = resolveAgeDays({ stockDate: u.stockDate, createdAt: u.createdAt, stockAge: u.stockAge });
         const locationId = s(u.currentLocationId || u.locationId);
         return {
           id: String(u._id),

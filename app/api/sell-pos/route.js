@@ -534,14 +534,22 @@ export const POST = handler(async (req) => {
     });
     if (custDenied) return json({ error: custDenied.message, code: custDenied.code }, 403);
     if (doc.customerId) {
-      /* customers are shared across branches - any Customer-kind contact is
-         billable here regardless of which business created it */
-      const validCustomer = await Customer.findOne({
+      const custFilter = {
         _id: doc.customerId,
         contactKind: 'Customer',
-      }).select('_id').lean();
+      };
+      if (doc.businessId) custFilter.businessId = doc.businessId;
+      const validCustomer = await Customer.findOne(custFilter)
+        .select('_id businessId scope locationIds')
+        .lean();
       if (!validCustomer) {
         return json({ error: 'Selected customer does not belong to this business.', code: 'INVALID_CUSTOMER' }, 422);
+      }
+      if (validCustomer.scope === 'locations' && doc.locationId) {
+        const assignedLocs = (Array.isArray(validCustomer.locationIds) ? validCustomer.locationIds : []).map(String);
+        if (!assignedLocs.includes(String(doc.locationId))) {
+          return json({ error: 'Selected customer is not assigned to this branch.', code: 'CUSTOMER_NOT_IN_LOCATION' }, 422);
+        }
       }
     }
   }

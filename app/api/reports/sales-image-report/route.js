@@ -5,6 +5,7 @@ import ProductGroup from '@/models/ProductGroup';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { Supplier } from '@/lib/contacts';
 import { imageUrl } from '@/lib/inventory';
+import { resolveAgeDays } from '@/lib/stockAge';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import {
@@ -51,11 +52,11 @@ function quantityOf(label) {
 }
 
 function ageOf(label) {
-  if (label.stockAge !== null && label.stockAge !== undefined && label.stockAge !== '') {
-    return Math.max(0, num(label.stockAge));
-  }
-  if (!label.stockDate) return null;
-  return Math.max(0, Math.floor((Date.now() - new Date(label.stockDate).getTime()) / 86400000));
+  return resolveAgeDays({
+    stockDate: label?.stockDate,
+    createdAt: label?.createdAt,
+    stockAge: label?.stockAge,
+  });
 }
 
 function labelsForEntry(entry, labelMaps) {

@@ -638,6 +638,9 @@ import { json, num, r2, requireReportScope, pageOf, barcodeLocationFilter } from
 import { screenDenial, effectivePermissions, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { imageUrl } from '@/lib/inventory';
 import { MASTER_STOCK_FILTER_PERM, hasMasterStockPerm } from '@/lib/masterStockPermissions';
+import { istDateRange, istDateString, resolveAgeDays } from '@/lib/stockAge';
+import { idVariants, resolveGroupHierarchy } from '@/lib/stockPosition';
+import Grc from '@/models/Grc';
 
 /* ==========================================================================
    /api/reports/master-stock-report  -  read-only.
@@ -1458,14 +1461,16 @@ export async function GET(req) {
      ids collected off the RESULT rows to label them. */
   const itemPicks = many('itemId').filter((v) => isValidObjectId(v));
   if (itemPicks.length) {
-    const pickedItems = await Item.find({ _id: { $in: itemPicks } })
-      .select('itemCode name').lean();
+    const pickedItems = await Item.collection.find(
+      { _id: { $in: idVariants(itemPicks) } },
+      { projection: { _id: 1, itemCode: 1, name: 1 } },
+    ).toArray();
     const itemKeysPicked = [...new Set(
       pickedItems.flatMap((i) => [s(i.itemCode), s(i.name)]).filter(Boolean)
     )];
     ands.push({
       $or: [
-        { itemId: { $in: pickedItems.map((i) => i._id) } },
+        { itemId: { $in: idVariants([...itemPicks, ...pickedItems.map((i) => String(i._id))]) } },
         ...(itemKeysPicked.length
           ? [{ itemCode: { $in: itemKeysPicked } }, { itemName: { $in: itemKeysPicked } }]
           : []),
@@ -1551,37 +1556,34 @@ export async function GET(req) {
   const startDate = s(sp.get('startDate'));
   const endDate = s(sp.get('endDate'));
   if (startDate || endDate) {
-    filter.stockDate = {};
-    if (startDate) filter.stockDate.$gte = new Date(startDate);
-    if (endDate) filter.stockDate.$lte = new Date(endDate + 'T23:59:59.999Z');
+    const { start, end } = istDateRange(startDate, endDate);
+    const rangeCond = {};
+    if (start && !Number.isNaN(start.getTime())) rangeCond.$gte = start;
+    if (end && !Number.isNaN(end.getTime())) rangeCond.$lte = end;
+    if (Object.keys(rangeCond).length) {
+      ands.push({
+        $or: [
+          { stockDate: rangeCond },
+          { stockDate: null, createdAt: rangeCond },
+          { stockDate: { $exists: false }, createdAt: rangeCond },
+        ],
+      });
+    }
   }
 
   /* GROUP NAME is the ITEM's group - mapRow below reads it from the Item
-     master's subGroupId, never from barcodeLabel.groupId, which is not a
-     productGroup reference on this schema. So the groups whose name matches
-     are resolved first, then the items sitting in them, and the row is
-     matched on every key itemOf() below would have used to reach that item:
-     the real itemId reference, the itemCode, and the itemName the 2026-08
-     import left the style code in. */
+     master's subGroupId (or barcodeLabel.groupId). Resolve sibling same-named
+     groups across companies (e.g. 'DUPATTA' vs 'dupatta') + child subgroups
+     + String/ObjectId subGroupId & itemId variants cleanly. */
   const groupNameQ = s(sp.get('groupName'));
   if (groupNameQ) {
-    const matchGroups = isValidObjectId(groupNameQ)
-      ? await ProductGroup.find({ _id: groupNameQ }).select('_id').lean()
-      : await ProductGroup.find({
-        name: { $regex: escapeRegex(groupNameQ), $options: 'i' },
-      }).select('_id').lean();
-    const groupItems = matchGroups.length
-      ? await Item.find({ subGroupId: { $in: matchGroups.map((g) => g._id) } })
-        .select('itemCode name').lean()
-      : [];
-    const itemKeys = [...new Set(
-      groupItems.flatMap((i) => [s(i.itemCode), s(i.name)]).filter(Boolean)
-    )];
-    /* a group that reaches no item matches no stock, rather than dropping
+    const { groupVars, itemIdVars, itemKeys } = await resolveGroupHierarchy(groupNameQ);
+    /* a group that reaches no item/group matches no stock, rather than dropping
        the filter and returning the whole warehouse */
     ands.push({
       $or: [
-        { itemId: { $in: groupItems.map((i) => i._id) } },
+        { itemId: { $in: itemIdVars } },
+        ...(groupVars.length ? [{ groupId: { $in: groupVars } }] : []),
         ...(itemKeys.length
           ? [{ itemCode: { $in: itemKeys } }, { itemName: { $in: itemKeys } }]
           : []),
@@ -1627,9 +1629,12 @@ export async function GET(req) {
   if (ands.length) filter.$and = ands;
   if (exprs.length) filter.$expr = exprs.length === 1 ? exprs[0] : { $and: exprs };
 
-  /* AGE (days) is stored on the barcode as stockAge - the value the opening
-     workbook supplied. Filter that field directly, so the rows counted are
-     exactly the rows whose printed Age satisfies the filter. */
+  /* Reference date for elapsed Age (days): selected To Date when set, else today IST. */
+  const ageRefYmd = istDateString(endDate) || istDateString(new Date());
+  const ageRefDate = endDate || new Date();
+
+  /* AGE (days): filter by the same date-only IST calendar age printed below,
+     falling back to stored stockAge only when a unit has no date field. */
   const ageMinRaw = s(sp.get('ageMin'));
   const ageMaxRaw = s(sp.get('ageMax'));
   const ageMin = Number(ageMinRaw);
@@ -1637,9 +1642,28 @@ export async function GET(req) {
   const hasAgeMin = ageMinRaw !== '' && Number.isFinite(ageMin);
   const hasAgeMax = ageMaxRaw !== '' && Number.isFinite(ageMax);
   if (hasAgeMin || hasAgeMax) {
-    filter.stockAge = {};
-    if (hasAgeMin) filter.stockAge.$gte = ageMin;
-    if (hasAgeMax) filter.stockAge.$lte = ageMax;
+    const [refY, refM, refD] = ageRefYmd.split('-').map(Number);
+    const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+    const dateBound = {};
+    if (hasAgeMin) {
+      dateBound.$lt = new Date(Date.UTC(refY, refM - 1, refD - Math.floor(ageMin) + 1) - IST_OFFSET_MS);
+    }
+    if (hasAgeMax) {
+      dateBound.$gte = new Date(Date.UTC(refY, refM - 1, refD - Math.floor(ageMax)) - IST_OFFSET_MS);
+    }
+    const storedAgeCond = {};
+    if (hasAgeMin) storedAgeCond.$gte = ageMin;
+    if (hasAgeMax) storedAgeCond.$lte = ageMax;
+    const ageFilterClause = {
+      $or: [
+        { stockDate: dateBound },
+        { stockDate: null, createdAt: dateBound },
+        { stockDate: { $exists: false }, createdAt: dateBound },
+        { stockDate: null, createdAt: null, stockAge: storedAgeCond },
+      ],
+    };
+    if (filter.$and) filter.$and.push(ageFilterClause);
+    else filter.$and = [ageFilterClause];
   }
 
   /* ---- SERVER-SIDE pagination: count, then read only this page ----------
@@ -1767,9 +1791,22 @@ export async function GET(req) {
     : [];
   const locName = new Map(locs.map((l) => [String(l._id), s(l.name)]));
 
+  /* Batched Grc.grcDate lookup for any page rows missing stockDate */
+  const missingDateGrcNos = [...new Set(
+    rows.filter((r) => !r.stockDate && s(r.grcNo)).map((r) => s(r.grcNo))
+  )];
+  const grcDateByNo = new Map();
+  if (missingDateGrcNos.length) {
+    const gDocs = await Grc.find({ grcNumber: { $in: missingDateGrcNos } })
+      .select('grcNumber grcDate').lean();
+    gDocs.forEach((g) => {
+      if (g.grcNumber && g.grcDate && !grcDateByNo.has(s(g.grcNumber))) {
+        grcDateByNo.set(s(g.grcNumber), g.grcDate);
+      }
+    });
+  }
+
   /* ---- the mapper: ONE place that turns a barcode row into a report row -- */
-  const asOf = Date.now();
-  const DAY = 24 * 60 * 60 * 1000;
   const allowGroup = allow('masterStock.columns.groupName');
   const allowItemName = allow('masterStock.columns.itemName');
   const allowItemCode = allow('masterStock.filters.itemCode');
@@ -1797,9 +1834,14 @@ export async function GET(req) {
   const mapRow = (r) => {
     const item = needItemLookup ? itemOf(r) : null;
     const sup = needSupLookup ? supOf(r) : null;
-    const date = r.stockDate || null;
-    const calculatedAge = date ? Math.max(0, Math.floor((asOf - new Date(date).getTime()) / DAY)) : null;
-    const age = (r.stockAge !== undefined && r.stockAge !== null) ? r.stockAge : calculatedAge;
+    const grcFallbackDate = grcDateByNo.get(s(r.grcNo)) || null;
+    const date = r.stockDate || grcFallbackDate || null;
+    const age = resolveAgeDays({
+      stockDate: r.stockDate,
+      grcDate: grcFallbackDate,
+      createdAt: r.createdAt,
+      stockAge: r.stockAge,
+    }, ageRefDate);
     const closeQty = num(r.qtyNum ?? r.qty);
     const costPrice = num(r.finalNet || r.purRate);
     const img = allowImage

@@ -4,6 +4,7 @@ import Icon from '@/components/Icon';
 import MultiSelect from '@/components/MultiSelect';
 import { useOptions } from '@/components/useOptions';
 import { useScope } from '@/components/ScopeContext';
+import { download, printTable, toCsv, toXlsHtml } from '@/lib/format';
 
 const TABS = [
   { key: 'group', label: 'Group Wise' },
@@ -184,6 +185,64 @@ export default function StockSummaryView() {
     setPage(1);
   }
 
+  async function fetchExportRows() {
+    if (!business) return null;
+    const params = new URLSearchParams({
+      business,
+      location: appliedFilters.location || '',
+      finYear: finYear || '',
+      asOnDate: appliedFilters.asOnDate,
+      stockType: appliedFilters.stockType || '',
+      group: appliedFilters.group || '',
+      subGroup: appliedFilters.subGroup || '',
+      itemSearch: appliedFilters.itemSearch || '',
+      tab,
+      export: '1',
+    });
+    const res = await fetch(`/api/reports/stock-summary?${params}`, { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(data.error || 'Could not export the Stock Summary Report.');
+      return null;
+    }
+    return data.rows || [];
+  }
+
+  function formatExportData(list) {
+    const headers = columns.map((c) => c.label);
+    const numKeys = new Set(['qty', 'cpValue', 'rspValue', 'wspValue']);
+    const numeric = columns.map((c, i) => (numKeys.has(c.key) ? i : -1)).filter((i) => i >= 0);
+    const dataRows = list.map((row) => columns.map((col) => (
+      numKeys.has(col.key) ? amount(row[col.key]) : (row[col.key] || '')
+    )));
+    return { headers, dataRows, numeric };
+  }
+
+  async function exportCsv() {
+    const list = await fetchExportRows();
+    if (!list) return;
+    const { headers, dataRows, numeric } = formatExportData(list);
+    download(`stock-summary-${tab}.csv`, toCsv(headers, dataRows, numeric), 'text/csv');
+  }
+
+  async function exportExcel() {
+    const list = await fetchExportRows();
+    if (!list) return;
+    const { headers, dataRows, numeric } = formatExportData(list);
+    download(
+      `stock-summary-${tab}.xls`,
+      toXlsHtml(`Stock Summary (${TABS.find((t) => t.key === tab)?.label || tab})`, headers, dataRows, numeric),
+      'application/vnd.ms-excel',
+    );
+  }
+
+  async function printSummary() {
+    const list = await fetchExportRows();
+    if (!list) return;
+    const { headers, dataRows } = formatExportData(list);
+    printTable(`Stock Summary (${TABS.find((t) => t.key === tab)?.label || tab})`, headers, dataRows);
+  }
+
   function reset() {
     const next = {
       location: location || '',
@@ -293,8 +352,19 @@ export default function StockSummaryView() {
             </button>
           ))}
         </div>
-        <div className="border-b border-line px-3 py-2 text-[13px] text-ink">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-[13px] text-ink">
           <strong>Total Records: {total}</strong>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn btn-sm" onClick={exportCsv} disabled={loading || !rows.length}>
+              <Icon name="file" size={13} /> Export CSV
+            </button>
+            <button type="button" className="btn btn-sm" onClick={exportExcel} disabled={loading || !rows.length}>
+              <Icon name="download" size={13} /> Export Excel
+            </button>
+            <button type="button" className="btn btn-sm" onClick={printSummary} disabled={loading || !rows.length}>
+              <Icon name="printer" size={13} /> Print
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto p-3">
           <table className="w-full border-collapse text-[12px]">

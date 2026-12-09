@@ -201,5 +201,7 @@ export function buildContactSchema({ kind } = {}) {
     },
     { timestamps: true }
   );
+  schema.index({ businessId: 1, contactKind: 1, createdAt: -1 });
+  schema.index({ businessId: 1, contactKind: 1, scope: 1, locationIds: 1 });
   return schema;
 }

@@ -533,35 +533,34 @@ import { useOptions } from './useOptions';
 
 const money = (v) => (v === null || v === undefined || v === '' ? '-' : Number(v).toFixed(2));
 const text = (v) => (v === null || v === undefined || String(v).trim() === '' ? '-' : String(v));
-const when = (v) => (v ? new Date(v).toLocaleString('en-GB') : '-');
+const when = (v) => (v ? new Date(v).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' }) : '-');
 
-/* Calculate age in days from a date to today. Returns the NUMBER of days, or
-   null if the date is invalid. Normalizes dates to start of day to avoid
-   timezone/hour issues affecting the count. The editable Age field starts
-   from this and the read-only display formats it. */
-function ageInDays(dateValue) {
-  if (!dateValue) return null;
-  try {
-    const grcDate = new Date(dateValue);
-    if (isNaN(grcDate.getTime())) return null;
-
-    // Normalize both dates to start of day (midnight) to compare calendar dates only
-    const startOfGrcDay = new Date(grcDate.getFullYear(), grcDate.getMonth(), grcDate.getDate());
-    const today = new Date();
-    const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-
-    // Calculate difference in milliseconds and convert to days
-    const diffMs = startOfToday - startOfGrcDay;
-    const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-    // Handle negative days (future dates) - show as 0
-    return Math.max(0, diffDays);
-  } catch (err) {
-    return null;
-  }
+function istYmdOf(value) {
+  if (!value) return '';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value.trim();
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
 }
 
-/* "0 DAYS", "1 DAY", "365 DAYS", or "-" when there is no usable date. */
+/* Calculate age in days from GRC/stock calendar date to today (Asia/Kolkata,
+   date-only so UTC boundaries never cause an off-by-one error). */
+function ageInDays(dateValue) {
+  const startYmd = istYmdOf(dateValue);
+  const todayYmd = istYmdOf(new Date());
+  if (!startYmd || !todayYmd) return null;
+  const [sy, sm, sd] = startYmd.split('-').map(Number);
+  const [ty, tm, td] = todayYmd.split('-').map(Number);
+  const diffDays = Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000);
+  return Math.max(0, diffDays);
+}
+
+/* "0 DAYS", "1 DAY", "8 DAYS", or "-" when there is no usable date. */
 function calculateAgeInDays(dateValue) {
   const days = ageInDays(dateValue);
   if (days === null) return '-';
@@ -580,12 +579,16 @@ function dateTimeLocalValue(value) {
     + `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+/* Always derive elapsed Age from GRC Date when present so age never freezes on
+   a stale imported stockAge snapshot; fall back to stockAge only when date is missing. */
 function displayAge(stockAge, dateValue) {
+  const calculated = ageInDays(dateValue);
+  if (calculated !== null) return calculated === 1 ? '1 DAY' : `${calculated} DAYS`;
   if (stockAge !== null && stockAge !== undefined && stockAge !== '') {
     const days = Number(stockAge);
     if (Number.isFinite(days)) return days === 1 ? '1 DAY' : `${days} DAYS`;
   }
-  return calculateAgeInDays(dateValue);
+  return '-';
 }
 
 /* One labelled value. The label sits above its value so a long branch name

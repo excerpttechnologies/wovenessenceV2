@@ -69,6 +69,7 @@ export async function GET(req, { params }) {
     doc: {
       ...doc,
       _id: String(doc._id),
+      locationIds: (Array.isArray(doc.locationIds) ? doc.locationIds : []).map(String),
       loyaltyPointsApplicable: normalizeCustomerLoyaltyApplicable(doc.loyaltyPointsApplicable),
       loyaltyPointSchemeId: scheme ? String(scheme._id) : '',
       loyaltyPointSchemeSummary: scheme,
@@ -130,16 +131,17 @@ export async function PUT(req, { params }) {
   /* Availability scope, when the form offered it. */
   if (Object.prototype.hasOwnProperty.call(body.data || {}, 'scope')) {
     const businessId = current.businessId || body.business;
-    const scopeInfo = await resolveAuthorizedScope(session, { businessId });
+    const scopeInfo = await resolveAuthorizedScope(session, { businessId, locationId: body.location });
+    const hasLocIdsField = Object.prototype.hasOwnProperty.call(body.data || {}, 'locationIds');
     const recordScope = await resolveRecordScope({
       businessId,
       moduleKey: 'customer',
-      /* An untouched "Use master default" box must not reassign a record
-         that already has an assignment - the stored value wins. */
-      requestedScope: doc.scope || current.scope || '',
-      requestedLocationIds: (doc.locationIds || []).length ? doc.locationIds : current.locationIds,
+      /* An untouched "Use master default" box preserves an existing legacy null
+         record, while explicit edits to scope / locationIds take effect. */
+      requestedScope: doc.scope !== '' ? doc.scope : (current.scope === null ? '' : ''),
+      requestedLocationIds: hasLocIdsField ? (doc.locationIds || []) : current.locationIds,
       allowedLocationIds: scopeInfo.ok && !scopeInfo.access.unrestricted ? scopeInfo.locationIds : null,
-      defaultLocationId: body.location || '',
+      defaultLocationId: body.location || scopeInfo.locationId || '',
       role: session.role,
     });
     if (recordScope.error) return json({ errors: { scope: recordScope.error } }, 422);

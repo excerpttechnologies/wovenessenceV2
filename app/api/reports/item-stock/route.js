@@ -91,6 +91,9 @@ export const GET = handler(async (req) => {
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
     return json({ error: 'Date From and Date To must be valid dates.' }, 422);
   }
+  if (start > end) {
+    return json({ error: 'Date From cannot be after Date To.' }, 422);
+  }
 
   /* AGGREGATION DOES NOT CAST. scopeOf() hands back ids as strings; Mongoose
      casts those for find(), but not inside an aggregation pipeline's $match.
@@ -400,9 +403,10 @@ export const GET = handler(async (req) => {
     .split(',').map((v) => v.trim()).filter((v) => isValidObjectId(v));
   let allowedGroups = null;
   if (wantedGroupIds.length) {
-    const children = await ProductGroup
-      .find({ parentId: { $in: wantedGroupIds.map(toId) } })
-      .select('_id').lean();
+    const parentVars = [...new Set([...wantedGroupIds, ...wantedGroupIds.map(toId)])];
+    const children = await ProductGroup.collection
+      .find({ parentId: { $in: parentVars } }, { projection: { _id: 1 } })
+      .toArray();
     allowedGroups = new Set([
       ...wantedGroupIds,
       ...children.map((c) => String(c._id)),
@@ -591,7 +595,10 @@ export const GET = handler(async (req) => {
       .map((row) => row.groupId)
       .filter((groupId) => groupId && groupById.has(groupId))
   ).size;
+  const exporting = sp.get('export') === '1';
+  const EXPORT_CAP = 20000;
   const p = paged(list, page, perPage);
+  const rowsOut = exporting ? list.slice(0, EXPORT_CAP) : p.rows;
 
   return json({
     tiles: {
@@ -608,7 +615,7 @@ export const GET = handler(async (req) => {
       returnedQty: sum(finished, 'returned'),
     },
     sections: [{
-      rows: p.rows,
+      rows: rowsOut,
       count: p.total,
       totals: tab === 'movementwise' ? { qty: sum(list, 'qty') } : {
         open: sum(list, 'open'), inward: sum(list, 'inward'),
@@ -620,6 +627,9 @@ export const GET = handler(async (req) => {
     pages: p.pages,
     page,
     perPage,
+    ...(exporting && list.length > EXPORT_CAP
+      ? { note: `Exported the first ${EXPORT_CAP} of ${list.length} rows. Narrow filters to take the rest.` }
+      : {}),
   });
 });
 

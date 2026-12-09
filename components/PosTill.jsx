@@ -6920,7 +6920,7 @@ const translateImport = (patch, blank) => {
 
 function CustomerForm({
   values, setValues, typeOptions, typeLocked = false, onClose, onSave, saving,
-  error = '', existingMatch = null, onUseExisting,
+  error = '', existingMatch = null, canUseExisting = true, onUseExisting,
 }) {
   const set = (key, value) => setValues((current) => ({ ...current, [key]: value }));
   const text = (key, label, required) => (
@@ -6941,7 +6941,7 @@ function CustomerForm({
         {error && (
           <div className="flash flash-err mb-3 flex flex-wrap items-center justify-between gap-2">
             <span>{error}</span>
-            {existingMatch && onUseExisting && (
+            {existingMatch && onUseExisting && canUseExisting && (
               <button
                 type="button"
                 className="btn btn-primary h-7 px-2.5 text-[12px]"
@@ -7501,38 +7501,77 @@ export default function PosTill() {
       ? [selectedOption, { value: 'walkin', label: 'Walk-in Customer' }]
       : [{ value: 'walkin', label: 'Walk-in Customer' }];
 
-    const query = customerSearch.trim();
-    if (!query || !business) {
+    if (!business) {
+      setCustomerOptions(baseOptions);
+      return undefined;
+    }
+    /* Wait for location selection when the business has branches so we never
+       briefly populate the dropdown with another branch's restricted records. */
+    if (locations.length > 0 && !location) {
       setCustomerOptions(baseOptions);
       return undefined;
     }
 
+    const query = customerSearch.trim();
     let off = false;
-    const timer = setTimeout(() => {
-      fetch(`/api/customer?perPage=30&business=${business}&search=${encodeURIComponent(query)}`)
+    const runFetch = () => {
+      const qs = new URLSearchParams({
+        perPage: '30',
+        business,
+        location: location || '',
+        search: query,
+      });
+      fetch(`/api/customer?${qs}`, { cache: 'no-store' })
         .then((r) => r.json())
         .then((d) => {
           if (off) return;
-          const rows = d.rows || [];
+          const rows = Array.isArray(d.rows) ? d.rows : [];
           if (rows.length) {
-            const matched = rows.map((r) => ({ value: String(r._id), label: customerLabel(r), customer: r }));
-            setCustomerOptions(
-              matched.some((m) => m.value === 'walkin')
-                ? matched
-                : [...matched, { value: 'walkin', label: 'Walk-in Customer' }]
-            );
+            const byValue = new Map();
+            if (selectedOption) byValue.set(selectedOption.value, selectedOption);
+            rows.forEach((r) => {
+              const id = String(r._id);
+              byValue.set(id, { value: id, label: customerLabel(r), customer: r });
+            });
+            if (!byValue.has('walkin')) {
+              byValue.set('walkin', { value: 'walkin', label: 'Walk-in Customer' });
+            }
+            setCustomerOptions(Array.from(byValue.values()));
           } else {
-            setCustomerOptions([
-              ...(canCreateCustomer ? [{ value: 'add-customer', label: 'Add Customer', addCustomer: true }] : []),
-              { value: 'walkin', label: 'Walk-in Customer' },
-            ]);
+            const emptyList = [];
+            if (selectedOption) emptyList.push(selectedOption);
+            if (query && canCreateCustomer) {
+              emptyList.push({ value: 'add-customer', label: 'Add Customer', addCustomer: true });
+            }
+            emptyList.push({ value: 'walkin', label: 'Walk-in Customer' });
+            setCustomerOptions(emptyList);
           }
         })
         .catch(() => {});
-    }, 250);
+    };
 
+    if (!query) {
+      runFetch();
+      return () => { off = true; };
+    }
+
+    const timer = setTimeout(runFetch, 200);
     return () => { off = true; clearTimeout(timer); };
-  }, [business, customerSearch, customer, selectedCustomer, canReadCustomer, canCreateCustomer]);
+  }, [business, location, locations.length, customerSearch, customer, selectedCustomer, canReadCustomer, canCreateCustomer]);
+
+  /* Clear a branch-specific selected customer when switching to a branch where
+     that customer is not assigned; Universal customers stay selected. */
+  useEffect(() => {
+    if (!location || !selectedCustomer || customer === 'walkin') return;
+    if (selectedCustomer.scope !== 'locations') return;
+    const assigned = (Array.isArray(selectedCustomer.locationIds) ? selectedCustomer.locationIds : []).map(String);
+    if (!assigned.includes(String(location))) {
+      setCustomer('walkin');
+      setSelectedCustomer(null);
+      setRedeemPoints(0);
+      setLoyalty(null);
+    }
+  }, [location, selectedCustomer, customer]);
 
   /* Item suggestions for the scan box.
 
@@ -8237,15 +8276,28 @@ export default function PosTill() {
        selection falls back to POS CUSTOMER for cashiers */
 
     try {
-      const response = await fetch('/api/customer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ business, quick: true, data: payload }) });
+      const response = await fetch('/api/customer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ business, location, quick: true, data: payload }) });
       const data = await response.json();
       if (response.status === 409 && data.existingCustomer) {
         setExistingCustomerMatch(data.existingCustomer);
-        setCustomerFormError(data.error || 'A customer with this mobile number already exists.');
+        const match = data.existingCustomer;
+        const matchAllowed = match.scope !== 'locations'
+          || !location
+          || (Array.isArray(match.locationIds) ? match.locationIds : []).map(String).includes(String(location));
+        setCustomerFormError(matchAllowed
+          ? (data.error || 'A customer with this mobile number already exists.')
+          : 'A customer with this mobile number already exists, but is restricted to another branch.');
         return;
       }
       if (!response.ok) throw new Error(data.errors ? Object.values(data.errors).join(', ') : data.error || 'Unable to save customer');
-      const savedCustomer = { ...customerForm, contactId: data.customer?.contactId || '', _id: data.id, typeId: data.customer?.typeId || customerForm.typeId };
+      const savedCustomer = {
+        ...customerForm,
+        contactId: data.customer?.contactId || '',
+        _id: data.id,
+        typeId: data.customer?.typeId || customerForm.typeId,
+        scope: data.customer?.scope || '',
+        locationIds: data.customer?.locationIds || [],
+      };
       const option = { value: data.id, label: customerLabel(savedCustomer), customer: savedCustomer };
       setRedeemPoints(0);
       setLoyalty(null);
@@ -8901,6 +8953,12 @@ export default function PosTill() {
           saving={savingCustomer}
           error={customerFormError}
           existingMatch={existingCustomerMatch}
+          canUseExisting={Boolean(
+            existingCustomerMatch
+            && (existingCustomerMatch.scope !== 'locations'
+              || !location
+              || (Array.isArray(existingCustomerMatch.locationIds) ? existingCustomerMatch.locationIds : []).map(String).includes(String(location))),
+          )}
           onUseExisting={useExistingCustomer}
         />
       )}

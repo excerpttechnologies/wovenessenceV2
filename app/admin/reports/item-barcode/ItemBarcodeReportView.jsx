@@ -5,6 +5,7 @@ import Icon from '@/components/Icon';
 import MultiSelect from '@/components/MultiSelect';
 import { useOptions } from '@/components/useOptions';
 import { useScope } from '@/components/ScopeContext';
+import { download, printTable, toCsv, toXlsHtml } from '@/lib/format';
 
 const EMPTY_FILTERS = {
   location: '',
@@ -122,6 +123,68 @@ export default function ItemBarcodeReportView() {
     setApplied({ ...draft });
   }
 
+  async function fetchExportRows() {
+    if (!applied || !business) return null;
+    const params = new URLSearchParams({
+      reportType: 'item-barcode',
+      business,
+      location: (isLocationLocked ? location : applied.location) || '',
+      finYear: finYear || '',
+      itemId: applied.itemId,
+      grcNo: applied.grcNo,
+      billNo: applied.billNo,
+      supplierId: applied.supplierId,
+      export: '1',
+    });
+    const res = await fetch(`/api/reports/barcode-report?${params}`, { cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setError(data.error || 'Could not export item barcodes.');
+      return null;
+    }
+    return data?.sections?.[0]?.rows || [];
+  }
+
+  function formatExportRows(list) {
+    const headers = ['Barcode', 'Item', 'GRC Number', 'Bill No.', 'Supplier', 'Qty', 'Purchase Rate', 'RSP'];
+    const dataRows = list.map((row) => [
+      row.barcodeNo || row.barcodeGenerated || '',
+      row.itemName || row.itemCode || '',
+      row.grcNo || '',
+      row.billNo || '',
+      row.supplier || '',
+      row.qty || '',
+      amount(row.purRate),
+      amount(row.retailPrice),
+    ]);
+    return { headers, dataRows, numeric: [5, 6, 7] };
+  }
+
+  async function exportCsv() {
+    const list = await fetchExportRows();
+    if (!list) return;
+    const { headers, dataRows, numeric } = formatExportRows(list);
+    download('item-barcode-report.csv', toCsv(headers, dataRows, numeric), 'text/csv');
+  }
+
+  async function exportExcel() {
+    const list = await fetchExportRows();
+    if (!list) return;
+    const { headers, dataRows, numeric } = formatExportRows(list);
+    download(
+      'item-barcode-report.xls',
+      toXlsHtml('Get Item Barcode Report', headers, dataRows, numeric),
+      'application/vnd.ms-excel',
+    );
+  }
+
+  async function printReport() {
+    const list = await fetchExportRows();
+    if (!list) return;
+    const { headers, dataRows } = formatExportRows(list);
+    printTable('Get Item Barcode Report', headers, dataRows);
+  }
+
   function reset() {
     setDraft(EMPTY_FILTERS);
     setApplied(null);
@@ -215,9 +278,22 @@ export default function ItemBarcodeReportView() {
 
       {applied && (
         <section className="card mt-4">
-          <header className="card-head">
-            <span className="card-title">Barcodes</span>
-            <span className="pill pill-blue">{total} records</span>
+          <header className="card-head flex-wrap gap-2">
+            <div className="flex items-center gap-2">
+              <span className="card-title">Barcodes</span>
+              <span className="pill pill-blue">{total} records</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn btn-sm" onClick={exportCsv} disabled={loading || !rows.length}>
+                <Icon name="file" size={13} /> Export CSV
+              </button>
+              <button type="button" className="btn btn-sm" onClick={exportExcel} disabled={loading || !rows.length}>
+                <Icon name="download" size={13} /> Export Excel
+              </button>
+              <button type="button" className="btn btn-sm" onClick={printReport} disabled={loading || !rows.length}>
+                <Icon name="printer" size={13} /> Print
+              </button>
+            </div>
           </header>
           <div className="card-body">
             <div className="overflow-x-auto">

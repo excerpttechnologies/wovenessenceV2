@@ -423,15 +423,23 @@ export async function GET(req) {
 
   const reportFilters = [];
   if (groupId || subGroupId) {
-    const { itemCodePatternsForFilters } = await import('@/lib/stockPosition');
-    const resolved = await itemCodePatternsForFilters({
-      businessId,
-      groupIds: groupId ? [groupId] : [],
-      subGroupIds: subGroupId ? [subGroupId] : [],
-    });
-    reportFilters.push(resolved.empty || !resolved.patterns?.length
-      ? { _id: null }
-      : { $or: [{ itemCode: { $in: resolved.patterns } }, { itemName: { $in: resolved.patterns } }] });
+    const { itemCodePatternsForFilters, resolveGroupHierarchy } = await import('@/lib/stockPosition');
+    const activePicks = subGroupId ? [subGroupId] : [groupId];
+    const [resolved, hier] = await Promise.all([
+      itemCodePatternsForFilters({
+        businessId,
+        groupIds: groupId ? [groupId] : [],
+        subGroupIds: subGroupId ? [subGroupId] : [],
+      }),
+      resolveGroupHierarchy(activePicks),
+    ]);
+    const orParts = [];
+    if (resolved.patterns?.length) {
+      orParts.push({ itemCode: { $in: resolved.patterns } }, { itemName: { $in: resolved.patterns } });
+    }
+    if (hier.itemIdVars?.length) orParts.push({ itemId: { $in: hier.itemIdVars } });
+    if (hier.groupVars?.length) orParts.push({ groupId: { $in: hier.groupVars } });
+    reportFilters.push(orParts.length ? { $or: orParts } : { _id: null });
   }
   if (access.isRestricted) {
     const locClause = barcodeLocationFilter(locationId ? [locationId] : locationIds);
@@ -442,7 +450,7 @@ export async function GET(req) {
   }
 
   if (itemBarcodeReport && itemId) {
-    const item = await Item.findOne({ _id: itemId, businessId }).select('itemCode name').lean();
+    const item = await Item.findById(itemId).select('itemCode name').lean();
     const itemKeys = item ? [item.itemCode, item.name].filter(Boolean) : [];
     reportFilters.push(itemKeys.length
       ? { $or: [{ itemId }, { itemCode: { $in: itemKeys } }, { itemName: { $in: itemKeys } }] }

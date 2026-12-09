@@ -211,7 +211,10 @@ export const GET = handler(async (req) => {
       .sort((a, b) => new Date(b.at) - new Date(a.at));
   }
 
+  const exporting = sp.get('export') === '1';
+  const EXPORT_CAP = 20000;
   const p = paged(list, page, perPage);
+  const rowsOut = exporting ? list.slice(0, EXPORT_CAP) : p.rows;
 
   /* Honest about what the ledger can and cannot answer for this window. The
      screen prints this rather than letting an empty August look like a month
@@ -236,7 +239,7 @@ export const GET = handler(async (req) => {
     tiles,
     coverage,
     sections: [{
-      rows: p.rows,
+      rows: rowsOut,
       count: p.total,
       totals: {
         events: sum(list, 'events'),

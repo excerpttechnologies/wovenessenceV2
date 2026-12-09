@@ -66,7 +66,7 @@ export const GET = handler(async (req) => {
       ...(isCurrentStock ? { status: BARCODE_STATUS.IN_STOCK } : {}),
       ...(isCurrentStock && locVal ? { currentLocationId: locVal } : {}),
     })
-      .select('_id itemId itemCode itemName groupId qtyNum goodsType finalNet purRate retailPrice wspPrice wsp currentLocationId status createdAt barcodeNo barcodeGenerated printDescription customFields.ecomId customFields.consignment customFields.attribute')
+      .select('_id itemId itemCode itemName groupId qty qtyNum goodsType finalNet purRate retailPrice wspPrice wsp currentLocationId status createdAt barcodeNo barcodeGenerated printDescription customFields.ecomId customFields.consignment customFields.attribute')
       .lean(),
     isCurrentStock ? Promise.resolve([]) : StockMovement.aggregate([
       {
@@ -156,88 +156,86 @@ export const GET = handler(async (req) => {
     return true;
   });
 
-  const grouped = new Map();
-  const itemRows = eligible.map((label) => {
-    const item = itemById.get(String(label.itemId || ''))
-      || itemByCode.get(String(label.itemCode || ''));
-    const { group, subGroup } = classify(label, item);
-    const locationId = movementByBarcode.get(String(label._id))?.locationId
-      || String(label.currentLocationId || '');
-    const qty = num(label.qtyNum) || 1;
-    const cp = num(label.finalNet) || num(label.purRate);
-    const rsp = num(label.retailPrice);
-    const wsp = num(label.wspPrice) || num(label.wsp);
-    const customFields = label.customFields && typeof label.customFields === 'object'
-      ? label.customFields : {};
-    return {
-      _id: String(label._id),
-      location: locationNames.get(locationId) || '(unassigned)',
-      group: group?.name || (subGroup && !subGroup.parentId ? subGroup.name : '(ungrouped)'),
-      subGroup: subGroup?.parentId ? subGroup.name : '',
-      itemCode: item?.itemCode || label.itemCode || '',
-      ecomId: label.ecomId || customFields.ecomId || label.barcodeGenerated || label.barcodeNo || '',
-      itemName: item?.name || label.itemName || '',
-      printDescription: label.printDescription || '',
-      consignment: label.consignment || customFields.consignment || 'No',
-      qty: r2(qty),
-      cpValue: r2(qty * cp),
-      rspValue: r2(qty * rsp),
-      wspValue: r2(qty * wsp),
-      attribute: label.attribute || customFields.attribute || label.goodsType || '-',
-    };
-  });
-
-  eligible.forEach((label) => {
-    const item = itemById.get(String(label.itemId || ''))
-      || itemByCode.get(String(label.itemCode || ''));
-    const { group, subGroup } = classify(label, item);
-    const locationId = movementByBarcode.get(String(label._id))?.locationId
-      || String(label.currentLocationId || '');
-    const dimension = tab === 'group' ? String(group?._id || '(ungrouped)')
-      : tab === 'subgroup' ? String(subGroup?._id || '(ungrouped)')
-        : String(item?.itemCode || label.itemCode || '(no item code)');
-    const key = `${locationId}|${dimension}`;
-    if (!grouped.has(key)) {
-      grouped.set(key, {
-        _id: key,
+  let rows = [];
+  if (tab === 'item') {
+    rows = eligible.map((label) => {
+      const item = itemById.get(String(label.itemId || ''))
+        || itemByCode.get(String(label.itemCode || ''));
+      const { group, subGroup } = classify(label, item);
+      const locationId = movementByBarcode.get(String(label._id))?.locationId
+        || String(label.currentLocationId || '');
+      const qty = num(label.qtyNum ?? label.qty);
+      const cp = num(label.finalNet) || num(label.purRate);
+      const rsp = num(label.retailPrice);
+      const wsp = num(label.wspPrice) || num(label.wsp);
+      const customFields = label.customFields && typeof label.customFields === 'object'
+        ? label.customFields : {};
+      return {
+        _id: String(label._id),
         location: locationNames.get(locationId) || '(unassigned)',
         group: group?.name || (subGroup && !subGroup.parentId ? subGroup.name : '(ungrouped)'),
         subGroup: subGroup?.parentId ? subGroup.name : '',
         itemCode: item?.itemCode || label.itemCode || '',
+        ecomId: label.ecomId || customFields.ecomId || label.barcodeGenerated || label.barcodeNo || '',
         itemName: item?.name || label.itemName || '',
-        qty: 0,
-        cpValue: 0,
-        rspValue: 0,
-        wspValue: 0,
-      });
-    }
-    const row = grouped.get(key);
-    const qty = num(label.qtyNum) || 1;
-    const cp = num(label.finalNet) || num(label.purRate);
-    const rsp = num(label.retailPrice);
-    const wsp = num(label.wspPrice) || num(label.wsp);
-    row.qty += qty;
-    row.cpValue += qty * cp;
-    row.rspValue += qty * rsp;
-    row.wspValue += qty * wsp;
-  });
+        printDescription: label.printDescription || '',
+        consignment: label.consignment || customFields.consignment || 'No',
+        qty: r2(qty),
+        cpValue: r2(qty * cp),
+        rspValue: r2(qty * rsp),
+        wspValue: r2(qty * wsp),
+        attribute: label.attribute || customFields.attribute || label.goodsType || '-',
+      };
+    });
+  } else {
+    const grouped = new Map();
+    eligible.forEach((label) => {
+      const item = itemById.get(String(label.itemId || ''))
+        || itemByCode.get(String(label.itemCode || ''));
+      const { group, subGroup } = classify(label, item);
+      const locationId = movementByBarcode.get(String(label._id))?.locationId
+        || String(label.currentLocationId || '');
+      const dimension = tab === 'group' ? String(group?._id || '(ungrouped)')
+        : String(subGroup?._id || '(ungrouped)');
+      const key = `${locationId}|${dimension}`;
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          _id: key,
+          location: locationNames.get(locationId) || '(unassigned)',
+          group: group?.name || (subGroup && !subGroup.parentId ? subGroup.name : '(ungrouped)'),
+          subGroup: subGroup?.parentId ? subGroup.name : '',
+          itemCode: item?.itemCode || label.itemCode || '',
+          itemName: item?.name || label.itemName || '',
+          qty: 0,
+          cpValue: 0,
+          rspValue: 0,
+          wspValue: 0,
+        });
+      }
+      const row = grouped.get(key);
+      const qty = num(label.qtyNum ?? label.qty);
+      const cp = num(label.finalNet) || num(label.purRate);
+      const rsp = num(label.retailPrice);
+      const wsp = num(label.wspPrice) || num(label.wsp);
+      row.qty += qty;
+      row.cpValue += qty * cp;
+      row.rspValue += qty * rsp;
+      row.wspValue += qty * wsp;
+    });
 
-  const groupedRows = [...grouped.values()].map((row) => ({
-    ...row,
-    qty: r2(row.qty),
-    cpValue: r2(row.cpValue),
-    rspValue: r2(row.rspValue),
-    wspValue: r2(row.wspValue),
-  })).sort((a, b) => a.location.localeCompare(b.location)
+    rows = [...grouped.values()].map((row) => ({
+      ...row,
+      qty: r2(row.qty),
+      cpValue: r2(row.cpValue),
+      rspValue: r2(row.rspValue),
+      wspValue: r2(row.wspValue),
+    }));
+  }
+
+  rows.sort((a, b) => a.location.localeCompare(b.location)
     || a.group.localeCompare(b.group)
     || a.subGroup.localeCompare(b.subGroup)
     || a.itemCode.localeCompare(b.itemCode));
-  const rows = (tab === 'item' ? itemRows : groupedRows).sort((a, b) =>
-    a.location.localeCompare(b.location)
-    || a.group.localeCompare(b.group)
-    || a.subGroup.localeCompare(b.subGroup)
-    || a.itemCode.localeCompare(b.itemCode)
-  );
   const totals = rows.reduce((sum, row) => ({
     qty: sum.qty + row.qty,
     cpValue: sum.cpValue + row.cpValue,
@@ -247,13 +245,20 @@ export const GET = handler(async (req) => {
 
   const stockTypes = [...new Set(allLabels.map((label) => String(label.goodsType || '').trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
-  const p = rows.slice((page - 1) * perPage, page * perPage);
+  const exporting = sp.get('export') === '1';
+  const EXPORT_CAP = 20000;
+  const p = exporting
+    ? rows.slice(0, EXPORT_CAP)
+    : rows.slice((page - 1) * perPage, page * perPage);
   return json({
     rows: p,
     total: rows.length,
     pages: Math.max(1, Math.ceil(rows.length / perPage)),
     page,
     perPage,
+    ...(exporting && rows.length > EXPORT_CAP
+      ? { note: `Exported the first ${EXPORT_CAP} of ${rows.length} rows. Narrow filters to take the rest.` }
+      : {}),
     totals: Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, r2(value)])),
     groups: groups.map((group) => ({
       value: String(group._id),

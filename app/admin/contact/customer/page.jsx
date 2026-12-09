@@ -14,6 +14,7 @@ const CONFIG = {
   pager: 'numbered',
   sortable: true,
   scope: ["business"],
+  fixedQuery: { master: "1" },
   formMode: "tabs",
   nowrapHead: true,
   actionPosition: "right",

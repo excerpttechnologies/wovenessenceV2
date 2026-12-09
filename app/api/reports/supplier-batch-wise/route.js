@@ -1,6 +1,7 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import Grc from '@/models/Grc';
+import { BarcodeLabel } from '@/lib/barcodeLabel';
 import { requireSession } from '@/lib/session';
 import { json, requireReportScope, pageOf } from '@/lib/reports';
 import {
@@ -87,13 +88,9 @@ export async function GET(req) {
     agentPicks: many(sp, 'agentId'),
   });
 
-  /* the chosen bill number(s), resolved on Grc - the only collection where a
-     bill number means anything */
-  const grcFilter = {};
-  if (scope.businessId) grcFilter.businessId = scope.businessId;
-  if (scope.locationFilter) grcFilter.locationId = scope.locationFilter;
-  const supplierIds = (supplierKeys || []).filter((k) => isValidObjectId(k));
-  if (supplierKeys && !supplierIds.length) {
+  /* the chosen bill number(s), resolved on BOTH Grc and BarcodeLabel (imported/
+     migrated units like bill 'V1' carry grcNo without a Grc document) */
+  if (supplierKeys && !supplierKeys.length) {
     return json({
       tiles: { totalItemCodes: 0, openingQty: 0, purchaseQty: 0, soldQty: 0, closingQty: 0, closingValue: 0 },
       sections: [{ key: 'items', rows: [], count: 0, totals: {} }],
@@ -101,11 +98,27 @@ export async function GET(req) {
       note: 'No supplier matches those filters.',
     });
   }
-  if (supplierIds.length) grcFilter.supplierId = { $in: supplierIds };
-  grcFilter.$or = billPicks.map((v) => ({
-    grcNumber: { $regex: '^\\s*' + escapeRegex(v) + '\\s*$', $options: 'i' },
+  const supplierIds = (supplierKeys || []).filter((k) => isValidObjectId(k));
+  const billExactRegexes = billPicks.map((v) => ({
+    $regex: '^\\s*' + escapeRegex(v) + '\\s*$',
+    $options: 'i',
   }));
-  const grcNos = [...new Set((await Grc.distinct('grcNumber', grcFilter)).map(s).filter(Boolean))];
+  const grcFilter = {};
+  if (scope.businessId) grcFilter.businessId = scope.businessId;
+  if (scope.locationFilter) grcFilter.locationId = scope.locationFilter;
+  if (supplierIds.length) grcFilter.supplierId = { $in: supplierIds };
+  grcFilter.$or = billExactRegexes.map((rx) => ({ grcNumber: rx }));
+
+  const blFilter = {};
+  if (scope.businessId) blFilter.businessId = String(scope.businessId);
+  if (supplierKeys?.length) blFilter.supplierId = { $in: supplierKeys };
+  blFilter.$or = billExactRegexes.map((rx) => ({ grcNo: rx }));
+
+  const [grcNumsFromDocs, grcNumsFromLabels] = await Promise.all([
+    (!supplierKeys || supplierIds.length) ? Grc.distinct('grcNumber', grcFilter) : Promise.resolve([]),
+    BarcodeLabel.distinct('grcNo', blFilter),
+  ]);
+  const grcNos = [...new Set([...grcNumsFromDocs, ...grcNumsFromLabels].map(s).filter(Boolean))];
   if (!grcNos.length) {
     return json({
       tiles: { totalItemCodes: 0, openingQty: 0, purchaseQty: 0, soldQty: 0, closingQty: 0, closingValue: 0 },

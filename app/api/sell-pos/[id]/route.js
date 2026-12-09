@@ -383,8 +383,16 @@ export async function PUT(req, { params }) {
     doc.customerId = body.data.customerId && isValidObjectId(body.data.customerId) ? body.data.customerId : null;
     if (doc.customerId) {
       const { Customer } = await import('@/lib/contacts');
-      const validCustomer = await Customer.findOne({ _id: doc.customerId, contactKind: 'Customer' }).select('_id').lean();
-      if (!validCustomer) return json({ error: 'Selected customer does not exist.', code: 'INVALID_CUSTOMER' }, 422);
+      const custFilter = { _id: doc.customerId, contactKind: 'Customer' };
+      if (target.businessId) custFilter.businessId = target.businessId;
+      const validCustomer = await Customer.findOne(custFilter).select('_id scope locationIds').lean();
+      if (!validCustomer) return json({ error: 'Selected customer does not belong to this business.', code: 'INVALID_CUSTOMER' }, 422);
+      if (validCustomer.scope === 'locations' && target.locationId) {
+        const assignedLocs = (Array.isArray(validCustomer.locationIds) ? validCustomer.locationIds : []).map(String);
+        if (!assignedLocs.includes(String(target.locationId))) {
+          return json({ error: 'Selected customer is not assigned to this branch.', code: 'CUSTOMER_NOT_IN_LOCATION' }, 422);
+        }
+      }
     }
   }
   if (body.data?.customerContact !== undefined) doc.customerContact = String(body.data.customerContact || '');
