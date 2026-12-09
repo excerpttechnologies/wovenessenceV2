@@ -675,6 +675,10 @@ export const TABS = [
               "placeholder": "--Select--",
               "opts": [
                 {
+                  "v": "Registered",
+                  "l": "Registered"
+                },
+                {
                   "v": "Un-Registered",
                   "l": "Un-Registered"
                 },

@@ -5729,6 +5729,7 @@ import {
 import { MASTER_STOCK_OPTION_REF_PERM, hasMasterStockPerm } from '@/lib/masterStockPermissions';
 import { globalContactBusinessFilter } from '@/lib/contacts';
 import { normalizePhone, isPhoneSearch } from '@/lib/phone';
+import { applyMasterScope } from '@/lib/masterDataScope';
 import { moduleByOptionRef } from '@/lib/masterDataRegistry';
 
 const TRANSFER_DEST_SCREENS = [
