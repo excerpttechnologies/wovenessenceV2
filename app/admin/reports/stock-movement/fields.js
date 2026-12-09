@@ -19,6 +19,8 @@ export const REPORT = {
   title: 'Stock Movement Report',
   subtitle: 'Daily stock transactions - received, transferred, received back, returned and sold.',
   filterTitle: 'Stock Movement Filters',
+  filterLayout: 'grid',
+  exportAll: true,
   hint: 'Every stock event in the window. All tabs share these filters.',
   perPage: 20,
 
@@ -43,6 +45,9 @@ export const REPORT = {
         { v: 'GRC_VOID', l: 'Written Off / Vendor Return' },
       ],
     },
+    { k: 'barcodeNo', label: 'Barcode No', type: 'text', placeholder: 'e.g. 9A1002' },
+    { k: 'itemSearch', label: 'Item Code / Name', type: 'text', placeholder: 'Code or item name' },
+    { k: 'refNo', label: 'Reference / Doc No', type: 'text', placeholder: 'GRC / Invoice / Transfer No' },
   ],
 
   tiles: [

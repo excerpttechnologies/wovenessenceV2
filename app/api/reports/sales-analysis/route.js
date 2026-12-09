@@ -56,16 +56,47 @@ export async function GET(req) {
   if (!sp.get('fromDate') || !sp.get('toDate')) {
     return json({ error: 'From Date and End Date are required.' }, 422);
   }
+  if (new Date(sp.get('fromDate')) > new Date(sp.get('toDate'))) {
+    return json({ error: 'From Date cannot be after End Date.' }, 422);
+  }
 
   const base = scopeFilter(scope);
+  const customerId = String(sp.get('customerId') || '').trim();
+  const channel = String(sp.get('channel') || '').trim().toLowerCase();
+  const groupPick = String(sp.get('groupId') || '').trim();
+  const subGroupPick = String(sp.get('subGroupId') || '').trim();
+  const itemPicks = String(sp.get('itemId') || '').split(',').map((v) => v.trim()).filter(isValidObjectId);
+
+  if (customerId && isValidObjectId(customerId)) base.customerId = customerId;
+
+  let allowedItemCodes = null;
+  if (groupPick || subGroupPick || itemPicks.length) {
+    const { itemCodePatternsForFilters } = await import('@/lib/stockPosition');
+    const resolved = await itemCodePatternsForFilters({
+      businessId: scope.businessId,
+      groupIds: groupPick && isValidObjectId(groupPick) ? [groupPick] : [],
+      subGroupIds: subGroupPick && isValidObjectId(subGroupPick) ? [subGroupPick] : [],
+      itemIds: itemPicks,
+    });
+    allowedItemCodes = resolved.empty ? [] : (resolved.patterns || []);
+  }
+
+  const wantB2b = !channel || channel === 'b2b';
+  const wantPos = !channel || channel === 'pos';
   const [invoices, salesReturns, pos, posReturns] = await Promise.all([
-    SalesInvoice.find({ ...base, ...dateRange(sp, 'createdAt') }).lean(),
-    SalesReturn.find({ ...base, ...dateRange(sp, 'returnDate') }).lean(),
-    PosInvoice.find({ ...base, ...dateRange(sp, 'date') }).lean(),
-    PosReturn.find({ ...base, ...dateRange(sp, 'date') }).lean(),
+    wantB2b ? SalesInvoice.find({ ...base, ...dateRange(sp, 'createdAt') }).lean() : Promise.resolve([]),
+    wantB2b ? SalesReturn.find({ ...base, ...dateRange(sp, 'returnDate') }).lean() : Promise.resolve([]),
+    wantPos ? PosInvoice.find({ ...base, ...dateRange(sp, 'date') }).lean() : Promise.resolve([]),
+    wantPos ? PosReturn.find({ ...base, ...dateRange(sp, 'date') }).lean() : Promise.resolve([]),
   ]);
   const sales = [...invoices, ...pos];
   const returns = [...salesReturns, ...posReturns];
+  const lineAllowed = (l) => {
+    if (allowedItemCodes === null) return true;
+    if (!allowedItemCodes.length) return false;
+    const code = lineItemCode(l).trim();
+    return allowedItemCodes.some((rx) => rx.test(code));
+  };
 
   /* one accumulator shape for all three tables */
   const touch = (map, key) => {
@@ -101,15 +132,27 @@ export async function GET(req) {
   const byLocation = new Map();
 
   sales.forEach((d) => {
+    const keptLines = allowedItemCodes ? linesOf(d).filter(lineAllowed) : null;
+    if (allowedItemCodes && !keptLines.length) return;
     const row = touch(byLocation, String(d.locationId || ''));
-    row.salesValue += docValue(d);
-    row.saleQty += docQty(d);
+    row.salesValue += allowedItemCodes
+      ? keptLines.reduce((a, l) => a + lineNet(l), 0)
+      : docValue(d);
+    row.saleQty += allowedItemCodes
+      ? keptLines.reduce((a, l) => a + lineQty(l), 0)
+      : docQty(d);
     row.billCount += 1;
   });
   returns.forEach((d) => {
+    const keptLines = allowedItemCodes ? linesOf(d).filter(lineAllowed) : null;
+    if (allowedItemCodes && !keptLines.length) return;
     const row = touch(byLocation, String(d.locationId || ''));
-    row.returnValue += docValue(d);
-    row.returnQty += docQty(d);
+    row.returnValue += allowedItemCodes
+      ? keptLines.reduce((a, l) => a + lineNet(l), 0)
+      : docValue(d);
+    row.returnQty += allowedItemCodes
+      ? keptLines.reduce((a, l) => a + lineQty(l), 0)
+      : docQty(d);
   });
 
   const locIds = [...byLocation.keys()].filter((id) => id && isValidObjectId(id));
@@ -126,6 +169,7 @@ export async function GET(req) {
   const byItem = new Map();
   const addLines = (docs, isSale) => docs.forEach((d) => {
     linesOf(d).forEach((l) => {
+      if (!lineAllowed(l)) return;
       const code = lineItemCode(l);
       if (!code) return;
       const row = touch(byItem, code);

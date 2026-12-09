@@ -4,7 +4,7 @@ import Grc from '@/models/Grc';
 import { requireSession } from '@/lib/session';
 import { json, requireReportScope, pageOf } from '@/lib/reports';
 import {
-  stockPosition, stockTotals, supplierKeysForFilters, loadSupplierMap,
+  stockPosition, stockTotals, supplierKeysForFilters, loadSupplierMap, itemCodePatternsForFilters,
 } from '@/lib/stockPosition';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { escapeRegex } from '@/lib/validate';
@@ -115,6 +115,21 @@ export async function GET(req) {
     grcNos = [...new Set((await Grc.distinct('grcNumber', grcFilter)).map(s).filter(Boolean))];
   }
 
+  const itemFilter = await itemCodePatternsForFilters({
+    businessId: scope.businessId,
+    groupIds: many(sp, 'groupId'),
+    subGroupIds: many(sp, 'subGroupId'),
+    itemIds: many(sp, 'itemId'),
+  });
+  if (itemFilter.empty) {
+    return json({
+      tiles: { totalBills: 0, openingQty: 0, purchaseQty: 0, soldQty: 0, closingQty: 0, closingValue: 0 },
+      sections: [{ key: 'bills', rows: [], count: 0, totals: {} }],
+      total: 0, pages: 1, page, perPage,
+      note: 'No item matches those filters.',
+    });
+  }
+
   const { rows, coverage } = await stockPosition({
     businessId: scope.businessId,
     locationId: scope.locationId,
@@ -124,6 +139,7 @@ export async function GET(req) {
     to,
     supplierKeys,
     grcNos,
+    itemCodePatterns: itemFilter.patterns,
     groupBy: 'bill',
   });
 

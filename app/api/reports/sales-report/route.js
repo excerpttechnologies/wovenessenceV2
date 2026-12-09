@@ -85,6 +85,9 @@ export async function GET(req) {
   if (!sp.get('fromDate') || !sp.get('toDate')) {
     return json({ error: 'Date From and Date To are required.' }, 422);
   }
+  if (new Date(sp.get('fromDate')) > new Date(sp.get('toDate'))) {
+    return json({ error: 'Date From cannot be after Date To.' }, 422);
+  }
 
   const { page: requestedPage, perPage } = pageOf(sp);
   if (sp.get('reportType') && sp.get('reportType') !== 'summary') {
@@ -94,10 +97,17 @@ export async function GET(req) {
   if (supplierFilter && !isValidObjectId(supplierFilter)) {
     return json({ error: 'Supplier is invalid.' }, 422);
   }
+  const customerFilter = String(sp.get('customerId') || '').trim();
+  const itemTerm = String(sp.get('itemSearch') || '').trim().toLowerCase();
 
   const { sales } = await salesDocuments(sp, scope);
-  const entries = sales.flatMap((document) =>
-    linesOf(document).map((line) => ({ document, line }))
+  const filteredSales = customerFilter && isValidObjectId(customerFilter)
+    ? sales.filter((doc) => String(doc.customerId || '') === customerFilter)
+    : sales;
+  const entries = filteredSales.flatMap((document) =>
+    linesOf(document)
+      .filter((line) => !itemTerm || lineItemCode(line).toLowerCase().includes(itemTerm) || lineItemName(line).toLowerCase().includes(itemTerm))
+      .map((line) => ({ document, line }))
   );
   const codes = [...new Set(entries.map(({ line }) => lineItemCode(line)).filter(Boolean))];
   const barcodes = [...new Set(entries.map(({ line }) => barcodeOf(line)).filter(Boolean))];

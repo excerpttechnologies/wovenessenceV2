@@ -37,7 +37,9 @@ export async function GET(req) {
     const customer = await customerInBusiness(scope.customerId, scope.businessId);
     if (!customer) return json({ error: 'Customer not found.' }, 404);
 
-    const offset = (paging.page - 1) * paging.pageSize;
+    const exporting = sp.get('export') === '1';
+    const offset = exporting ? 0 : (paging.page - 1) * paging.pageSize;
+    const limit = exporting ? 10000 : paging.pageSize;
     const [result] = await SalesInvoice.aggregate([
       ...billPipeline(scope),
       {
@@ -45,7 +47,7 @@ export async function GET(req) {
           records: [
             { $sort: { date: -1, _id: -1, source: 1 } },
             { $skip: offset },
-            { $limit: paging.pageSize },
+            { $limit: limit },
           ],
           totals: [{
             $group: {

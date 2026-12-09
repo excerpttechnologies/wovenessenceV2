@@ -114,6 +114,7 @@ function ResultCard({ row }) {
 export default function SalesImagePage() {
   const { business, location, finYear, isLocationLocked } = useScope();
   const [filters, setFilters] = useState(initialFilters);
+  const [filtersVisible, setFiltersVisible] = useState(true);
   const [applied, setApplied] = useState(null);
   const [result, setResult] = useState(null);
   const [page, setPage] = useState(1);
@@ -233,9 +234,14 @@ export default function SalesImagePage() {
 
   return (
     <section className="stock-filter-card overflow-visible rounded-lg border border-[#dce3ed] bg-white shadow-sm">
-      <header className="border-b border-[#e5eaf1] px-3.5 py-3 text-[13px] font-medium text-[#17283e]">
-        Sales Image Report
+      <header className="flex items-center justify-between border-b border-[#e5eaf1] px-3.5 py-3 text-[13px] font-medium text-[#17283e]">
+        <span>Sales Image Report</span>
+        <button type="button" className="btn btn-sm" onClick={() => setFiltersVisible((v) => !v)}>
+          <Icon name={filtersVisible ? 'chevU' : 'chevD'} size={13} />
+          {filtersVisible ? 'Hide Filters' : 'Show Filters'}
+        </button>
       </header>
+      {filtersVisible && (
       <form className="p-3.5" onSubmit={search}>
         {error && <div className="flash flash-err mb-3">{error}</div>}
         <div className="grid grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -379,6 +385,7 @@ export default function SalesImagePage() {
           </button>
         </div>
       </form>
+      )}
 
       {applied && (
         <div className="border-t border-[#e5eaf1] p-3.5">

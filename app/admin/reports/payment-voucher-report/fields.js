@@ -19,11 +19,14 @@ export const STATUS_OPTS = [
 export const REPORT = {
   slug: 'payment-voucher-report',
   title: 'Payment Voucher Report',
+  filterTitle: 'Report Filters',
+  filterLayout: 'grid',
   perPage: 15,
 
   filters: [
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
     { k: 'ledgerId', label: 'Supplier / Creditor Ledger', type: 'ref', ref: 'ledger', all: 'All suppliers' },
+    { k: 'voucherNo', label: 'Voucher No', type: 'text', placeholder: 'Voucher No' },
     { k: 'status', label: 'Settlement Status', type: 'select', opts: STATUS_OPTS, all: 'All Vouchers' },
     { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },

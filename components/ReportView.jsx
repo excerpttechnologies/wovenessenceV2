@@ -3483,21 +3483,25 @@ function TagsFilter({ f, value, onChange, business }) {
    suggestion just completes the spelling. The suggestion buttons
    preventDefault on mousedown so the click lands before blur closes the
    list - the TagsFilter pattern. */
-function CityFilter({ f, value, onChange, business }) {
+function CityFilter({ f, value, onChange, business, depValue }) {
   const [open, setOpen] = useState(false);
   const term = String(value || '').trim();
+  const dep = String(depValue || '').trim();
   const [cities, setCities] = useState([]);
   useEffect(() => {
     let off = false;
     const timer = setTimeout(() => {
       const qs = new URLSearchParams({ q: term, business: business || '' });
+      if (dep && (f.dependsParam || f.dependsOn)) {
+        qs.set(f.dependsParam || f.dependsOn, dep);
+      }
       fetch((f.suggest || '/api/cities') + '?' + qs, { cache: 'no-store' })
         .then((r) => r.json())
         .then((d) => { if (!off) setCities(d.options || []); })
         .catch(() => { if (!off) setCities([]); });
     }, 200);
     return () => { off = true; clearTimeout(timer); };
-  }, [f.suggest, term, business]);
+  }, [f.suggest, f.dependsParam, f.dependsOn, term, business, dep]);
   const picks = cities.filter((c) => String(c.value).toLowerCase() !== term.toLowerCase());
   return (
     <div className="relative">
@@ -3530,7 +3534,7 @@ function CityFilter({ f, value, onChange, business }) {
 
 function Filter({ f, value, onChange, business, depValue, filterValues }) {
   if (f.type === 'tags') return <TagsFilter f={f} value={value} onChange={onChange} business={business} />;
-  if (f.type === 'city') return <CityFilter f={f} value={value} onChange={onChange} business={business} />;
+  if (f.type === 'city') return <CityFilter f={f} value={value} onChange={onChange} business={business} depValue={depValue} />;
   if (f.type === 'ref') return <RefFilter f={f} value={value} onChange={onChange} depValue={depValue} filterValues={filterValues} />;
 
   if (f.type === 'select') {
@@ -4004,7 +4008,11 @@ function ItemDetailsModal({ row, business, onClose }) {
 
 
 function Section({ section, data, tone, onSupplierSelect, onItemSelect, filters, drilldowns }) {
-  const columns = data?.columns || section.columns || [];
+  const activeColView = String(filters?.columnView || '').trim();
+  const baseColumns = data?.columns || section.columns || [];
+  const columns = activeColView
+    ? baseColumns.filter((c) => !c.views || c.views.includes(activeColView))
+    : baseColumns;
   const rows = data?.rows || [];
   const totals = data?.totals || {};
   const allowItemModal = drilldowns ? drilldowns.item !== false : true;
@@ -4205,6 +4213,7 @@ export default function ReportView({ spec, toolbar = null }) {
   const [perPageSel, setPerPageSel] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [filtersVisible, setFiltersVisible] = useState(true);
   /* a searchOnly report shows nothing until its required filter is filled in,
      matching the deployed screen's empty initial state */
   const [searched, setSearched] = useState(!spec.searchOnly);
@@ -4619,6 +4628,17 @@ export default function ReportView({ spec, toolbar = null }) {
         }
       }
     }
+    for (const [loKey, hiKey, labelFrom, labelTo] of [
+      ['fromDate', 'toDate', 'Date From', 'Date To'],
+      ['startDate', 'endDate', 'From Date', 'To Date'],
+    ]) {
+      const fVal = String(draft[loKey] ?? '').trim();
+      const tVal = String(draft[hiKey] ?? '').trim();
+      if (fVal && tVal && !Number.isNaN(Date.parse(fVal)) && !Number.isNaN(Date.parse(tVal)) && new Date(fVal) > new Date(tVal)) {
+        setError(`${labelFrom} cannot be after ${labelTo}.`);
+        return;
+      }
+    }
     setError('');
     /* new filters start at page 1 in the same render - so they are asked for
        once, not at the old page and then again at page 1 */
@@ -4660,7 +4680,11 @@ export default function ReportView({ spec, toolbar = null }) {
      result: the search on screen asked again with export=1 (its API answers
      every row, in the order its pages show them). Multi-table reports export
      the first table. */
-  const exportCols = data?.sections?.[0]?.columns || sections[0]?.columns || [];
+  const activeColView = String(effectiveApplied?.columnView || '').trim();
+  const rawExportCols = data?.sections?.[0]?.columns || sections[0]?.columns || [];
+  const exportCols = activeColView
+    ? rawExportCols.filter((c) => !c.views || c.views.includes(activeColView))
+    : rawExportCols;
   const exportHeaders = () => exportCols.map((c) => c.t);
   /* -> { rows, short } - `short`: the whole result is bigger than what came
      back (an API's export cap), said out loud rather than a file that only
@@ -4843,7 +4867,16 @@ export default function ReportView({ spec, toolbar = null }) {
               <Icon name="filter" size={15} />
               {spec.filterTitle || (spec.subtitle ? 'Report Filters' : 'Filters')}
             </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setFiltersVisible((v) => !v)}
+            >
+              <Icon name={filtersVisible ? 'chevU' : 'chevD'} size={13} />
+              {filtersVisible ? 'Hide Filters' : 'Show Filters'}
+            </button>
           </div>
+          {filtersVisible && (
           <div className="card-body">
             {error && <div className="flash flash-err">{error}</div>}
             {!business && <div className="flash flash-err">Select a business in the top bar.</div>}
@@ -4918,6 +4951,7 @@ export default function ReportView({ spec, toolbar = null }) {
               </button>
             </div>
           </div>
+          )}
         </div>
       )}
 

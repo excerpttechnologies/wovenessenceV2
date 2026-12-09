@@ -30,6 +30,8 @@ const FIGURES = [
 export const REPORT = {
   slug: 'sales-person',
   title: 'Sales Person Report',
+  filterTitle: 'Report Filters',
+  filterLayout: 'grid',
   /* the server names one section per location */
   dynamicSections: true,
   paginated: false,
@@ -42,6 +44,8 @@ export const REPORT = {
       k: 'salesPersonId', label: 'Sales Persons', type: 'ref', ref: 'agent',
       multi: true, all: 'Select Sales Person',
     },
+    { k: 'customerId', label: 'Customer', type: 'ref', ref: 'customer', all: 'All Customers' },
+    { k: 'billNo', label: 'Doc / Bill No', type: 'text', placeholder: 'Challan / Invoice No' },
   ],
 
   tabs: [

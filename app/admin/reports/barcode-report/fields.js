@@ -146,9 +146,18 @@
    ("9A") lists every barcode beginning with it, a whole number ("9A1002")
    that barcode (app/api/reports/barcode-report/route.js). */
 
+export const BARCODE_STATUS_OPTS = [
+  { v: 'IN_STOCK', l: 'In Stock' },
+  { v: 'SOLD', l: 'Sold' },
+  { v: 'VOID', l: 'Returned / Void' },
+  { v: 'TRANSIT', l: 'In Transit' },
+];
+
 export const REPORT = {
   slug: 'barcode-report',
   title: 'Barcode Report',
+  filterTitle: 'Report Filters',
+  filterLayout: 'grid',
   /* nothing loads until Search is pressed with a barcode or an item code */
   searchOnly: true,
   perPage: 15,
@@ -162,6 +171,11 @@ export const REPORT = {
     /* every barcode of an item code, as the report always listed them */
     { k: 'itemCode', label: 'Item Code', type: 'text', oneOf: true, placeholder: 'Enter item code' },
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
+    { k: 'supplierId', label: 'Supplier', type: 'ref', ref: 'supplier', all: 'All Suppliers' },
+    { k: 'groupId', label: 'Group', type: 'ref', ref: 'product/group-parent', all: 'All Groups' },
+    { k: 'subGroupId', label: 'Sub Group', type: 'ref', ref: 'product/group', dependsOn: 'groupId', dependsParam: 'parentId', waitPlaceholder: 'Select Group first', all: 'All Sub Groups' },
+    { k: 'grcNo', label: 'GRC No', type: 'text', placeholder: 'GRC number' },
+    { k: 'status', label: 'Stock Status', type: 'select', opts: BARCODE_STATUS_OPTS, all: 'All Statuses' },
   ],
 
   sections: [{

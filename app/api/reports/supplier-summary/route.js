@@ -2,7 +2,7 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { json, requireReportScope, pageOf } from '@/lib/reports';
 import {
-  stockPosition, stockTotals, supplierKeysForFilters, loadSupplierMap,
+  stockPosition, stockTotals, supplierKeysForFilters, loadSupplierMap, itemCodePatternsForFilters,
 } from '@/lib/stockPosition';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 
@@ -216,6 +216,22 @@ const EXPORT_CAP = 20000;
       agentPicks: many(sp, 'agentId'),
     });
 
+    const itemFilter = await itemCodePatternsForFilters({
+      businessId: scope.businessId,
+      groupIds: many(sp, 'groupId'),
+      subGroupIds: many(sp, 'subGroupId'),
+      itemIds: many(sp, 'itemId'),
+    });
+
+    if ((supplierKeys && !supplierKeys.length) || itemFilter.empty) {
+      return json({
+        tiles: { totalSuppliers: 0, openingQty: 0, purchaseQty: 0, soldQty: 0, closingQty: 0, closingValue: 0 },
+        sections: [{ key: 'suppliers', rows: [], count: 0, totals: {} }],
+        total: 0, pages: 1, page, perPage,
+        note: 'No records match those filters.',
+      });
+    }
+
     const { rows } = await stockPosition({
       businessId: scope.businessId,
       locationId: scope.locationId,
@@ -224,6 +240,7 @@ const EXPORT_CAP = 20000;
       from,
       to,
       supplierKeys,
+      itemCodePatterns: itemFilter.patterns,
       groupBy: 'supplier',
     });
 

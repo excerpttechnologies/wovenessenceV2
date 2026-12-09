@@ -5,6 +5,7 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { handler } from '@/lib/apiError';
 import StockMovement, { MOVEMENT_TYPES } from '@/models/StockMovement';
 import CompanyLocation from '@/models/CompanyLocation';
+import { escapeRegex } from '@/lib/validate';
 import { json, r2, requireReportScope, pageOf, paged } from '@/lib/reports';
 
 /* /api/reports/stock-movement - read-only.
@@ -55,6 +56,12 @@ export const GET = handler(async (req) => {
 
   const start = new Date(from);
   const end = new Date(to + 'T23:59:59.999');
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return json({ error: 'Date From and Date To must be valid dates.' }, 422);
+  }
+  if (start > end) {
+    return json({ error: 'Date From cannot be after Date To.' }, 422);
+  }
 
   const match = { at: { $gte: start, $lte: end } };
   if (scope.businessId) match.businessId = toId(scope.businessId);
@@ -63,14 +70,27 @@ export const GET = handler(async (req) => {
     ? scope.locationIds.map(toId)
     : (scope.locationId ? [toId(scope.locationId)] : []);
   const locVal = locOids.length === 1 ? locOids[0] : (locOids.length > 1 ? { $in: locOids } : null);
+  const andClauses = [];
   if (locVal) {
-    match.$or = [
-      { fromLocationId: locVal },
-      { toLocationId: locVal },
-    ];
+    andClauses.push({
+      $or: [
+        { fromLocationId: locVal },
+        { toLocationId: locVal },
+      ],
+    });
   }
   const type = sp.get('type');
   if (type && MOVEMENT_TYPES[type]) match.type = type;
+  const barcodeNo = String(sp.get('barcodeNo') || '').trim();
+  if (barcodeNo) match.barcodeNo = { $regex: escapeRegex(barcodeNo), $options: 'i' };
+  const refNo = String(sp.get('refNo') || '').trim();
+  if (refNo) match.refNo = { $regex: escapeRegex(refNo), $options: 'i' };
+  const itemSearch = String(sp.get('itemSearch') || '').trim();
+  if (itemSearch) {
+    const rx = { $regex: escapeRegex(itemSearch), $options: 'i' };
+    andClauses.push({ $or: [{ itemCode: rx }, { itemName: rx }] });
+  }
+  if (andClauses.length) match.$and = andClauses;
 
   const rows = await StockMovement.find(match).sort({ at: -1 }).limit(20000).lean();
 

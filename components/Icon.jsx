@@ -61,6 +61,7 @@ const P = {
   filter: 'M3 5h18l-7 8v6l-4-2v-4z',
   chevR: 'M9 6l6 6-6 6',
   chevD: 'M6 9l6 6 6-6',
+  chevU: 'M6 15l6-6 6 6',
   chevL: 'M15 6l-6 6 6 6',
   x: 'M6 6l12 12M18 6L6 18',
   check: 'M5 12l4 4L19 6',

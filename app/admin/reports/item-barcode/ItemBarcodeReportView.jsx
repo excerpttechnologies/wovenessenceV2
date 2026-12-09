@@ -57,6 +57,7 @@ function ItemImageCell({ row }) {
 export default function ItemBarcodeReportView() {
   const { business, location, finYear, isLocationLocked } = useScope();
   const [draft, setDraft] = useState(EMPTY_FILTERS);
+  const [filtersVisible, setFiltersVisible] = useState(true);
   const [applied, setApplied] = useState(null);
   const [result, setResult] = useState(null);
   const [page, setPage] = useState(1);
@@ -121,6 +122,14 @@ export default function ItemBarcodeReportView() {
     setApplied({ ...draft });
   }
 
+  function reset() {
+    setDraft(EMPTY_FILTERS);
+    setApplied(null);
+    setResult(null);
+    setError('');
+    setPage(1);
+  }
+
   const rows = result?.sections?.[0]?.rows || [];
   const total = Number(result?.total) || 0;
   const pages = Math.max(1, Number(result?.pages) || 1);
@@ -131,8 +140,13 @@ export default function ItemBarcodeReportView() {
     <>
       <section className="card">
         <header className="card-head">
-          <span className="card-title">Item Barcode Report</span>
+          <span className="card-title"><Icon name="filter" size={15} /> Item Barcode Report</span>
+          <button type="button" className="btn btn-sm" onClick={() => setFiltersVisible((v) => !v)}>
+            <Icon name={filtersVisible ? 'chevU' : 'chevD'} size={13} />
+            {filtersVisible ? 'Hide Filters' : 'Show Filters'}
+          </button>
         </header>
+        {filtersVisible && (
         <form className="card-body" onSubmit={search}>
           {error && <div className="flash flash-err mb-3">{error}</div>}
           <div className="grid grid-cols-1 gap-x-5 gap-y-3 md:grid-cols-2 xl:grid-cols-3">
@@ -187,12 +201,16 @@ export default function ItemBarcodeReportView() {
               />
             </Field>
           </div>
-          <div className="mt-4">
-            <button type="submit" className="btn btn-primary min-w-[155px]" disabled={loading || !business}>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="submit" className="btn btn-primary min-w-[140px]" disabled={loading || !business}>
               {loading ? <span className="spin" /> : <Icon name="search" size={14} />} Search
+            </button>
+            <button type="button" className="btn" onClick={reset} disabled={loading}>
+              <Icon name="refresh" size={14} /> Reset
             </button>
           </div>
         </form>
+        )}
       </section>
 
       {applied && (

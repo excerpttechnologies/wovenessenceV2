@@ -55,16 +55,29 @@ export async function GET(req) {
   if (!sp.get('fromDate') || !sp.get('toDate')) {
     return json({ error: 'Date From and Date To are required.' }, 422);
   }
+  if (new Date(sp.get('fromDate')) > new Date(sp.get('toDate'))) {
+    return json({ error: 'Date From cannot be after Date To.' }, 422);
+  }
 
   const base = scopeFilter(scope);
+  const customerId = String(sp.get('customerId') || '').trim();
+  if (customerId && isValidObjectId(customerId)) base.customerId = customerId;
+  const billNo = String(sp.get('billNo') || '').trim().toLowerCase();
+  const docNoMatch = (d) => !billNo || String(d.deliveryChallanNo || d.salesInvoiceNo || d.invoiceNo || d.salesReturnNo || '').toLowerCase().includes(billNo);
 
-  const [challans, invoices, pos, returns, posReturns] = await Promise.all([
+  const [challansRaw, invoicesRaw, posRaw, returnsRaw, posReturnsRaw] = await Promise.all([
     DeliveryChallan.find({ ...base, ...dateRange(sp, 'dcDate') }).limit(5000).lean(),
     SalesInvoice.find({ ...base, ...dateRange(sp, 'createdAt') }).limit(5000).lean(),
     PosInvoice.find({ ...base, ...dateRange(sp, 'date') }).limit(5000).lean(),
     SalesReturn.find({ ...base, ...dateRange(sp, 'returnDate') }).limit(5000).lean(),
     PosReturn.find({ ...base, ...dateRange(sp, 'date') }).limit(5000).lean(),
   ]);
+
+  const challans = challansRaw.filter(docNoMatch);
+  const invoices = invoicesRaw.filter(docNoMatch);
+  const pos = posRaw.filter(docNoMatch);
+  const returns = returnsRaw.filter(docNoMatch);
+  const posReturns = posReturnsRaw.filter(docNoMatch);
 
   const sales = [...challans, ...invoices, ...pos];
   const allReturns = [...returns, ...posReturns];

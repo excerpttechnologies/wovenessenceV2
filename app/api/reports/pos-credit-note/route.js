@@ -74,6 +74,7 @@ import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import PosReturn from '@/models/PosReturn';
 import CompanyLocation from '@/models/CompanyLocation';
+import { escapeRegex } from '@/lib/validate';
 import {
   json, r2, requireReportScope, scopeFilter, dateRange, pageOf, paged,
 } from '@/lib/reports';
@@ -109,6 +110,18 @@ export async function GET(req) {
   const filter = { ...returnScope };
   const locationId = sp.get('locationId');
   if (locationId && isValidObjectId(locationId)) filter.locationId = locationId;
+  const customerId = String(sp.get('customerId') || '').trim();
+  if (customerId && isValidObjectId(customerId)) filter.customerId = customerId;
+  const creditNo = String(sp.get('creditNo') || '').trim();
+  if (creditNo) filter.invoiceNo = { $regex: escapeRegex(creditNo), $options: 'i' };
+  const refundMode = String(sp.get('refundMode') || '').trim();
+  if (refundMode) filter.refundMode = { $regex: '^' + escapeRegex(refundMode) + '$', $options: 'i' };
+
+  const from = String(sp.get('fromDate') || '').trim();
+  const to = String(sp.get('toDate') || '').trim();
+  if (from && to && !Number.isNaN(Date.parse(from)) && !Number.isNaN(Date.parse(to)) && new Date(from) > new Date(to)) {
+    return json({ error: 'From Date cannot be after To Date.' }, 422);
+  }
 
   const dateFilter = dateRange(sp, 'date').date;
   if (dateFilter) {
@@ -142,7 +155,8 @@ export async function GET(req) {
     finalTotal: r2(r.totalAmount),
   }));
 
-  const p = paged(rows, page, perPage);
+  const exporting = sp.get('export') === '1';
+  const p = exporting ? { rows: rows.slice(0, 20000), total: rows.length, pages: 1 } : paged(rows, page, perPage);
 
   return json({
     tiles: {},

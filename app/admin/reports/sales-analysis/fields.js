@@ -26,9 +26,16 @@ const SHARED = [
   { k: 'avgBasketValue', t: 'Average Basket value', f: 'amount' },
 ];
 
+export const CHANNEL_OPTS = [
+  { v: 'pos', l: 'POS Only' },
+  { v: 'b2b', l: 'B2B / Sales Invoice Only' },
+];
+
 export const REPORT = {
   slug: 'sales-analysis',
   title: 'Sales Analysis Report',
+  filterTitle: 'Report Filters',
+  filterLayout: 'grid',
   /* three independent tables - paging one of them would be meaningless */
   paginated: false,
   locationAll: true,
@@ -37,6 +44,11 @@ export const REPORT = {
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
     { k: 'fromDate', label: 'From Date', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'End Date', type: 'date', req: true, def: 'today' },
+    { k: 'customerId', label: 'Customer', type: 'ref', ref: 'customer', all: 'All Customers' },
+    { k: 'groupId', label: 'Group', type: 'ref', ref: 'product/group-parent', all: 'All Groups' },
+    { k: 'subGroupId', label: 'Sub Group', type: 'ref', ref: 'product/group', dependsOn: 'groupId', dependsParam: 'parentId', waitPlaceholder: 'Select Group first', all: 'All Sub Groups' },
+    { k: 'itemId', label: 'Item Name', type: 'ref', ref: 'item', multi: true, optionsFrom: { groupId: 'subGroupId', parentGroupId: 'groupId' }, all: 'All Items' },
+    { k: 'channel', label: 'Sales Type', type: 'select', opts: CHANNEL_OPTS, all: 'All Sales (B2B + POS)' },
   ],
 
   sections: [

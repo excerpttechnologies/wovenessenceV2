@@ -105,11 +105,24 @@
    POS invoices are written by the till; sales-person attribution is stored
    on each invoice line. */
 
+export const PAYMENT_STATUS_OPTS = [
+  { v: 'paid', l: 'Paid' },
+  { v: 'partial', l: 'Partial' },
+  { v: 'due', l: 'Due' },
+];
+
+export const SALES_CHANNEL_OPTS = [
+  { v: 'POS', l: 'POS Counter' },
+  { v: 'ECOM', l: 'E-Commerce' },
+];
+
 export const REPORT = {
   slug: 'pos-report',
   title: 'POS Report',
   subtitle: 'Finalized POS sales, bill by bill or item by item.',
   filterTitle: 'POS Report Filters',
+  filterLayout: 'grid',
+  exportAll: true,
   hint: 'Finalized POS bills for the selected window. The tabs share these filters.',
   perPage: 15,
 
@@ -117,7 +130,12 @@ export const REPORT = {
     { k: 'locationId', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
     { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
-    { k: 'salesPersonId', label: 'Sales Person', type: 'ref', ref: 'salesperson', all: 'Select...' },
+    { k: 'salesPersonId', label: 'Sales Person', type: 'ref', ref: 'salesperson', all: 'All Sales Persons' },
+    { k: 'customerId', label: 'Customer', type: 'ref', ref: 'customer', multi: true, all: 'All Customers' },
+    { k: 'billNo', label: 'Invoice / Bill No', type: 'text', placeholder: 'Invoice No' },
+    { k: 'itemSearch', label: 'Item Code / Name', type: 'text', placeholder: 'Item code or name' },
+    { k: 'paymentStatus', label: 'Payment Status', type: 'select', opts: PAYMENT_STATUS_OPTS, all: 'All Statuses' },
+    { k: 'salesChannel', label: 'Channel', type: 'select', opts: SALES_CHANNEL_OPTS, all: 'All Channels' },
   ],
 
   /* both tabs show the same five figures */

@@ -101,6 +101,9 @@ export async function GET(req) {
   if (Number.isNaN(new Date(from).getTime()) || Number.isNaN(new Date(to).getTime())) {
     return json({ error: 'Enter valid From and To dates.' }, 422);
   }
+  if (new Date(from) > new Date(to)) {
+    return json({ error: 'Date From cannot be after Date To.' }, 422);
+  }
 
   /* ---- filters, all server-side ---------------------------------------- */
   const filter = { ...scopeFilter(scope), ...dateRange(sp, 'grcDate') };
@@ -137,27 +140,29 @@ export async function GET(req) {
   const agentPicks = many(sp, 'agentId').filter((v) => isValidObjectId(v));
   if (agentPicks.length) filter.agentId = { $in: agentPicks };
 
-  /* bill number: "contains", so a half-typed GRC number still finds it */
+  /* bill number: "contains", matching internal GRC number or vendor bill number */
   const billPicks = many(sp, 'billNo');
   if (billPicks.length) {
-    filter.$or = billPicks.map((v) => ({
-      grcNumber: { $regex: escapeRegex(v), $options: 'i' },
-    }));
+    filter.$or = billPicks.flatMap((v) => {
+      const rx = { $regex: escapeRegex(v), $options: 'i' };
+      return [{ grcNumber: rx }, { vendorDocNo: rx }];
+    });
   }
 
-  /* ---- SERVER-SIDE pagination: count, then read only this page ---------- */
+  /* ---- SERVER-SIDE pagination or export --------------------------------- */
+  const SET_CAP = 20000;
+  const exporting = sp.get('export') === '1';
   const total = await Grc.countDocuments(filter);
   const grcs = await Grc.find(filter)
     .sort({ grcDate: -1, _id: -1 })
-    .skip((page - 1) * perPage)
-    .limit(perPage)
+    .skip(exporting ? 0 : (page - 1) * perPage)
+    .limit(exporting ? SET_CAP : perPage)
     .lean();
 
   /* the same filter without the window, so the totals cover the WHOLE result
      and not the page - capped where a year of receipts would be absurd */
-  const SET_CAP = 20000;
   const setDocs = await Grc.find(filter)
-    .select('grcNumber totalQuantity netAmount totalAmount taxable')
+    .select('grcNumber vendorDocNo totalQuantity netAmount totalAmount taxable')
     .limit(SET_CAP + 1)
     .lean();
   const truncated = setDocs.length > SET_CAP;
@@ -225,6 +230,7 @@ export async function GET(req) {
       location: locName.get(String(g.locationId)) || '',
       supplier: (nameOf(supplierById.get(String(g.supplierId))) || '') ,
       grcNo: s(g.grcNumber),
+      vendorDocNo: s(g.vendorDocNo),
       date: g.grcDate || g.createdAt || null,
       billValue,
       purchaseQty,

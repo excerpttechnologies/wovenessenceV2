@@ -4,7 +4,9 @@ import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import PosInvoice from '@/models/PosInvoice';
 import PosReturn from '@/models/PosReturn';
+import CityGroup from '@/models/CityGroup';
 import { Customer } from '@/lib/contacts';
+import { escapeRegex } from '@/lib/validate';
 import {
   json, num, r2, requireReportScope, scopeFilter, dateRange, pageOf,
 } from '@/lib/reports';
@@ -54,23 +56,73 @@ export async function GET(req) {
   const { page, perPage } = pageOf(sp);
   const tab = sp.get('tab') === 'detailed' ? 'detailed' : 'summary';
 
-  if (!sp.get('fromDate') || !sp.get('toDate')) {
+  const from = s(sp.get('fromDate'));
+  const to = s(sp.get('toDate'));
+  if (!from || !to) {
     return json({ error: 'Date From and Date To are required.' }, 422);
   }
+  if (Number.isNaN(new Date(from).getTime()) || Number.isNaN(new Date(to).getTime())) {
+    return json({ error: 'Enter valid From and To dates.' }, 422);
+  }
+  if (new Date(from) > new Date(to)) {
+    return json({ error: 'Date From cannot be after Date To.' }, 422);
+  }
 
+  const many = (key) => String(sp.get(key) || '').split(',').map((v) => v.trim()).filter(Boolean);
   const base = scopeFilter(scope);
-  const customerId = sp.get('customerId');
+  const custPicks = many('customerId').filter((v) => isValidObjectId(v)).map((v) => oid(v)).filter(Boolean);
+  const city = s(sp.get('city'));
+  const cityGroupIds = many('cityGroupId').filter((v) => isValidObjectId(v));
+  const billNo = s(sp.get('billNo'));
+  const balanceStatus = s(sp.get('balanceStatus')).toLowerCase();
 
   const aggBase = {};
-  const cust = customerId && isValidObjectId(customerId) ? oid(customerId) : null;
   if (scope.businessFilter) aggBase.businessId = scope.businessFilter;
   if (scope.locationFilter) aggBase.locationId = scope.locationFilter;
   if (base.finYear) aggBase.finYear = base.finYear;
-  if (cust) aggBase.customerId = cust;
+
+  if (custPicks.length || city || cityGroupIds.length) {
+    const cFilter = {};
+    if (scope.businessId) cFilter.businessId = scope.businessId;
+    if (custPicks.length) cFilter._id = { $in: custPicks };
+
+    let cities = city ? [city] : [];
+    if (cityGroupIds.length) {
+      const groups = await CityGroup.find({ _id: { $in: cityGroupIds } }).select('cities').lean();
+      cities = [...new Set([...cities, ...groups.flatMap((g) => (Array.isArray(g.cities) ? g.cities : []))].map(s).filter(Boolean))];
+    }
+    if (city || cityGroupIds.length) {
+      if (!cities.length) {
+        return json({
+          tiles: { totalCustomers: 0, outstandingInvoice: 0, outstandingReturn: 0, grandTotalDue: 0 },
+          sections: [{ key: tab, rows: [], count: 0, totals: {} }],
+          total: 0, pages: 1, page, perPage,
+          note: 'No customer matches those filters.',
+        });
+      }
+      const rxs = cities.map((c) => new RegExp('^\\s*' + escapeRegex(c) + '\\s*$', 'i'));
+      cFilter.$or = [{ billingCity: { $in: rxs } }, { shippingCity: { $in: rxs } }];
+    }
+
+    const matchedIds = (city || cityGroupIds.length)
+      ? await Customer.distinct('_id', cFilter)
+      : custPicks;
+
+    if (!matchedIds.length) {
+      return json({
+        tiles: { totalCustomers: 0, outstandingInvoice: 0, outstandingReturn: 0, grandTotalDue: 0 },
+        sections: [{ key: tab, rows: [], count: 0, totals: {} }],
+        total: 0, pages: 1, page, perPage,
+        note: 'No customer matches those filters.',
+      });
+    }
+    aggBase.customerId = matchedIds.length === 1 ? matchedIds[0] : { $in: matchedIds.map((v) => oid(v) || v) };
+  }
 
   const dateMatch = dateRange(sp, 'date');
-  const billMatch = { ...aggBase, ...dateMatch };
-  const returnMatch = { ...aggBase, ...dateMatch };
+  const billNoMatch = billNo ? { invoiceNo: { $regex: escapeRegex(billNo), $options: 'i' } } : {};
+  const billMatch = { ...aggBase, ...dateMatch, ...billNoMatch };
+  const returnMatch = { ...aggBase, ...dateMatch, ...billNoMatch };
 
   const documentStages = [
     {
@@ -108,7 +160,17 @@ export async function GET(req) {
     },
   ];
 
-  const skip = (page - 1) * perPage;
+  const exporting = sp.get('export') === '1';
+  const EXPORT_CAP = 20000;
+  const skip = exporting ? 0 : (page - 1) * perPage;
+  const detailLimit = exporting ? EXPORT_CAP : perPage;
+  const dueStage = balanceStatus === 'due'
+    ? [{ $match: { due: { $gt: 0 } } }]
+    : balanceStatus === 'settled'
+      ? [{ $match: { due: 0 } }]
+      : balanceStatus === 'credit'
+        ? [{ $match: { due: { $lt: 0 } } }]
+        : [];
 
   const [summaryRaw, detailRaw] = await Promise.all([
     PosInvoice.aggregate([
@@ -133,6 +195,7 @@ export async function GET(req) {
           documents: { $sum: 1 },
         },
       },
+      ...dueStage,
       { $sort: { due: -1, _id: 1 } },
     ]).allowDiskUse(true),
 
@@ -140,9 +203,10 @@ export async function GET(req) {
       ? PosInvoice.aggregate([
         { $match: billMatch },
         ...documentStages,
+        ...dueStage,
         { $sort: { date: -1, _id: -1 } },
         { $skip: skip },
-        { $limit: perPage },
+        { $limit: detailLimit },
       ]).allowDiskUse(true)
       : Promise.resolve([]),
   ]);
@@ -231,7 +295,7 @@ export async function GET(req) {
   }
 
   /* --------------------------------------------------------- summary --- */
-  const pageRows = summary.slice(skip, skip + perPage);
+  const pageRows = exporting ? summary.slice(0, EXPORT_CAP) : summary.slice(skip, skip + perPage);
   const byId = await nameIn(pageRows.map((r) => r.customerId));
 
   return json({

@@ -6379,34 +6379,52 @@ export async function GET(req) {
     }
   }
   if (entry.parentField && entry.parentParam) {
-    const parentId = sp.get(entry.parentParam);
-    if (parentId) {
-      if (!isValidObjectId(parentId)) return json({ error: 'Invalid parent selection' }, 400);
-      filter[entry.parentField] = parentId;
+    const rawParent = String(sp.get(entry.parentParam) || '').trim();
+    if (rawParent) {
+      const parentIds = rawParent.split(',').map((v) => v.trim()).filter(Boolean);
+      if (parentIds.some((id) => !isValidObjectId(id))) {
+        return json({ error: 'Invalid parent selection' }, 400);
+      }
+      filter[entry.parentField] = parentIds.length === 1 ? parentIds[0] : { $in: parentIds };
     }
   }
-  /* a picker narrowed to one CITY - see cityFields on the supplier ref.
+  /* a picker narrowed to one CITY or CITY GROUP - see cityFields on the supplier ref.
      Case-insensitive and tolerant of stray spaces, because the city on a
      contact was typed by hand. */
 
-
-      if (entry.parentGroupParam) {
-    const parentGroupId = sp.get(entry.parentGroupParam);
-    if (parentGroupId) {
-      if (!isValidObjectId(parentGroupId)) return json({ error: 'Invalid parent selection' }, 400);
+  if (entry.parentGroupParam) {
+    const rawParentGroup = String(sp.get(entry.parentGroupParam) || '').trim();
+    if (rawParentGroup) {
+      const parentGroupIds = rawParentGroup.split(',').map((v) => v.trim()).filter(Boolean);
+      if (parentGroupIds.some((id) => !isValidObjectId(id))) {
+        return json({ error: 'Invalid parent selection' }, 400);
+      }
       const ProductGroup = (await import('@/models/ProductGroup')).default;
-      const childFilter = { parentId: parentGroupId };
+      const childFilter = { parentId: { $in: parentGroupIds } };
       if (filter.businessId) childFilter.businessId = filter.businessId;
       const childIds = await ProductGroup.distinct('_id', childFilter);
-      filter.subGroupId = { $in: [parentGroupId, ...childIds] };
+      filter.subGroupId = { $in: [...parentGroupIds, ...childIds] };
     }
   }
 
   if (entry.cityFields) {
     const city = (sp.get('city') || '').trim();
+    const cityGroupIds = String(sp.get('cityGroupId') || '')
+      .split(',')
+      .map((v) => v.trim())
+      .filter((v) => isValidObjectId(v));
     if (city) {
       const rx = { $regex: '^\\s*' + escapeRegex(city) + '\\s*$', $options: 'i' };
       (filter.$and ||= []).push({ $or: entry.cityFields.map((f) => ({ [f]: rx })) });
+    } else if (cityGroupIds.length) {
+      const CityGroup = (await import('@/models/CityGroup')).default;
+      const groups = await CityGroup.find({ _id: { $in: cityGroupIds } }).select('cities').lean();
+      const cities = [...new Set(groups.flatMap((g) => (Array.isArray(g.cities) ? g.cities : [])).map((c) => String(c || '').trim()).filter(Boolean))];
+      if (!cities.length) {
+        return json({ options: [] });
+      }
+      const rxs = cities.map((c) => new RegExp('^\\s*' + escapeRegex(c) + '\\s*$', 'i'));
+      (filter.$and ||= []).push({ $or: entry.cityFields.map((f) => ({ [f]: { $in: rxs } })) });
     }
   }
   /* An agent is related to a city through the suppliers assigned to that

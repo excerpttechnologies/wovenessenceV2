@@ -8,6 +8,7 @@ import { Supplier } from '@/lib/contacts';
 import {
   json, num, r2, requireReportScope, scopeFilter, dateRange, pageOf,
 } from '@/lib/reports';
+import { supplierKeysForFilters } from '@/lib/stockPosition';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 
 /* /api/reports/supplier-outstanding - read-only.
@@ -87,21 +88,50 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  if (!sp.get('fromDate') || !sp.get('toDate')) {
+  const from = s(sp.get('fromDate'));
+  const to = s(sp.get('toDate'));
+  if (!from || !to) {
     return json({ error: 'Date From and Date To are required.' }, 422);
   }
+  if (Number.isNaN(new Date(from).getTime()) || Number.isNaN(new Date(to).getTime())) {
+    return json({ error: 'Enter valid From and To dates.' }, 422);
+  }
+  if (new Date(from) > new Date(to)) {
+    return json({ error: 'Date From cannot be after Date To.' }, 422);
+  }
 
+  const many = (key) => String(sp.get(key) || '').split(',').map((v) => v.trim()).filter(Boolean);
   const base = scopeFilter(scope);
-  const supplierId = sp.get('supplierId');
+  const supplierPicks = many('supplierId');
+  const city = s(sp.get('city'));
+  const cityGroupIds = many('cityGroupId');
 
   /* CAST: an aggregate does not go through the schema, so a string id would
      compare against an ObjectId and match nothing */
   const aggBase = {};
-  const sup = supplierId && isValidObjectId(supplierId) ? oid(supplierId) : null;
   if (scope.businessFilter) aggBase.businessId = scope.businessFilter;
   if (scope.locationFilter) aggBase.locationId = scope.locationFilter;
   if (base.finYear) aggBase.finYear = base.finYear;
-  if (sup) aggBase.supplierId = sup;
+
+  if (supplierPicks.length || city || cityGroupIds.length) {
+    const keys = await supplierKeysForFilters({
+      businessId: scope.businessId,
+      supplierPicks,
+      city,
+      cityGroupIds,
+      agentPicks: [],
+    });
+    const matchedIds = (keys || []).filter((k) => isValidObjectId(k)).map((k) => oid(k)).filter(Boolean);
+    if (!matchedIds.length) {
+      return json({
+        tiles: { totalSuppliers: 0, outstandingPi: 0, outstandingDn: 0, grandTotalDue: 0 },
+        sections: [{ key: tab, rows: [], count: 0, totals: {} }],
+        total: 0, pages: 1, page, perPage,
+        note: 'No supplier matches those filters.',
+      });
+    }
+    aggBase.supplierId = matchedIds.length === 1 ? matchedIds[0] : { $in: matchedIds };
+  }
 
   const grcMatch = {
     ...aggBase,
@@ -160,7 +190,10 @@ export async function GET(req) {
     },
   ];
 
-  const skip = (page - 1) * perPage;
+  const exporting = sp.get('export') === '1';
+  const EXPORT_CAP = 20000;
+  const skip = exporting ? 0 : (page - 1) * perPage;
+  const detailLimit = exporting ? EXPORT_CAP : perPage;
 
   const [summaryRaw, detailRaw] = await Promise.all([
     Grc.aggregate([
@@ -196,7 +229,7 @@ export async function GET(req) {
         ...documentStages,
         { $sort: { date: -1, _id: -1 } },
         { $skip: skip },
-        { $limit: perPage },
+        { $limit: detailLimit },
       ]).allowDiskUse(true)
       : Promise.resolve([]),
   ]);
@@ -285,7 +318,7 @@ export async function GET(req) {
   }
 
   /* --------------------------------------------------------- summary --- */
-  const pageRows = summary.slice(skip, skip + perPage);
+  const pageRows = exporting ? summary.slice(0, EXPORT_CAP) : summary.slice(skip, skip + perPage);
   const byId = await nameIn(pageRows.map((r) => r.supplierId));
 
   return json({

@@ -3,6 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LuCircleX, LuLoaderCircle, LuSearch, LuUserRound } from 'react-icons/lu';
 import { useScope } from '@/components/ScopeContext';
+import { useOptions } from '@/components/useOptions';
+import Icon from '@/components/Icon';
+import { download, printTable, toCsv, XLSX_MIME } from '@/lib/format';
+import * as XLSX from 'xlsx';
 
 const PAGE_SIZE = 15;
 const amount = (value) => new Intl.NumberFormat('en-IN', {
@@ -44,13 +48,42 @@ function DetailTable({ rows, empty }) {
 }
 
 export default function CustomerReportPage() {
-  const { business, location, finYear, businessReady, locationReady } = useScope();
-  const scopeQuery = useMemo(() => new URLSearchParams({
-    business: business || '',
+  const { business, location, finYear, businessReady, locationReady, isLocationLocked } = useScope();
+  const locationOptions = useOptions('companylocations');
+  const [filtersVisible, setFiltersVisible] = useState(true);
+  const [filterLocation, setFilterLocation] = useState(() => location || '');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [billNo, setBillNo] = useState('');
+  const [itemSearch, setItemSearch] = useState('');
+  const [appliedFilters, setAppliedFilters] = useState(() => ({
     location: location || '',
-    finYear: finYear || '',
-  }).toString(), [business, location, finYear]);
-  const scopeKey = `${business}|${location}|${finYear}`;
+    fromDate: '',
+    toDate: '',
+    billNo: '',
+    itemSearch: '',
+  }));
+  const [exporting, setExporting] = useState('');
+
+  useEffect(() => {
+    setFilterLocation(location || '');
+    setAppliedFilters((cur) => ({ ...cur, location: location || '' }));
+  }, [location]);
+
+  const scopeQuery = useMemo(() => {
+    const p = new URLSearchParams({
+      business: business || '',
+      location: appliedFilters.location || '',
+      finYear: finYear || '',
+    });
+    if (appliedFilters.fromDate) p.set('fromDate', appliedFilters.fromDate);
+    if (appliedFilters.toDate) p.set('toDate', appliedFilters.toDate);
+    if (appliedFilters.billNo.trim()) p.set('billNo', appliedFilters.billNo.trim());
+    if (appliedFilters.itemSearch.trim()) p.set('itemSearch', appliedFilters.itemSearch.trim());
+    return p.toString();
+  }, [business, appliedFilters, finYear]);
+
+  const scopeKey = `${business}|${finYear}|${appliedFilters.location}|${appliedFilters.fromDate}|${appliedFilters.toDate}|${appliedFilters.billNo}|${appliedFilters.itemSearch}`;
 
   const [query, setQuery] = useState('');
   const [options, setOptions] = useState([]);
@@ -199,10 +232,48 @@ export default function CustomerReportPage() {
       inputRef.current?.focus();
       return;
     }
+    if (fromDate && toDate && new Date(fromDate) > new Date(toDate)) {
+      setValidation('Date From cannot be after Date To.');
+      return;
+    }
+    const nextApplied = {
+      location: filterLocation || '',
+      fromDate,
+      toDate,
+      billNo: billNo.trim(),
+      itemSearch: itemSearch.trim(),
+    };
+    const nextQuery = new URLSearchParams({
+      business: business || '',
+      location: nextApplied.location,
+      finYear: finYear || '',
+    });
+    if (nextApplied.fromDate) nextQuery.set('fromDate', nextApplied.fromDate);
+    if (nextApplied.toDate) nextQuery.set('toDate', nextApplied.toDate);
+    if (nextApplied.billNo) nextQuery.set('billNo', nextApplied.billNo);
+    if (nextApplied.itemSearch) nextQuery.set('itemSearch', nextApplied.itemSearch);
+
     setValidation('');
+    setAppliedFilters(nextApplied);
     setHasSearched(true);
     setPages((current) => ({ ...current, [activeTab]: 1 }));
-    loadTab(activeTab, 1, selected.id);
+
+    const nextScopeKey = `${business}|${finYear}|${nextApplied.location}|${nextApplied.fromDate}|${nextApplied.toDate}|${nextApplied.billNo}|${nextApplied.itemSearch}`;
+    const key = `${nextScopeKey}:${selected.id}:${activeTab}:1`;
+    const requestId = ++reportRequestId.current;
+    setLoading(true);
+    setError('');
+    const endpoint = activeTab === 'bills' ? 'bills' : 'items';
+    request(`/api/reports/customer-report/${endpoint}?${nextQuery.toString()}&customerId=${encodeURIComponent(selected.id)}&page=1&pageSize=${PAGE_SIZE}`)
+      .then((result) => {
+        setCache((current) => ({ ...current, [key]: result }));
+      })
+      .catch((loadError) => {
+        if (requestId === reportRequestId.current) setError(loadError.message || 'Unable to load the report.');
+      })
+      .finally(() => {
+        if (requestId === reportRequestId.current) setLoading(false);
+      });
   };
 
   const changeTab = (tab) => {
@@ -227,6 +298,12 @@ export default function CustomerReportPage() {
     setOptions([]);
     setSelected(null);
     setSummary(null);
+    setFilterLocation(location || '');
+    setFromDate('');
+    setToDate('');
+    setBillNo('');
+    setItemSearch('');
+    setAppliedFilters({ location: location || '', fromDate: '', toDate: '', billNo: '', itemSearch: '' });
     setValidation('');
     setSearchError('');
     setError('');
@@ -238,6 +315,45 @@ export default function CustomerReportPage() {
     setCache({});
     setHasSearched(false);
   };
+
+  async function runExport(kind) {
+    if (!selected || !hasSearched || exporting) return;
+    const win = kind === 'print' ? window.open('', '_blank') : null;
+    if (kind === 'print' && !win) {
+      setError('Allow pop-ups for this site and press Print again.');
+      return;
+    }
+    if (win) { win.document.write('<p style="font-family:Arial;padding:20px">Preparing print...</p>'); win.document.close(); }
+    setExporting(kind);
+    try {
+      const endpoint = activeTab === 'bills' ? 'bills' : 'items';
+      const result = await request(
+        `/api/reports/customer-report/${endpoint}?${scopeQuery}&customerId=${encodeURIComponent(selected.id)}&page=1&pageSize=50&export=1`
+      );
+      const exportRows = result.records || [];
+      const headers = activeTab === 'bills'
+        ? ['Location', 'Inv No', 'Date', 'Bill Value', 'Taxable Value', 'Tax']
+        : ['Location', 'Inv No', 'Date', 'Item Code', 'Item Name', 'Qty', 'Rate', 'Taxable Value', 'Tax', 'Amount'];
+      const matrix = exportRows.map((row) => activeTab === 'bills'
+        ? [row.location || '', row.invNo || '', dateText(row.date), amount(row.billValue), amount(row.taxableValue), amount(row.tax)]
+        : [row.location || '', row.invNo || '', dateText(row.date), row.itemCode || '', row.itemName || '', amount(row.qty), amount(row.rate), amount(row.taxableValue), amount(row.tax), amount(row.amount)]);
+      if (kind === 'csv') {
+        download(`customer-report-${activeTab}.csv`, toCsv(headers, matrix), 'text/csv');
+      } else if (kind === 'xls') {
+        const wb = XLSX.utils.book_new();
+        const ws = XLSX.utils.aoa_to_sheet([headers, ...matrix]);
+        XLSX.utils.book_append_sheet(wb, ws, activeTab === 'bills' ? 'Bills' : 'Items');
+        download(`customer-report-${activeTab}.xlsx`, XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), XLSX_MIME);
+      } else {
+        printTable(`Customer Report (${activeTab === 'bills' ? 'Bill Wise' : 'Item Wise'})`, headers, matrix, win);
+      }
+    } catch (e) {
+      if (win) win.close();
+      setError(e.message || 'Unable to export customer report.');
+    } finally {
+      setExporting('');
+    }
+  }
 
   const handleKeyDown = (event) => {
     if (event.key === 'ArrowDown') {
@@ -278,11 +394,26 @@ export default function CustomerReportPage() {
     <main className="space-y-4 p-4 md:p-6">
       <h1 className="text-xl font-semibold text-slate-800">Customer Report</h1>
 
-      <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="flex flex-col gap-3 md:flex-row md:items-start">
-          <div className="relative min-w-0 flex-1">
+      <section className="rounded-lg border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <span className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800">
+            <Icon name="filter" size={15} /> Report Filters
+          </span>
+          <button
+            type="button"
+            onClick={() => setFiltersVisible((v) => !v)}
+            className="btn btn-sm"
+          >
+            <Icon name={filtersVisible ? 'chevU' : 'chevD'} size={13} />
+            {filtersVisible ? 'Hide Filters' : 'Show Filters'}
+          </button>
+        </div>
+        {filtersVisible && (
+        <div className="p-4">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="relative min-w-0">
             <label htmlFor="customer-search" className="mb-1.5 block text-sm font-medium text-slate-700">
-              <span className="inline-flex items-center gap-2"><LuUserRound size={16} /> Select Customer</span>
+              <span className="inline-flex items-center gap-1.5"><LuUserRound size={15} /> Select Customer <span className="text-red-600">*</span></span>
             </label>
             <input
               ref={inputRef}
@@ -341,9 +472,72 @@ export default function CustomerReportPage() {
                 ))}
               </div>
             )}
-            {validation && <p role="alert" className="mt-1.5 text-xs text-red-600">{validation}</p>}
           </div>
-          <div className="flex gap-2 pt-0 md:pt-[26px]">
+
+          <div>
+            <label htmlFor="customer-location" className="mb-1.5 block text-sm font-medium text-slate-700">Business Location</label>
+            <select
+              id="customer-location"
+              value={filterLocation}
+              disabled={isLocationLocked}
+              onChange={(e) => setFilterLocation(e.target.value)}
+              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-100"
+            >
+              <option value="">All Locations</option>
+              {(locationOptions.options || []).map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="customer-from" className="mb-1.5 block text-sm font-medium text-slate-700">Date From</label>
+              <input
+                id="customer-from"
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="h-10 w-full rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+            <div>
+              <label htmlFor="customer-to" className="mb-1.5 block text-sm font-medium text-slate-700">Date To</label>
+              <input
+                id="customer-to"
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="h-10 w-full rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="customer-billno" className="mb-1.5 block text-sm font-medium text-slate-700">Bill Number</label>
+            <input
+              id="customer-billno"
+              type="text"
+              value={billNo}
+              placeholder="Invoice No"
+              onChange={(e) => setBillNo(e.target.value)}
+              className="h-10 w-full rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="customer-item" className="mb-1.5 block text-sm font-medium text-slate-700">Item Code / Name</label>
+            <input
+              id="customer-item"
+              type="text"
+              value={itemSearch}
+              placeholder="Code or item name"
+              onChange={(e) => setItemSearch(e.target.value)}
+              className="h-10 w-full rounded-md border border-slate-300 px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
+
+          <div className="flex items-end justify-end gap-2">
             <button type="button" onClick={runSearch} className="inline-flex h-10 items-center gap-2 rounded-md bg-slate-600 px-4 text-sm font-medium text-white hover:bg-slate-700">
               <LuSearch size={16} /> Search
             </button>
@@ -352,6 +546,9 @@ export default function CustomerReportPage() {
             </button>
           </div>
         </div>
+        {validation && <p role="alert" className="mt-2 text-xs text-red-600">{validation}</p>}
+        </div>
+        )}
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
@@ -382,9 +579,18 @@ export default function CustomerReportPage() {
           ))}
         </div>
         <div className="p-4">
-          <div className="mb-3 flex min-h-6 items-center justify-between">
+          <div className="mb-3 flex min-h-6 flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-medium text-slate-700">Total Records: {data?.totalRecords ?? 0}</p>
-            {loading && <span className="inline-flex items-center gap-2 text-xs text-slate-500"><LuLoaderCircle className="animate-spin" size={15} /> Loading</span>}
+            <div className="flex flex-wrap items-center gap-2">
+              {loading && <span className="inline-flex items-center gap-2 text-xs text-slate-500"><LuLoaderCircle className="animate-spin" size={15} /> Loading</span>}
+              {hasSearched && (
+                <>
+                  <button type="button" className="btn" onClick={() => runExport('csv')} disabled={Boolean(exporting)}>Export CSV</button>
+                  <button type="button" className="btn" onClick={() => runExport('xls')} disabled={Boolean(exporting)}>Export to Excel</button>
+                  <button type="button" className="btn" onClick={() => runExport('print')} disabled={Boolean(exporting)}>Print</button>
+                </>
+              )}
+            </div>
           </div>
           {error && <p role="alert" className="mb-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
           {!hasSearched && !loading && (

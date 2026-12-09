@@ -15,11 +15,19 @@
    The summary shows customer activity whether due or fully settled; the
    Detailed tab lists the bills behind those totals. */
 
+export const BALANCE_STATUS_OPTS = [
+  { v: 'due', l: 'Due Only (> 0)' },
+  { v: 'settled', l: 'Settled (= 0)' },
+  { v: 'credit', l: 'Credit Balance (< 0)' },
+];
+
 export const REPORT = {
   slug: 'customer-outstanding',
   title: 'Customer Outstanding Report',
   subtitle: 'What each customer still owes on their till bills.',
   filterTitle: 'Customer-wise Summary',
+  filterLayout: 'grid',
+  exportAll: true,
   countLabel: 'Total Customers',
   tabsPosition: 'top',
   perPage: 15,
@@ -29,9 +37,13 @@ export const REPORT = {
 
   filters: [
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
-    { k: 'customerId', label: 'Customer', type: 'ref', ref: 'customer', all: 'All Customers' },
     { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
+    { k: 'customerId', label: 'Customer', type: 'ref', ref: 'customer', multi: true, all: 'All Customers' },
+    { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },
+    { k: 'city', label: 'City', type: 'city', dependsOn: 'cityGroupId', dependsParam: 'cityGroupId', placeholder: 'Type city' },
+    { k: 'billNo', label: 'Bill No', type: 'text', placeholder: 'Invoice / Return No' },
+    { k: 'balanceStatus', label: 'Balance Status', type: 'select', opts: BALANCE_STATUS_OPTS, all: 'All Balances' },
   ],
 
   tiles: [

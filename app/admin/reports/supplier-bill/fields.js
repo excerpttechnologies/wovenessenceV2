@@ -17,9 +17,18 @@
    sold, or out on a transfer. It is derived (purchase - return - close), so
    it does not depend on the Sell screens capturing line quantities. */
 
+export const COLUMN_VIEW_OPTS = [
+  { v: 'all', l: 'All Columns' },
+  { v: 'financial', l: 'Financial / Bill Summary' },
+  { v: 'stock', l: 'Stock Movement Summary' },
+];
+
 export const REPORT = {
   slug: 'supplier-bill',
   title: 'Supplier Bill Report',
+  filterTitle: 'Report Filters',
+  filterLayout: 'grid',
+  exportAll: true,
   perPage: 15,
 
   filters: [
@@ -27,11 +36,19 @@ export const REPORT = {
     { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
     { k: 'supplierId', label: 'Supplier', type: 'ref', ref: 'supplier', multi: true, all: 'Select Supplier' },
-    { k: 'billNo', label: 'Bill No', type: 'text', placeholder: 'GRC number' },
-    { k: 'purchaseGroupId', label: 'Purchase Group', type: 'ref', ref: 'purchasegroup', all: 'Select...' },
+    { k: 'billNo', label: 'Bill No', type: 'text', placeholder: 'GRC / Vendor Bill No' },
+    { k: 'purchaseGroupId', label: 'Purchase Group', type: 'ref', ref: 'purchasegroup', all: 'All Purchase Groups' },
     { k: 'agentId', label: 'Agent', type: 'ref', ref: 'agent', multi: true, all: 'Type to search' },
-    { k: 'city', label: 'City', type: 'text', placeholder: 'Select City' },
     { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },
+    {
+      k: 'city',
+      label: 'City',
+      type: 'city',
+      dependsOn: 'cityGroupId',
+      dependsParam: 'cityGroupId',
+      placeholder: 'Select City',
+    },
+    { k: 'columnView', label: 'Column View', type: 'select', opts: COLUMN_VIEW_OPTS, all: 'All Columns', def: 'all' },
   ],
 
   sections: [{
@@ -41,13 +58,14 @@ export const REPORT = {
       { k: 'location', t: 'Location' },
       { k: 'supplier', t: 'Supplier' },
       { k: 'grcNo', t: 'GRC No' },
+      { k: 'vendorDocNo', t: 'Vendor Bill No', views: ['all', 'financial'] },
       { k: 'date', t: 'Date', f: 'date' },
-      { k: 'billValue', t: 'Bill Value', f: 'amount', total: true },
-      { k: 'purchaseQty', t: 'Purchase Qty', f: 'amount', total: true },
-      { k: 'returnQty', t: 'Return Qty', f: 'amount', total: true },
-      { k: 'saleQty', t: 'Sold / Out Qty', f: 'amount', total: true },
-      { k: 'closeQty', t: 'Close Qty', f: 'amount', total: true },
-      { k: 'closeBal', t: 'Close Bal', f: 'amount', total: true },
+      { k: 'billValue', t: 'Bill Value', f: 'amount', total: true, views: ['all', 'financial'] },
+      { k: 'purchaseQty', t: 'Purchase Qty', f: 'amount', total: true, views: ['all', 'stock'] },
+      { k: 'returnQty', t: 'Return Qty', f: 'amount', total: true, views: ['all', 'stock'] },
+      { k: 'saleQty', t: 'Sold / Out Qty', f: 'amount', total: true, views: ['all', 'stock'] },
+      { k: 'closeQty', t: 'Close Qty', f: 'amount', total: true, views: ['all', 'stock'] },
+      { k: 'closeBal', t: 'Close Bal', f: 'amount', total: true, views: ['all', 'financial'] },
     ],
   }],
 };

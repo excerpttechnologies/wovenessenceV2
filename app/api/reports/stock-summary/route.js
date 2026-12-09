@@ -136,6 +136,7 @@ export const GET = handler(async (req) => {
   const filtersGroup = sp.get('group') || '';
   const filtersSubGroup = sp.get('subGroup') || '';
   const filtersStockType = sp.get('stockType') || '';
+  const itemTerm = String(sp.get('itemSearch') || '').trim().toLowerCase();
   const tab = ['subgroup', 'item'].includes(sp.get('tab')) ? sp.get('tab') : 'group';
   const eligible = historicalCandidates.filter((label) => {
     const locationId = movementByBarcode.get(String(label._id))?.locationId
@@ -147,6 +148,11 @@ export const GET = handler(async (req) => {
     if (filtersGroup && String(group?._id || '') !== filtersGroup) return false;
     if (filtersSubGroup && (!subGroup?.parentId || String(subGroup._id) !== filtersSubGroup)) return false;
     if (filtersStockType && String(label.goodsType || '') !== filtersStockType) return false;
+    if (itemTerm) {
+      const code = String(item?.itemCode || label.itemCode || '').toLowerCase();
+      const name = String(item?.name || label.itemName || '').toLowerCase();
+      if (!code.includes(itemTerm) && !name.includes(itemTerm)) return false;
+    }
     return true;
   });
 

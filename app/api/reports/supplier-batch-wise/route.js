@@ -1,11 +1,11 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import Grc from '@/models/Grc';
-import Item from '@/models/Item';
 import { requireSession } from '@/lib/session';
 import { json, requireReportScope, pageOf } from '@/lib/reports';
 import {
   stockPosition, stockTotals, supplierKeysForFilters, loadSupplierMap,
+  itemCodePatternsForFilters, filterStockRowsByQuantityType,
 } from '@/lib/stockPosition';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { escapeRegex } from '@/lib/validate';
@@ -115,26 +115,22 @@ export async function GET(req) {
     });
   }
 
-  /* ITEM filters. The picker sends Item ids; a stock row carries the item's
-     code (or, on imported rows, its name), so the picks are resolved to both
-     spellings first - the same two-keyed handling Master Stock Report uses. */
-  const patterns = [];
-  const itemPicks = many(sp, 'itemId').filter((v) => isValidObjectId(v));
-  if (itemPicks.length) {
-    const items = await Item.find({ _id: { $in: itemPicks } }).select('itemCode name').lean();
-    const keys = [...new Set(items.flatMap((i) => [s(i.itemCode), s(i.name)]).filter(Boolean))];
-    if (!keys.length) {
-      return json({
-        tiles: { totalItemCodes: 0, openingQty: 0, purchaseQty: 0, soldQty: 0, closingQty: 0, closingValue: 0 },
-        sections: [{ key: 'items', rows: [], count: 0, totals: {} }],
-        total: 0, pages: 1, page, perPage,
-        note: 'No item matches that choice on this bill.',
-      });
-    }
-    keys.forEach((k) => patterns.push(new RegExp('^\\s*' + escapeRegex(k) + '\\s*$', 'i')));
+  /* ITEM / GROUP / SUB-GROUP filters */
+  const itemFilter = await itemCodePatternsForFilters({
+    businessId: scope.businessId,
+    groupIds: many(sp, 'groupId'),
+    subGroupIds: many(sp, 'subGroupId'),
+    itemIds: many(sp, 'itemId'),
+    itemSearch: many(sp, 'itemSearch').join(','),
+  });
+  if (itemFilter.empty) {
+    return json({
+      tiles: { totalItemCodes: 0, openingQty: 0, purchaseQty: 0, soldQty: 0, closingQty: 0, closingValue: 0 },
+      sections: [{ key: 'items', rows: [], count: 0, totals: {} }],
+      total: 0, pages: 1, page, perPage,
+      note: 'No item matches that choice on this bill.',
+    });
   }
-  /* item code typed: partial match, so "TS" finds TS001 and TS0012 */
-  many(sp, 'itemSearch').forEach((v) => patterns.push(new RegExp(escapeRegex(v), 'i')));
 
   const { rows, coverage } = await stockPosition({
     businessId: scope.businessId,
@@ -145,13 +141,13 @@ export async function GET(req) {
     to,
     supplierKeys,
     grcNos,
-    itemCodePatterns: patterns.length ? patterns : null,
+    itemCodePatterns: itemFilter.patterns,
     groupBy: 'item',
   });
 
   const vendors = await loadSupplierMap(rows.map((r) => r.supplierKey), scope.businessId);
 
-  const shaped = rows.map((r) => {
+  const shapedAll = rows.map((r) => {
     const vendor = vendors.get(r.supplierKey) || null;
     return {
       ...r,
@@ -164,6 +160,8 @@ export async function GET(req) {
     || String(a.itemCode).localeCompare(String(b.itemCode), undefined, { numeric: true })
     || String(a.batchNo).localeCompare(String(b.batchNo))
   ));
+
+  const shaped = filterStockRowsByQuantityType(shapedAll, sp.get('quantityType'));
 
   const totals = stockTotals(shaped);
   const tiles = {

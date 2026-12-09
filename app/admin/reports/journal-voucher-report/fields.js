@@ -44,6 +44,7 @@ export const REPORT = {
         { v: 'credit', l: 'Credit Only' },
       ],
     },
+    { k: 'referenceNo', label: 'Voucher / Ref No', type: 'text', placeholder: 'Voucher or Ref No' },
   ],
   tabs: [
     {

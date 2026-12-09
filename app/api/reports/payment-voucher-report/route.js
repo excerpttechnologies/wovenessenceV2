@@ -3,6 +3,7 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import Voucher from '@/models/Voucher';
+import { escapeRegex } from '@/lib/validate';
 import {
   json, num, r2, requireReportScope, scopeFilter, dateRange, pageOf, paged,
   ledgerBuckets, bucketFor,
@@ -49,6 +50,8 @@ export async function GET(req) {
 
   const ledgerId = sp.get('ledgerId');
   if (ledgerId && isValidObjectId(ledgerId)) filter.partyLedgerId = ledgerId;
+  const voucherNo = String(sp.get('voucherNo') || '').trim();
+  if (voucherNo) filter.voucherNo = { $regex: escapeRegex(voucherNo), $options: 'i' };
 
   const vouchers = await Voucher.find(filter)
     .sort({ voucherDate: -1, voucherNo: -1 })

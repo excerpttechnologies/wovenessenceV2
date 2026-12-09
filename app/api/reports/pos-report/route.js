@@ -213,6 +213,7 @@ import PosInvoice from '@/models/PosInvoice';
 import CompanyLocation from '@/models/CompanyLocation';
 import SalesPerson from '@/models/SalesPerson';
 import { Customer } from '@/lib/contacts';
+import { escapeRegex } from '@/lib/validate';
 import {
   json, num, r2, requireReportScope, scopeFilter, dateRange, pageOf, paged,
   linesOf, lineItemCode, lineItemName, lineQty,
@@ -310,6 +311,9 @@ export async function GET(req) {
   if (!sp.get('fromDate') || !sp.get('toDate')) {
     return json({ error: 'Date From and Date To are required.' }, 422);
   }
+  if (new Date(sp.get('fromDate')) > new Date(sp.get('toDate'))) {
+    return json({ error: 'Date From cannot be after Date To.' }, 422);
+  }
 
   const invoiceScope = scopeFilter(scope);
   if (scope.access?.unrestricted && !sp.get('locationId')) {
@@ -322,13 +326,33 @@ export async function GET(req) {
   const locationId = sp.get('locationId');
   if (locationId && isValidObjectId(locationId)) filter.locationId = locationId;
 
-  const bills = await PosInvoice.find(filter).sort({ date: -1 }).limit(5000).lean();
+  const custIdsIn = String(sp.get('customerId') || '').split(',').map((v) => v.trim()).filter((v) => isValidObjectId(v));
+  if (custIdsIn.length) filter.customerId = custIdsIn.length === 1 ? custIdsIn[0] : { $in: custIdsIn };
+
+  const billNo = String(sp.get('billNo') || '').trim();
+  if (billNo) filter.invoiceNo = { $regex: escapeRegex(billNo), $options: 'i' };
+
+  const paymentStatus = String(sp.get('paymentStatus') || '').trim().toLowerCase();
+  if (paymentStatus) filter.paymentStatus = { $regex: '^' + escapeRegex(paymentStatus) + '$', $options: 'i' };
+
+  const salesChannel = String(sp.get('salesChannel') || '').trim();
+  if (salesChannel) filter.salesChannel = { $regex: '^' + escapeRegex(salesChannel) + '$', $options: 'i' };
+
+  const bills = await PosInvoice.find(filter).sort({ date: -1 }).limit(10000).lean();
   const wantedPerson = sp.get('salesPersonId');
   const personId = wantedPerson && isValidObjectId(wantedPerson) ? wantedPerson : '';
-  const linesFor = (bill) => linesOf(bill).filter((line) => (
-    !personId || String(line.salesPerson || '') === personId
-  ));
-  const kept = bills.filter((bill) => !personId || linesFor(bill).length > 0);
+  const itemTerm = String(sp.get('itemSearch') || '').trim().toLowerCase();
+  const linesFor = (bill) => linesOf(bill).filter((line) => {
+    if (personId && String(line.salesPerson || '') !== personId) return false;
+    if (itemTerm) {
+      const code = lineItemCode(line).toLowerCase();
+      const name = lineItemName(line).toLowerCase();
+      if (!code.includes(itemTerm) && !name.includes(itemTerm)) return false;
+    }
+    return true;
+  });
+  const kept = bills.filter((bill) => (!personId && !itemTerm) || linesFor(bill).length > 0);
+  const filterLinesActive = Boolean(personId || itemTerm);
 
   const locIds = [...new Set(kept.map((b) => b.locationId).filter(Boolean).map(String))];
   const custIds = [...new Set(kept.map((b) => b.customerId).filter(Boolean).map(String))];
@@ -354,11 +378,11 @@ export async function GET(req) {
 
   const billwiseRows = kept.map((b) => {
     const lines = linesFor(b);
-    const t = r2(!personId && num(b.taxableValue)
+    const t = r2(!filterLinesActive && num(b.taxableValue)
       ? num(b.taxableValue)
       : lines.reduce((a, l) => a + lineTaxable(l), 0));
-    const d = personId ? r2(lines.reduce((a, l) => a + lineDiscount(l), 0)) : discountOf(b, lines);
-    const n = personId ? r2(lines.reduce((a, l) => a + lineAmount(l), 0)) : r2(b.totalAmount);
+    const d = filterLinesActive ? r2(lines.reduce((a, l) => a + lineDiscount(l), 0)) : discountOf(b, lines);
+    const n = filterLinesActive ? r2(lines.reduce((a, l) => a + lineAmount(l), 0)) : r2(b.totalAmount);
     const salesPeople = [...new Set(lines.map((line) => personName.get(String(line.salesPerson || ''))).filter(Boolean))];
 
     return {
@@ -413,7 +437,8 @@ export async function GET(req) {
       };
     }));
 
-    const p = paged(rows, page, perPage);
+    const exporting = sp.get('export') === '1';
+    const p = exporting ? { rows: rows.slice(0, 20000), total: rows.length, pages: 1 } : paged(rows, page, perPage);
     const sum = (k) => r2(rows.reduce((a, r) => a + r[k], 0));
 
     return json({
@@ -434,7 +459,8 @@ export async function GET(req) {
   }
 
   /* ------------------------------------------------------- bill wise --- */
-  const p = paged(billwiseRows, page, perPage);
+  const exporting = sp.get('export') === '1';
+  const p = exporting ? { rows: billwiseRows.slice(0, 20000), total: billwiseRows.length, pages: 1 } : paged(billwiseRows, page, perPage);
   const sum = (k) => r2(billwiseRows.reduce((a, r) => a + r[k], 0));
 
   return json({

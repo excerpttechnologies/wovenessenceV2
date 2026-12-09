@@ -19,6 +19,8 @@ export const REPORT = {
   slug: 'supplier-bill-wise',
   title: 'Supplier Bill-wise Report',
   subtitle: 'Every bill of the chosen supplier, with its stock position.',
+  filterTitle: 'Report Filters',
+  exportAll: true,
   perPage: 15,
   countLabel: 'Total Bills',
   filterLayout: 'grid',
@@ -28,6 +30,9 @@ export const REPORT = {
     { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
+    { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },
+    { k: 'city', label: 'City', type: 'city', dependsOn: 'cityGroupId', dependsParam: 'cityGroupId', placeholder: 'Type city', suggest: '/api/cities' },
+    { k: 'agentId', label: 'Agent', type: 'ref', ref: 'agent', multi: true, all: 'Type to search' },
     { k: 'supplierId', label: 'Supplier', type: 'ref', ref: 'supplier', req: true, all: 'Select Supplier' },
     /* only this supplier's bill numbers - /api/options ref 'grc-number' */
     {
@@ -40,9 +45,9 @@ export const REPORT = {
       waitPlaceholder: 'Select supplier first',
       all: 'All Bills',
     },
-    { k: 'city', label: 'City', type: 'city', placeholder: 'Type city', suggest: '/api/cities' },
-    { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },
-    { k: 'agentId', label: 'Agent', type: 'ref', ref: 'agent', multi: true, all: 'Type to search' },
+    { k: 'groupId', label: 'Group', type: 'ref', ref: 'product/group-parent', all: 'All Groups' },
+    { k: 'subGroupId', label: 'Sub Group', type: 'ref', ref: 'product/group', dependsOn: 'groupId', dependsParam: 'parentId', waitPlaceholder: 'Select Group first', all: 'All Sub Groups' },
+    { k: 'itemId', label: 'Item Name', type: 'ref', ref: 'item', multi: true, optionsFrom: { groupId: 'subGroupId', parentGroupId: 'groupId' }, all: 'All Items' },
   ],
 
   tiles: [

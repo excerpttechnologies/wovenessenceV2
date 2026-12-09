@@ -4,6 +4,7 @@ import CompanyLocation from '@/models/CompanyLocation';
 import PosInvoice from '@/models/PosInvoice';
 import SalesInvoice from '@/models/SalesInvoice';
 import { resolveAuthorizedScope } from '@/lib/locationAccess';
+import { escapeRegex } from '@/lib/validate';
 
 const excludedDocument = {
   $and: [
@@ -97,12 +98,17 @@ export function reportRequest(sp, { requireCustomer = true } = {}) {
   for (const value of [fromDate, toDate].filter(Boolean)) {
     if (Number.isNaN(Date.parse(value))) return { error: 'Invalid date filter.', status: 400 };
   }
+  if (fromDate && toDate && new Date(fromDate) > new Date(toDate)) {
+    return { error: 'Date From cannot be after Date To.', status: 400 };
+  }
 
   return {
     businessId: new Types.ObjectId(business),
     customerId: customerId && isValidObjectId(customerId) ? new Types.ObjectId(customerId) : null,
     locationId: location ? new Types.ObjectId(location) : null,
     finYear,
+    billNo: String(sp.get('billNo') || '').trim(),
+    itemSearch: String(sp.get('itemSearch') || '').trim(),
     dateMatch: dateExpression(sp),
   };
 }
@@ -184,9 +190,33 @@ const posBillStage = (match) => [
 
 export function billPipeline(scope) {
   const match = invoiceMatch(scope);
+  const billNo = String(scope.billNo || '').trim();
+  const itemSearch = String(scope.itemSearch || '').trim();
+  const postFilter = {};
+  if (billNo) postFilter.invNo = { $regex: escapeRegex(billNo), $options: 'i' };
+  const itemMatchStage = itemSearch
+    ? [{
+      $match: {
+        items: {
+          $elemMatch: {
+            $or: [
+              { itemCode: { $regex: escapeRegex(itemSearch), $options: 'i' } },
+              { code: { $regex: escapeRegex(itemSearch), $options: 'i' } },
+              { 'Item Code': { $regex: escapeRegex(itemSearch), $options: 'i' } },
+              { itemName: { $regex: escapeRegex(itemSearch), $options: 'i' } },
+              { name: { $regex: escapeRegex(itemSearch), $options: 'i' } },
+              { 'Item Name': { $regex: escapeRegex(itemSearch), $options: 'i' } },
+            ],
+          },
+        },
+      },
+    }]
+    : [];
   return [
+    ...itemMatchStage,
     ...salesBillStage(match),
-    { $unionWith: { coll: PosInvoice.collection.name, pipeline: posBillStage(match) } },
+    { $unionWith: { coll: PosInvoice.collection.name, pipeline: [...itemMatchStage, ...posBillStage(match)] } },
+    ...(Object.keys(postFilter).length ? [{ $match: postFilter }] : []),
   ];
 }
 
@@ -305,9 +335,18 @@ function posItems(match) {
 
 export function itemPipeline(scope) {
   const match = invoiceMatch(scope);
+  const billNo = String(scope.billNo || '').trim();
+  const itemSearch = String(scope.itemSearch || '').trim();
+  const postFilter = {};
+  if (billNo) postFilter.invNo = { $regex: escapeRegex(billNo), $options: 'i' };
+  if (itemSearch) {
+    const rx = { $regex: escapeRegex(itemSearch), $options: 'i' };
+    postFilter.$or = [{ itemCode: rx }, { itemName: rx }];
+  }
   return [
     ...salesItems(match),
     { $unionWith: { coll: PosInvoice.collection.name, pipeline: posItems(match) } },
+    ...(Object.keys(postFilter).length ? [{ $match: postFilter }] : []),
   ];
 }
 

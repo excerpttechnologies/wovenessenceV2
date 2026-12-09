@@ -64,6 +64,7 @@ export default function StockSummaryView() {
     stockType: '',
     group: '',
     subGroup: '',
+    itemSearch: '',
   });
   const [appliedFilters, setAppliedFilters] = useState({
     location: location || '',
@@ -71,7 +72,9 @@ export default function StockSummaryView() {
     stockType: '',
     group: '',
     subGroup: '',
+    itemSearch: '',
   });
+  const [filtersVisible, setFiltersVisible] = useState(true);
   const [groupOptions, setGroupOptions] = useState([]);
   const [groupsLoading, setGroupsLoading] = useState(false);
   const [groupsError, setGroupsError] = useState('');
@@ -142,6 +145,7 @@ export default function StockSummaryView() {
       stockType: appliedFilters.stockType || '',
       group: appliedFilters.group || '',
       subGroup: appliedFilters.subGroup || '',
+      itemSearch: appliedFilters.itemSearch || '',
       tab,
       page: String(page),
       perPage: String(rowsPerPage),
@@ -180,12 +184,32 @@ export default function StockSummaryView() {
     setPage(1);
   }
 
+  function reset() {
+    const next = {
+      location: location || '',
+      asOnDate: today(),
+      stockType: '',
+      group: '',
+      subGroup: '',
+      itemSearch: '',
+    };
+    setFilters(next);
+    setAppliedFilters(next);
+    setPage(1);
+    setError('');
+  }
+
   return (
     <div className="space-y-3">
       <section className="card overflow-visible">
         <div className="card-head">
-          <span className="card-title">Stock Summary Report</span>
+          <span className="card-title"><Icon name="filter" size={15} /> Stock Summary Report Filters</span>
+          <button type="button" className="btn btn-sm" onClick={() => setFiltersVisible((v) => !v)}>
+            <Icon name={filtersVisible ? 'chevU' : 'chevD'} size={13} />
+            {filtersVisible ? 'Hide Filters' : 'Show Filters'}
+          </button>
         </div>
+        {filtersVisible && (
         <div className="card-body">
           {error && <div className="flash flash-err mb-3">{error}</div>}
           <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-2 xl:grid-cols-[1.1fr_1.1fr_1.1fr_1.1fr_1.1fr_1.1fr]">
@@ -234,11 +258,27 @@ export default function StockSummaryView() {
                   <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
             </label>
+            <label className="block text-[12px] text-ink">
+              <span className="mb-1 block">Item Code / Name</span>
+              <input
+                type="text"
+                className="f-input"
+                placeholder="Code or name"
+                value={filters.itemSearch}
+                onChange={(event) => setFilters((current) => ({ ...current, itemSearch: event.target.value }))}
+              />
+            </label>
+          </div>
+          <div className="mt-3 flex justify-end gap-2">
+            <button type="button" className="btn" onClick={reset} disabled={loading}>
+              <Icon name="refresh" size={14} /> Reset
+            </button>
             <button type="button" className="btn btn-primary justify-center" onClick={search} disabled={loading}>
               {loading ? <span className="spin" /> : <Icon name="search" size={14} />} Search
             </button>
           </div>
         </div>
+        )}
       </section>
 
       <section className="card overflow-hidden">

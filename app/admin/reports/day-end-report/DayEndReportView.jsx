@@ -240,6 +240,7 @@ export default function DayEndReportView() {
   const [location, setLocation] = useState('all');
   const [dateFrom, setDateFrom] = useState(initialFromDate);
   const [dateTo, setDateTo] = useState(() => dateInputValue(new Date()));
+  const [filtersVisible, setFiltersVisible] = useState(true);
   const [apiLocations, setApiLocations] = useState([]);
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
@@ -298,8 +299,41 @@ export default function DayEndReportView() {
 
   function search(event) {
     event.preventDefault();
+    if (dateFrom && dateTo && new Date(dateFrom) > new Date(dateTo)) {
+      setError('Date From cannot be after Date To.');
+      return;
+    }
     setPage(1);
     load(1);
+  }
+
+  function reset() {
+    const defFrom = initialFromDate();
+    const defTo = dateInputValue(new Date());
+    setLocation('all');
+    setDateFrom(defFrom);
+    setDateTo(defTo);
+    setError('');
+    setPage(1);
+    const query = new URLSearchParams({
+      finYear: finYear || '',
+      locationId: 'all',
+      dateFrom: defFrom,
+      dateTo: defTo,
+      page: '1',
+      pageSize: '15',
+    });
+    setLoading(true);
+    fetch(`/api/reports/day-end-report?${query.toString()}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data) => {
+        setRows(data.rows || []);
+        setTotal(Number(data.total) || 0);
+        setPage(1);
+        setPages(Math.max(1, Number(data.pages) || 1));
+      })
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }
 
   function openDetails(row) {
@@ -316,8 +350,13 @@ export default function DayEndReportView() {
     <section>
       <div className="card">
         <div className="card-head">
-          <span className="card-title">Day End Report</span>
+          <span className="card-title"><Icon name="filter" size={15} /> Day End Report Filters</span>
+          <button type="button" className="btn btn-sm" onClick={() => setFiltersVisible((v) => !v)}>
+            <Icon name={filtersVisible ? 'chevU' : 'chevD'} size={13} />
+            {filtersVisible ? 'Hide Filters' : 'Show Filters'}
+          </button>
         </div>
+        {filtersVisible && (
         <form onSubmit={search} className="grid grid-cols-1 gap-x-3 gap-y-3 p-3 md:grid-cols-4">
           <label className="block text-[13px] text-ink">
             <span className="mb-1 block">Business Location <span className="f-req">*</span></span>
@@ -355,13 +394,17 @@ export default function DayEndReportView() {
             />
           </label>
 
-          <div className="md:col-span-4">
+          <div className="flex items-end gap-2">
+            <button type="button" className="btn" onClick={reset} disabled={loading}>
+              <Icon name="refresh" size={14} /> Reset
+            </button>
             <button type="submit" className="btn btn-primary" disabled={loading}>
               {loading ? <span className="spin" /> : <Icon name="search" size={14} />}
               Search
             </button>
           </div>
         </form>
+        )}
       </div>
 
       <div className="card mt-3 overflow-hidden">

@@ -20,6 +20,8 @@ export const REPORT = {
   title: 'Supplier Outstanding Report',
   subtitle: 'What you still owe each supplier, and the documents behind it.',
   filterTitle: 'Summary Filters',
+  filterLayout: 'grid',
+  exportAll: true,
   hint: 'One row per supplier, netting outstanding invoices against debit notes.',
   tabsPosition: 'top',
   perPage: 15,
@@ -29,9 +31,11 @@ export const REPORT = {
 
   filters: [
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
-    { k: 'supplierId', label: 'Supplier', type: 'ref', ref: 'supplier', all: 'All Suppliers' },
     { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
+    { k: 'supplierId', label: 'Supplier', type: 'ref', ref: 'supplier', multi: true, all: 'All Suppliers' },
+    { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },
+    { k: 'city', label: 'City', type: 'city', dependsOn: 'cityGroupId', dependsParam: 'cityGroupId', placeholder: 'Type city' },
   ],
 
   tiles: [

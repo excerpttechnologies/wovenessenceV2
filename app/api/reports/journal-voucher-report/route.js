@@ -6,6 +6,7 @@ import JournalEntry from '@/models/JournalEntry';
 import AccountsMaster, { ACCOUNT_TYPES } from '@/models/AccountsMaster';
 import CompanyLocation from '@/models/CompanyLocation';
 import { r2, requireReportScope } from '@/lib/reports';
+import { escapeRegex } from '@/lib/validate';
 
 const json = (data, status = 200) => Response.json(data, {
   status,
@@ -112,12 +113,19 @@ export async function GET(request) {
   if (drCr === 'debit') lineMatch.debit = { $gt: 0 };
   if (drCr === 'credit') lineMatch.credit = { $gt: 0 };
 
+  const referenceNo = String(params.get('referenceNo') || '').trim();
   const filter = {
     businessId: new Types.ObjectId(scope.businessId),
     ...(scope.locationFilter ? { locationId: scope.locationFilter } : {}),
     ...(scope.finYear ? { finYear: scope.finYear } : {}),
     journalDate: { $gte: fromDate, $lte: toDate },
     lines: { $elemMatch: lineMatch },
+    ...(referenceNo ? {
+      $or: [
+        { referenceNo: { $regex: escapeRegex(referenceNo), $options: 'i' } },
+        { sourceRefNo: { $regex: escapeRegex(referenceNo), $options: 'i' } },
+      ],
+    } : {}),
   };
 
   const page = Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1);

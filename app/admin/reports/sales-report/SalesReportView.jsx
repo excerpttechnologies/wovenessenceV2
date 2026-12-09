@@ -35,6 +35,8 @@ function defaultFilters(finYear) {
     ...financialYearDates(finYear),
     reportType: 'summary',
     supplierId: '',
+    customerId: '',
+    itemSearch: '',
   };
 }
 
@@ -54,6 +56,8 @@ function queryFor({ business, finYear, filters, search, page, perPage }, extra =
     toDate: filters.toDate || '',
     reportType: filters.reportType || 'summary',
     supplierId: filters.supplierId || '',
+    customerId: filters.customerId || '',
+    itemSearch: filters.itemSearch || '',
     q: search || '',
     page: String(page),
     perPage: String(perPage),
@@ -66,6 +70,8 @@ export default function SalesReportView() {
   const { business, location, locations, finYear, setFinYear, isLocationLocked } = useScope();
   const locationOptions = useOptions('companylocations');
   const supplierOptions = useOptions('supplier');
+  const customerOptions = useOptions('customer');
+  const [filtersVisible, setFiltersVisible] = useState(true);
   const targetLocation = locationOptions.options.find((option) => (
     String(option.label || '').trim().toUpperCase() === 'TEMPLE FABRICS, SILKS & SAREES'
   ));
@@ -105,7 +111,7 @@ export default function SalesReportView() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const filters = defaultFilters(finYear);
-    ['location', 'fromDate', 'toDate', 'reportType', 'supplierId'].forEach((key) => {
+    ['location', 'fromDate', 'toDate', 'reportType', 'supplierId', 'customerId', 'itemSearch'].forEach((key) => {
       if (params.has(key)) filters[key] = params.get(key) || '';
     });
     const search = params.get('q') || '';
@@ -184,6 +190,10 @@ export default function SalesReportView() {
   function search() {
     if (!draft.fromDate || !draft.toDate) {
       setError('Date From and Date To are required.');
+      return;
+    }
+    if (new Date(draft.fromDate) > new Date(draft.toDate)) {
+      setError('Date From cannot be after Date To.');
       return;
     }
     setError('');
@@ -268,7 +278,12 @@ export default function SalesReportView() {
       <div className="card">
         <div className="card-head">
           <span className="card-title"><Icon name="filter" size={15} /> Report Filters</span>
+          <button type="button" className="btn btn-sm" onClick={() => setFiltersVisible((v) => !v)}>
+            <Icon name={filtersVisible ? 'chevU' : 'chevD'} size={13} />
+            {filtersVisible ? 'Hide Filters' : 'Show Filters'}
+          </button>
         </div>
+        {filtersVisible && (
         <div className="card-body">
           {error && <div className="flash flash-err">{error}</div>}
           {!business && <div className="flash flash-err">Select a business in the top bar.</div>}
@@ -319,6 +334,28 @@ export default function SalesReportView() {
                 error={supplierOptions.error}
               />
             </label>
+            <label className="block text-[13px] text-ink">
+              <span className="mb-1 block">Customer</span>
+              <MultiSelect
+                mode="single"
+                options={customerOptions.options}
+                value={draft.customerId}
+                onChange={(value) => setFilter('customerId', value)}
+                placeholder="All Customers"
+                loading={customerOptions.loading}
+                error={customerOptions.error}
+              />
+            </label>
+            <label className="block text-[13px] text-ink">
+              <span className="mb-1 block">Item Code / Name</span>
+              <input
+                className="f-input"
+                type="text"
+                placeholder="Code or name"
+                value={draft.itemSearch}
+                onChange={(event) => setFilter('itemSearch', event.target.value)}
+              />
+            </label>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <span className="text-[12.5px] text-inkmuted">{REPORT.hint}</span>
@@ -331,6 +368,7 @@ export default function SalesReportView() {
             </button>
           </div>
         </div>
+        )}
       </div>
 
       <div className="mb-4 mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">

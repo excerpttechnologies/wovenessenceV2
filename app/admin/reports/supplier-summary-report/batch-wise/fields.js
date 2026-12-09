@@ -17,10 +17,19 @@
 
 const qty = (k, t) => ({ k, t, f: 'amount', total: true });
 
+export const QUANTITY_TYPE_OPTS = [
+  { v: 'available', l: 'In Stock (Closing > 0)' },
+  { v: 'zero', l: 'Zero Closing Stock (= 0)' },
+  { v: 'sold', l: 'Sold (> 0)' },
+  { v: 'purchased', l: 'Purchased (> 0)' },
+];
+
 export const REPORT = {
   slug: 'supplier-batch-wise',
   title: 'Supplier Batch-wise Report',
   subtitle: 'Item-wise position of one supplier bill.',
+  filterTitle: 'Report Filters',
+  exportAll: true,
   perPage: 15,
   countLabel: 'Total Item Codes',
   filterLayout: 'rows',
@@ -30,6 +39,8 @@ export const REPORT = {
     { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
+    { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },
+    { k: 'city', label: 'City', type: 'city', dependsOn: 'cityGroupId', dependsParam: 'cityGroupId', placeholder: 'Type city', suggest: '/api/cities' },
     { k: 'supplierId', label: 'Supplier', type: 'ref', ref: 'supplier', req: true, all: 'Select Supplier' },
     {
       k: 'billNo',
@@ -42,8 +53,11 @@ export const REPORT = {
       waitPlaceholder: 'Select supplier first',
       all: 'Select Bill',
     },
-    { k: 'itemId', label: 'Item', type: 'ref', ref: 'item', multi: true, all: 'Type to search' },
+    { k: 'groupId', label: 'Group', type: 'ref', ref: 'product/group-parent', all: 'All Groups' },
+    { k: 'subGroupId', label: 'Sub Group', type: 'ref', ref: 'product/group', dependsOn: 'groupId', dependsParam: 'parentId', waitPlaceholder: 'Select Group first', all: 'All Sub Groups' },
+    { k: 'itemId', label: 'Item Name', type: 'ref', ref: 'item', multi: true, optionsFrom: { groupId: 'subGroupId', parentGroupId: 'groupId' }, all: 'Type to search' },
     { k: 'itemSearch', label: 'Item Code', type: 'text', placeholder: 'Code or name' },
+    { k: 'quantityType', label: 'Quantity Type', type: 'select', opts: QUANTITY_TYPE_OPTS, all: 'All Quantities' },
   ],
 
   tiles: [

@@ -73,11 +73,14 @@ export const STATUS_OPTS = [
 export const REPORT = {
   slug: 'receipt-voucher-report',
   title: 'Receipt Voucher Report',
+  filterTitle: 'Report Filters',
+  filterLayout: 'grid',
   perPage: 15,
 
   filters: [
     { k: 'locationId', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
     { k: 'ledgerId', label: 'Customer / Debtor Ledger', type: 'ref', ref: 'ledger', all: 'All customers' },
+    { k: 'voucherNo', label: 'Voucher No', type: 'text', placeholder: 'Voucher No' },
     { k: 'status', label: 'Advance Status', type: 'select', opts: STATUS_OPTS, all: 'All Vouchers' },
     { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },

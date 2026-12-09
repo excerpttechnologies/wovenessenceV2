@@ -368,10 +368,13 @@ export async function GET(req) {
   const grcNo = typed('grcNo');
   const billNo = typed('billNo');
   const supplierId = typed('supplierId');
+  const groupId = typed('groupId');
+  const subGroupId = typed('subGroupId');
+  const stockStatus = typed('status');
   if (!itemBarcodeReport && !barcode && !itemCode) {
     return json({ error: 'Enter a Barcode or an Item Code.' }, 422);
   }
-  for (const [label, value] of [['Item', itemId], ['Supplier', supplierId]]) {
+  for (const [label, value] of [['Item', itemId], ['Supplier', supplierId], ['Group', groupId], ['Sub Group', subGroupId]]) {
     if (value && !isValidObjectId(value)) return json({ error: `${label} selection is invalid.` }, 422);
   }
   /* never unscoped: without a business this would read every business's
@@ -414,10 +417,22 @@ export async function GET(req) {
     filter.barcodeNo = mode === 'exact' ? whole : { $regex: '^' + escapeRegex(barcode), $options: 'i' };
   }
   if (itemCode) filter.itemCode = { $regex: escapeRegex(itemCode), $options: 'i' };
-    if (supplierId) filter.supplierId = supplierId;
+  if (supplierId) filter.supplierId = supplierId;
+  if (stockStatus) filter.status = stockStatus;
   if (finYear) filter.finYear = { $in: [finYear, '', null] };
 
   const reportFilters = [];
+  if (groupId || subGroupId) {
+    const { itemCodePatternsForFilters } = await import('@/lib/stockPosition');
+    const resolved = await itemCodePatternsForFilters({
+      businessId,
+      groupIds: groupId ? [groupId] : [],
+      subGroupIds: subGroupId ? [subGroupId] : [],
+    });
+    reportFilters.push(resolved.empty || !resolved.patterns?.length
+      ? { _id: null }
+      : { $or: [{ itemCode: { $in: resolved.patterns } }, { itemName: { $in: resolved.patterns } }] });
+  }
   if (access.isRestricted) {
     const locClause = barcodeLocationFilter(locationId ? [locationId] : locationIds);
     if (locClause) reportFilters.push(locClause);
