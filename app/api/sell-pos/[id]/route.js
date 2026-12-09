@@ -13,7 +13,7 @@ import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import PosReturn from '@/models/PosReturn';
 import StockMovement from '@/models/StockMovement';
-import { withTransaction, returnSoldUnits, loadUnits, BARCODE_STATUS } from '@/lib/inventory';
+import { withTransaction, returnSoldUnits, loadUnits, sellUnits, BARCODE_STATUS, InventoryError } from '@/lib/inventory';
 import { ROLES } from '@/models/User';
 import { roundRupee } from '@/lib/posRounding';
 
@@ -167,24 +167,12 @@ export async function PUT(req, { params }) {
   if (!ok) return json({ errors }, 422);
 
   if (Array.isArray(body.data?.items)) {
-    /* EDIT GUARD 3 - stock safety. sellUnits() moved these barcodes out of
-       stock when the bill was raised; changing WHICH barcode or HOW MUCH was
-       sold without reversing and re-posting the movement would leave the
-       barcode rows, the stock ledger and this bill disagreeing. Until the
-       full reversal path lands, an edit may change prices, discounts, names
-       and flags on the same barcode+qty lines - never the stock signature.
-       Non-barcoded lines carry no stock and are always editable. */
-    const stockSig = (lines) => (lines || [])
-      .filter((l) => String(l.barcodeNo || l.barcode || '').trim())
-      .map((l) => `${String(l.barcodeNo || l.barcode || '').trim()}|${Number(l.qty) || 0}`)
-      .sort()
-      .join(';');
-    if (stockSig(target.items) !== stockSig(body.data.items)) {
-      return json({
-        error: 'Item barcodes and quantities cannot be changed on an existing invoice yet - only prices, discounts and bill details. Void and re-bill for stock changes.',
-        code: 'STOCK_LINES_LOCKED',
-      }, 422);
-    }
+    /* EDIT GUARD 3 - stock reconciliation. Items can now be added, removed, or
+       have quantities changed. We compute the DELTA per barcode and apply:
+       - Reductions/removals: returnSoldUnits (credit back to stock)
+       - Increases/additions: sellUnits (deduct from stock)
+       All inside a transaction to keep stock ledger and invoice consistent. */
+
     /* Cashier discount guard on edit: a cashier may correct an invoice but
        must not CHANGE any discount - existing discountPct values have to
        match the stored bill line-for-line, and a line the bill did not have
@@ -202,6 +190,7 @@ export async function PUT(req, { params }) {
         return json({ error: 'Cashier accounts cannot change discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
       }
     }
+
     /* Re-derive each line's netAmount from the edited qty/rate/discount -
        the stored value is from the ORIGINAL sale, so a price or discount
        edit would otherwise leave stale line totals and a wrong bill total.
@@ -227,6 +216,144 @@ export async function PUT(req, { params }) {
       : round2(body.data?.totalAmount ?? target.totalAmount ?? 0);
     doc.totalAmount = roundRupee(rawNetTotal);
     doc.roundOff = round2(doc.totalAmount - rawNetTotal);
+
+    /* Stock reconciliation: compute deltas and apply inside transaction.
+       This runs BEFORE the invoice update so we can roll back on failure. */
+    try {
+      await withTransaction(async (dbSession) => {
+        const oldItems = (target.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
+        const newItems = (doc.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
+
+        /* Aggregate quantities by barcode for old and new */
+        const oldByBarcode = new Map();
+        oldItems.forEach((l) => {
+          const code = String(l.barcodeNo || l.barcode || '').trim();
+          if (!code) return;
+          const qty = Number(l.qty) || 0;
+          oldByBarcode.set(code, (oldByBarcode.get(code) || 0) + qty);
+        });
+
+        const newByBarcode = new Map();
+        newItems.forEach((l) => {
+          const code = String(l.barcodeNo || l.barcode || '').trim();
+          if (!code) return;
+          const qty = Number(l.qty) || 0;
+          newByBarcode.set(code, (newByBarcode.get(code) || 0) + qty);
+        });
+
+        /* Compute deltas: positive = need to sell more, negative = need to return */
+        const deltas = new Map();
+        const allBarcodes = new Set([...oldByBarcode.keys(), ...newByBarcode.keys()]);
+        allBarcodes.forEach((code) => {
+          const oldQty = oldByBarcode.get(code) || 0;
+          const newQty = newByBarcode.get(code) || 0;
+          const delta = newQty - oldQty;
+          if (Math.abs(delta) > 0.0005) {
+            deltas.set(code, delta);
+          }
+        });
+
+        if (deltas.size === 0) {
+          /* No stock changes - skip reconciliation */
+          return;
+        }
+
+        /* Load all units for affected barcodes */
+        const codes = [...deltas.keys()];
+        const allUnits = await loadUnits(codes, {
+          businessId: target.businessId,
+          session: dbSession,
+          prefer: BARCODE_STATUS.SOLD,
+        });
+
+        /* Separate units by whether they need to be sold or returned */
+        const unitsToSell = [];
+        const unitsToReturn = [];
+        const sellQtyByUnit = new Map();
+        const returnQtyByUnit = new Map();
+
+        /* For each barcode with a delta, find the appropriate unit(s) */
+        for (const [code, delta] of deltas) {
+          /* Find units matching this barcode that were sold on this invoice */
+          const matchingUnits = allUnits.filter((u) => {
+            const unitCode = String(u.barcodeNo || u.barcodeGenerated || '').trim();
+            return unitCode === code;
+          });
+
+          if (delta > 0) {
+            /* Need to sell MORE - find IN_STOCK units to deduct from */
+            const stockUnits = await loadUnits([code], {
+              businessId: target.businessId,
+              session: dbSession,
+              prefer: BARCODE_STATUS.IN_STOCK,
+            });
+            if (stockUnits.length > 0) {
+              unitsToSell.push(stockUnits[0]);
+              sellQtyByUnit.set(String(stockUnits[0]._id), delta);
+            } else {
+              throw new InventoryError('INSUFFICIENT_STOCK',
+                `Cannot add ${delta} of ${code}: no stock available.`,
+                { status: 409 });
+            }
+          } else {
+            /* Need to return - find SOLD units from this invoice */
+            const soldUnits = matchingUnits.filter((u) => {
+              const bid = u.billingId;
+              return bid && (String(bid) === String(id) || String(bid._id) === String(id));
+            });
+            if (soldUnits.length > 0) {
+              unitsToReturn.push(soldUnits[0]);
+              returnQtyByUnit.set(String(soldUnits[0]._id), Math.abs(delta));
+            } else {
+              /* Legacy fallback: use any sold unit with this barcode */
+              const anySold = matchingUnits.find((u) => u.status === BARCODE_STATUS.SOLD);
+              if (anySold) {
+                unitsToReturn.push(anySold);
+                returnQtyByUnit.set(String(anySold._id), Math.abs(delta));
+              } else {
+                throw new InventoryError('UNIT_NOT_FOUND',
+                  `Cannot return ${Math.abs(delta)} of ${code}: sold unit not found.`,
+                  { status: 404 });
+              }
+            }
+          }
+        }
+
+        /* Apply returns first (credit back to stock) */
+        if (unitsToReturn.length > 0) {
+          await returnSoldUnits({
+            units: unitsToReturn,
+            credit: { _id: id, invoiceNo: target.invoiceNo, date: target.date },
+            locationId: target.locationId,
+            businessId: target.businessId,
+            stockPointId: target.stockPointId,
+            reason: 'POS Invoice Edit - Quantity Reduced',
+            user: session.user,
+            session: dbSession,
+            invoiceId: id,
+            qtyByUnit: returnQtyByUnit,
+          });
+        }
+
+        /* Apply sales second (deduct from stock) */
+        if (unitsToSell.length > 0) {
+          await sellUnits({
+            units: unitsToSell,
+            invoice: { _id: id, invoiceNo: target.invoiceNo, date: target.date },
+            locationId: target.locationId,
+            user: session.user,
+            session: dbSession,
+            qtyByUnit: sellQtyByUnit,
+          });
+        }
+      });
+    } catch (err) {
+      console.error('POS invoice edit stock reconciliation failed:', err);
+      return json({
+        error: err.message || 'Stock reconciliation failed. Invoice was not updated.',
+        code: err.code || 'STOCK_RECONCILIATION_FAILED',
+      }, 500);
+    }
   }
   if (Array.isArray(body.data?.payments)) {
     doc.payments = body.data.payments;
