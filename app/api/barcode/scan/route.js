@@ -1,4 +1,9 @@
+import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
+import PosInvoice from '@/models/PosInvoice';
+import PosReturn from '@/models/PosReturn';
+import { returnedQtyByBarcode } from '@/lib/posReturn';
+import { barcodeKey } from '@/lib/barcodeValue';
 import { requireUser } from '@/lib/rbac';
 import { handler, json } from '@/lib/apiError';
 import { scanBarcode, shape } from '@/lib/inventory';
@@ -93,6 +98,28 @@ export const POST = handler(async (req) => {
     transferId,
     alreadyScanned: Array.isArray(scanned) ? scanned : [],
   });
+
+  /* POS_RETURN scans resolve the unit's STOCK quantity - but what caps a
+     return is the INVOICE's remaining returnable qty (sold on this bill
+     minus already returned), which can be larger or smaller than what the
+     stock row still holds. Attach it so the till's qty cap is correct. */
+  if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId) && unit) {
+    const inv = await PosInvoice.findById(invoiceId).select('items').lean();
+    if (inv) {
+      const unitCode = String(unit.barcodeNo || unit.barcodeGenerated || '').trim();
+      const key = unitCode ? barcodeKey(unitCode) : '';
+      let soldQty = 0;
+      (inv.items || []).forEach((l) => {
+        if (l && !l.isReturn && l.barcodeNo && barcodeKey(l.barcodeNo) === key) {
+          soldQty += Number(l.qty) || 0;
+        }
+      });
+      const prior = await PosReturn.find({ parentInvoiceId: inv._id }).select('items').lean();
+      const { qtyByKey } = returnedQtyByBarcode(prior);
+      const returned = key ? (qtyByKey.get(key) || 0) : 0;
+      unit.returnableQty = Math.max(0, Math.round((soldQty - returned) * 1000) / 1000);
+    }
+  }
 
   void session;
   const fullUnit = shape(unit);

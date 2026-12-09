@@ -7941,8 +7941,11 @@ export default function PosTill() {
       /* This barcode's own stock quantity, straight off the barcodeLabel row
          the server just validated - what prints as "Closing: n" and caps the
          QTY stepper. Kept separate from `qty` above, which is the quantity
-         being SOLD and is edited by the operator. */
-      closing: Number(unit.availableQty || unit.qty) || 0,
+         being SOLD and is edited by the operator. On a POS_RETURN scan the
+         server attaches `returnableQty` - the invoice's remaining returnable
+         amount - which wins here because stock qty is the wrong ceiling for
+         a return (a sold unit's stock row can hold less than was billed). */
+      closing: Number(unit.returnableQty ?? unit.availableQty ?? unit.qty) || 0,
       /* whole rupees - the paise are dropped, as everywhere on the till */
       rsp: Math.trunc(Number(unit.offerPrice || unit.rsp || 0)),
       discountPct: 0,
