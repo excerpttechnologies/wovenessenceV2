@@ -46,6 +46,7 @@
 
 
 import mongoose from 'mongoose';
+import { normalizePhone } from '../lib/phone.js';
 
 /* Suppliers
    Collection name pinned lowercase - Mongoose would pluralise it otherwise
@@ -100,6 +101,11 @@ const ContactSchema = new mongoose.Schema(
     billingZipCode: { type: String, default: '' },
     billingMobile: { type: String, default: '' },
     billingAlternateContactNumber: { type: String, default: '' },
+    normalizedMobile: { type: String, default: '', index: true },
+    normalizedAltMobile: { type: String, default: '', index: true },
+    createdLocationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation', default: null },
+    createdBy: { type: String, default: '' },
+    status: { type: String, default: 'Active' },
     billingLandline: { type: String, default: '' },
     billingFax: { type: String, default: '' },
     billingEmail: { type: String, default: '' },
@@ -199,8 +205,40 @@ const ContactSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+ContactSchema.pre('save', function syncNormalizedPhones(next) {
+  if (this.isModified('billingMobile') || !this.normalizedMobile) {
+    this.normalizedMobile = normalizePhone(this.billingMobile);
+  }
+  if (this.isModified('billingAlternateContactNumber') || !this.normalizedAltMobile) {
+    this.normalizedAltMobile = normalizePhone(this.billingAlternateContactNumber);
+  }
+  next();
+});
+
+ContactSchema.pre('findOneAndUpdate', function syncNormalizedPhonesOnUpdate(next) {
+  const update = this.getUpdate() || {};
+  const flat = update.$set || update;
+  if (Object.prototype.hasOwnProperty.call(flat, 'billingMobile')) {
+    const val = normalizePhone(flat.billingMobile);
+    if (update.$set) update.$set.normalizedMobile = val;
+    else update.normalizedMobile = val;
+  }
+  if (Object.prototype.hasOwnProperty.call(flat, 'billingAlternateContactNumber')) {
+    const val = normalizePhone(flat.billingAlternateContactNumber);
+    if (update.$set) update.$set.normalizedAltMobile = val;
+    else update.normalizedAltMobile = val;
+  }
+  next();
+});
+
 ContactSchema.index({ businessId: 1, contactKind: 1, createdAt: -1 });
 ContactSchema.index({ businessId: 1, contactKind: 1, scope: 1, locationIds: 1 });
+ContactSchema.index({ contactKind: 1, normalizedMobile: 1 });
+ContactSchema.index({ contactKind: 1, normalizedAltMobile: 1 });
+ContactSchema.index({ contactKind: 1, firstName: 1 });
+ContactSchema.index({ contactKind: 1, businessName: 1 });
+ContactSchema.index({ contactKind: 1, contactId: 1 });
+ContactSchema.index({ contactKind: 1, createdAt: -1 });
 
 export default mongoose.models.contact ||
   mongoose.model('contact', ContactSchema, 'contact');

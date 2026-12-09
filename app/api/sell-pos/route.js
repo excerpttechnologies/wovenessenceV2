@@ -534,22 +534,18 @@ export const POST = handler(async (req) => {
     });
     if (custDenied) return json({ error: custDenied.message, code: custDenied.code }, 403);
     if (doc.customerId) {
-      const custFilter = {
+      /* Global customer visibility: a customer created by any company/branch
+         in this ERP is billable at all 4 branches while preserving original
+         customer ownership on the Customer record and selling branch on the invoice. */
+      const validCustomer = await Customer.findOne({
         _id: doc.customerId,
         contactKind: 'Customer',
-      };
-      if (doc.businessId) custFilter.businessId = doc.businessId;
-      const validCustomer = await Customer.findOne(custFilter)
-        .select('_id businessId scope locationIds')
-        .lean();
+      }).select('_id status').lean();
       if (!validCustomer) {
-        return json({ error: 'Selected customer does not belong to this business.', code: 'INVALID_CUSTOMER' }, 422);
+        return json({ error: 'Selected customer does not exist.', code: 'INVALID_CUSTOMER' }, 422);
       }
-      if (validCustomer.scope === 'locations' && doc.locationId) {
-        const assignedLocs = (Array.isArray(validCustomer.locationIds) ? validCustomer.locationIds : []).map(String);
-        if (!assignedLocs.includes(String(doc.locationId))) {
-          return json({ error: 'Selected customer is not assigned to this branch.', code: 'CUSTOMER_NOT_IN_LOCATION' }, 422);
-        }
+      if (String(validCustomer.status || '').toLowerCase() === 'inactive') {
+        return json({ error: 'Selected customer is inactive.', code: 'CUSTOMER_INACTIVE' }, 422);
       }
     }
   }

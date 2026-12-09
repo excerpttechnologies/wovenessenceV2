@@ -5728,7 +5728,7 @@ import {
 } from '@/lib/screenPermission';
 import { MASTER_STOCK_OPTION_REF_PERM, hasMasterStockPerm } from '@/lib/masterStockPermissions';
 import { globalContactBusinessFilter } from '@/lib/contacts';
-import { applyMasterScope } from '@/lib/masterDataScope';
+import { normalizePhone, isPhoneSearch } from '@/lib/phone';
 import { moduleByOptionRef } from '@/lib/masterDataRegistry';
 
 const TRANSFER_DEST_SCREENS = [
@@ -5811,7 +5811,7 @@ const REF_GATES = {
   /* POS is listed beside CUSTOMER so a Cashier - who has no Customer-master
      permission by design - can still pick customers and customer contact
      types on the till. Reads only; writes stay behind the real screens. */
-  customer: { screens: [SCREENS.CUSTOMER, SCREENS.POS], actions: [PERM.READ], label: 'customers' },
+  customer: { screens: [SCREENS.CUSTOMER, SCREENS.POS], actions: [PERM.READ, PERM.CREATE], label: 'customers' },
   supplier: { screens: SUPPLIER_PICKER_SCREENS, actions: [PERM.READ], label: 'suppliers' },
   'supplier-code': { screens: SUPPLIER_PICKER_SCREENS, actions: [PERM.READ], label: 'supplier codes' },
   agent: { screens: AGENT_PICKER_SCREENS, actions: [PERM.READ], label: 'agents' },
@@ -6192,6 +6192,9 @@ export async function GET(req) {
       if (reqBiz && isValidObjectId(reqBiz) && !access.allowedBusinessIdSet.has(reqBiz)) {
         return json({ error: 'Your account is not authorized to access this company.', code: 'FORBIDDEN_BUSINESS' }, 403);
       }
+    } else if (ref === 'customer') {
+      /* Global customer visibility: never fail restricted branch/company checks
+         just because a POS/report page picks a customer created elsewhere. */
     } else if (!entry || entry.scoped !== false) {
       const check = await resolveAuthorizedScope(session, {
         businessId: reqBiz || '',
@@ -6362,17 +6365,8 @@ export async function GET(req) {
        account may access, not only the business selected in the top bar.
        Other refs keep per-business scoping. */
     if (entry.kind === 'Customer') {
-      const b = sp.get('business');
-      if (b && isValidObjectId(b)) {
-        if (access.isRestricted && !access.allowedBusinessIdSet.has(b)) {
-          return json({ options: [] });
-        }
-        filter.businessId = b;
-      } else if (access.isRestricted) {
-        filter.businessId = access.allowedBusinessIds.length === 1
-          ? access.allowedBusinessIds[0]
-          : { $in: access.allowedBusinessIds };
-      }
+      /* Active global customers across all companies and all 4 branches. */
+      filter.status = { $nin: ['Inactive', 'inactive'] };
     } else if (['Supplier', 'Agent'].includes(entry.kind)
       || ref.startsWith('contact-type')
       || ['item', 'item-code', 'product/group', 'product/group-parent'].includes(ref)) {
@@ -6479,7 +6473,7 @@ export async function GET(req) {
      unrestricted account (null) is not narrowed - it may read every location
      of the business, which is not the same as every business. */
   const scopeModule = moduleByOptionRef(ref);
-  if (scopeModule) {
+  if (scopeModule && ref !== 'customer') {
     const requestedLocation = sp.get('location');
     const validLoc = requestedLocation && isValidObjectId(requestedLocation);
     if (access.isRestricted && validLoc && !access.allowedLocationIdSet.has(requestedLocation)) {
@@ -6497,7 +6491,6 @@ export async function GET(req) {
       businessId: scopeBusiness,
       moduleKey: scopeModule.key,
       locationIds: scopeLocationIds,
-      respectRecordScope: ref === 'customer',
     });
   }
 
@@ -6510,7 +6503,39 @@ export async function GET(req) {
   const q = (sp.get('q') || '').trim();
   if (q) {
     const rx = { $regex: escapeRegex(q), $options: 'i' };
-    if (entry.nameFallback || entry.codeField) {
+    if (ref === 'customer') {
+      const phoneQuery = isPhoneSearch(q);
+      const normDigits = normalizePhone(q);
+      const rawDigits = q.replace(/\D+/g, '');
+      if (phoneQuery && (normDigits.length >= 2 || rawDigits.length >= 2)) {
+        if (normDigits.length >= 10) {
+          (filter.$and ||= []).push({
+            $or: [
+              { normalizedMobile: normDigits },
+              { normalizedAltMobile: normDigits },
+            ],
+          });
+        } else {
+          const prefixRx = { $regex: '^' + escapeRegex(normDigits || rawDigits) };
+          (filter.$and ||= []).push({
+            $or: [
+              { normalizedMobile: prefixRx },
+              { normalizedAltMobile: prefixRx },
+            ],
+          });
+        }
+      } else {
+        (filter.$and ||= []).push({
+          $or: [
+            { [label]: rx },
+            ...(entry.nameFallback || []).map((f) => ({ [f]: rx })),
+            ...(entry.codeField ? [{ [entry.codeField]: rx }] : []),
+            { billingMobile: rx },
+            { billingAlternateContactNumber: rx },
+          ],
+        });
+      }
+    } else if (entry.nameFallback || entry.codeField) {
       /* Search the label, the fallback name fields AND the code.
 
          The fallbacks matter because businessName is empty on a contact

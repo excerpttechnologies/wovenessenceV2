@@ -6,7 +6,7 @@ import LoyaltyPoint from '@/models/LoyaltyPoint';
 import { requireSession } from '@/lib/session';
 import { validate } from '@/lib/validate';
 import { TABS } from '@/app/admin/contact/customer/tabs';
-import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { screenDenial, screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { availabilityDenial, resolveRecordScope } from '@/lib/masterDataScope';
 import {
   assertDocumentLocationAccess, resolveAuthorizedScope, scopeErrorResponse,
@@ -39,16 +39,22 @@ export async function GET(req, { params }) {
   const doc = await Customer.findById(id).lean();
   if (!doc) return json({ doc: null }, 404);
 
-  /* Scoped to the customer's own business, not to whichever business the
-     screen happens to be switched to. */
-  const docDenied = await assertDocumentLocationAccess(session, doc);
-  if (docDenied) return docDenied;
+  const sp = new URL(req.url).searchParams;
+  const authScope = await resolveAuthorizedScope(session, {
+    businessId: sp.get('business'),
+    locationId: sp.get('location'),
+  });
+  if (!authScope.ok) return scopeErrorResponse(authScope);
 
-  const availability = await availabilityDenial(session, doc);
-  if (availability) return availability;
-
-  const denied = await screenDenial({
-    session, ...CUSTOMER, action: PERM.READ, businessId: doc.businessId,
+  /* Customers are globally readable across all companies & 4 branches in the
+     centralized directory, while PUT/DELETE stay strictly gated on Customer
+     Master write permissions. */
+  const denied = await screenDenialAnyAction({
+    session,
+    screens: [CUSTOMER.screen, SCREENS.POS],
+    actions: [PERM.READ, PERM.CREATE],
+    businessId: authScope.businessId || sp.get('business') || doc.businessId,
+    label: 'customers',
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 

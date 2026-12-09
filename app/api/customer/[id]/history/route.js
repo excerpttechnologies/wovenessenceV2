@@ -6,8 +6,8 @@ import PosReturn from '@/models/PosReturn';
 import { handler, json } from '@/lib/apiError';
 import { requireUser } from '@/lib/rbac';
 import { imageUrl } from '@/lib/inventory';
-import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { assertDocumentLocationAccess, resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
 const CUSTOMER = { screen: SCREENS.CUSTOMER, label: 'customers' };
 
@@ -46,15 +46,15 @@ export const GET = handler(async (req, { params }) => {
   const customer = await Customer.findById(id).lean();
   if (!customer) return json({ error: 'Customer not found.', code: 'NOT_FOUND' }, 404);
 
-  const docDenied = await assertDocumentLocationAccess(session, customer);
-  if (docDenied) return docDenied;
-
-  /* The same gate as the Customers list. This is a customer's buying history,
-     so a role that may not read customers must not be able to pull it here
-     instead. The till reads this endpoint, which is exactly why it needs
-     guarding rather than being left as the way round the list's permission. */
-  const denied = await screenDenial({
-    session, ...CUSTOMER, action: PERM.READ, businessId: customer.businessId || business,
+  /* Global customer visibility lets any authorized POS cashier or customer
+     reader view the selected customer while POS invoices/returns remain scoped
+     to the caller's authorized business/location scope. */
+  const denied = await screenDenialAnyAction({
+    session,
+    screens: [CUSTOMER.screen, SCREENS.POS],
+    actions: [PERM.READ, PERM.CREATE],
+    businessId: scopeAuth.businessId || business,
+    label: 'customers',
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 

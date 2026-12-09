@@ -82,8 +82,7 @@ export async function GET(req) {
   if (base.finYear) aggBase.finYear = base.finYear;
 
   if (custPicks.length || city || cityGroupIds.length) {
-    const cFilter = {};
-    if (scope.businessId) cFilter.businessId = scope.businessId;
+    const cFilter = { contactKind: 'Customer' };
     if (custPicks.length) cFilter._id = { $in: custPicks };
 
     let cities = city ? [city] : [];

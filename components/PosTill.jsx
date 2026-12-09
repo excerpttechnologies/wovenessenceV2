@@ -473,7 +473,7 @@
 // // //   const [customerForm, setCustomerForm] = useState(CUSTOMER_DEFAULTS);
 // // //   const [savingCustomer, setSavingCustomer] = useState(false);
 // // //   const [customerFormError, setCustomerFormError] = useState('');
-// // //   const [existingCustomerMatch, setExistingCustomerMatch] = useState(null);
+// // //   const [existingCustomerMatches, setExistingCustomerMatches] = useState([]);
 // // //   const [items, setItems] = useState([]);
 // // //   /* The highlighted bill line, by index. Arrow Up / Down moves THAT line up
 // // //      or down the bill - see the keyboard effect further down. Set by clicking
@@ -2675,7 +2675,7 @@
 // //   const [customerForm, setCustomerForm] = useState(CUSTOMER_DEFAULTS);
 // //   const [savingCustomer, setSavingCustomer] = useState(false);
 // //   const [customerFormError, setCustomerFormError] = useState('');
-// //   const [existingCustomerMatch, setExistingCustomerMatch] = useState(null);
+// //   const [existingCustomerMatches, setExistingCustomerMatches] = useState([]);
 // //   const [items, setItems] = useState([]);
 // //   /* The highlighted bill line, by index. Arrow Up / Down moves THAT line up
 // //      or down the bill - see the keyboard effect further down. Set by clicking
@@ -4908,7 +4908,7 @@
 //   const [customerForm, setCustomerForm] = useState(CUSTOMER_DEFAULTS);
 //   const [savingCustomer, setSavingCustomer] = useState(false);
 //   const [customerFormError, setCustomerFormError] = useState('');
-//   const [existingCustomerMatch, setExistingCustomerMatch] = useState(null);
+//   const [existingCustomerMatches, setExistingCustomerMatches] = useState([]);
 //   const [items, setItems] = useState([]);
 //   /* The highlighted bill line, by index. Arrow Up / Down moves THAT line up
 //      or down the bill - see the keyboard effect further down. Set by clicking
@@ -6742,14 +6742,10 @@ const customerLabel = (customer) => {
   const business = String(customer.businessName || '').trim();
   const person = [customer.firstName, customer.middleName, customer.lastName]
     .filter(Boolean).join(' ').trim();
-  /* A REGISTERED customer is saved with its business name in both places -
-     the master requires a first name and that dialog shows no Name box, so
-     the business name stands in for it. Joining the two blindly printed
-     "LABH FASHIONS LABH FASHIONS". Compared case-insensitively because the
-     app upper-cases what it displays but stores what was typed. */
   const repeat = business && person.toLowerCase() === business.toLowerCase();
-  const name = [business, repeat ? '' : person].filter(Boolean).join(' ').trim();
-  return [name || 'Unnamed Customer', customer.billingMobile].filter(Boolean).join(' - ');
+  const baseName = [business, repeat ? '' : person].filter(Boolean).join(' ').trim() || 'Unnamed Customer';
+  const nameWithCode = customer.contactId ? `${baseName} (${customer.contactId})` : baseName;
+  return [nameWithCode, customer.billingMobile].filter(Boolean).join(' - ');
 };
 
 /* The read-only CustomerInfoPanel that used to live here has been replaced by
@@ -6920,7 +6916,7 @@ const translateImport = (patch, blank) => {
 
 function CustomerForm({
   values, setValues, typeOptions, typeLocked = false, onClose, onSave, saving,
-  error = '', existingMatch = null, canUseExisting = true, onUseExisting,
+  error = '', existingMatches = [], onUseExisting,
 }) {
   const set = (key, value) => setValues((current) => ({ ...current, [key]: value }));
   const text = (key, label, required) => (
@@ -6939,16 +6935,41 @@ function CustomerForm({
         </div>
 
         {error && (
-          <div className="flash flash-err mb-3 flex flex-wrap items-center justify-between gap-2">
-            <span>{error}</span>
-            {existingMatch && onUseExisting && canUseExisting && (
-              <button
-                type="button"
-                className="btn btn-primary h-7 px-2.5 text-[12px]"
-                onClick={() => onUseExisting(existingMatch)}
-              >
-                Use Existing ({customerLabel(existingMatch)})
-              </button>
+          <div className="flash flash-err mb-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{error}</span>
+              {existingMatches.length === 1 && onUseExisting && (
+                <button
+                  type="button"
+                  className="btn btn-primary h-7 px-2.5 text-[12px]"
+                  onClick={() => onUseExisting(existingMatches[0])}
+                >
+                  Use Existing ({customerLabel(existingMatches[0])})
+                </button>
+              )}
+            </div>
+            {existingMatches.length > 1 && onUseExisting && (
+              <div className="max-h-40 overflow-y-auto rounded border border-red-200 bg-white p-2 text-[12px] text-ink">
+                {existingMatches.map((m) => (
+                  <div key={m._id} className="flex items-center justify-between gap-2 border-b border-line py-1 last:border-b-0">
+                    <span className="truncate">
+                      <b>{customerLabel(m)}</b>
+                      {(m.sourceBusinessName || m.sourceLocationName) && (
+                        <span className="ml-1.5 text-inkmuted">
+                          ({[m.sourceBusinessName, m.sourceLocationName].filter(Boolean).join(' / ')})
+                        </span>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary h-6 shrink-0 px-2 text-[11px]"
+                      onClick={() => onUseExisting(m)}
+                    >
+                      Select
+                    </button>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         )}
@@ -7096,8 +7117,13 @@ export default function PosTill() {
      Customer dialog are part of the till for them even when the role has no
      Customer-master permission - POST /api/customer still pins their type
      to POS CUSTOMER server-side. */
-  const canReadCustomer = permsReady && (isCashier || can('/admin/contact/customer', 'read'));
-  const canCreateCustomer = canReadCustomer && (isCashier || can('/admin/contact/customer', 'create'));
+  const canReadCustomer = permsReady && (
+    isCashier
+    || can('/admin/contact/customer', 'read')
+    || can('/admin/transaction/sell/pos', 'read')
+    || can('/admin/transaction/sell/pos', 'create')
+  );
+  const canCreateCustomer = canReadCustomer && can('/admin/contact/customer', 'create');
   const canReadMasterStockReport = permsReady && can('/admin/report/master-stock-report', 'read');
   const canAdjustStock = permsReady && can('/admin/transaction/sell/pos', 'adjustStock');
   const canPosReturn = permsReady && can('/admin/transaction/sell/pos-return', 'create');
@@ -7145,7 +7171,7 @@ export default function PosTill() {
   const [customerForm, setCustomerForm] = useState(CUSTOMER_DEFAULTS);
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [customerFormError, setCustomerFormError] = useState('');
-  const [existingCustomerMatch, setExistingCustomerMatch] = useState(null);
+  const [existingCustomerMatches, setExistingCustomerMatches] = useState([]);
   const [items, setItems] = useState([]);
   /* The highlighted bill line, by index. Arrow Up / Down moves THAT line up
      or down the bill - see the keyboard effect further down. Set by clicking
@@ -7505,18 +7531,19 @@ export default function PosTill() {
       setCustomerOptions(baseOptions);
       return undefined;
     }
-    /* Wait for location selection when the business has branches so we never
-       briefly populate the dropdown with another branch's restricted records. */
-    if (locations.length > 0 && !location) {
-      setCustomerOptions(baseOptions);
+
+    const query = customerSearch.trim();
+    /* Avoid full-scan queries on a single typed character; fetch recent 20 when
+       empty and server-search once 2+ characters are entered. */
+    if (query.length === 1) {
       return undefined;
     }
 
-    const query = customerSearch.trim();
     let off = false;
     const runFetch = () => {
       const qs = new URLSearchParams({
-        perPage: '30',
+        pos: '1',
+        perPage: query ? '30' : '20',
         business,
         location: location || '',
         search: query,
@@ -7555,23 +7582,9 @@ export default function PosTill() {
       return () => { off = true; };
     }
 
-    const timer = setTimeout(runFetch, 200);
+    const timer = setTimeout(runFetch, 220);
     return () => { off = true; clearTimeout(timer); };
-  }, [business, location, locations.length, customerSearch, customer, selectedCustomer, canReadCustomer, canCreateCustomer]);
-
-  /* Clear a branch-specific selected customer when switching to a branch where
-     that customer is not assigned; Universal customers stay selected. */
-  useEffect(() => {
-    if (!location || !selectedCustomer || customer === 'walkin') return;
-    if (selectedCustomer.scope !== 'locations') return;
-    const assigned = (Array.isArray(selectedCustomer.locationIds) ? selectedCustomer.locationIds : []).map(String);
-    if (!assigned.includes(String(location))) {
-      setCustomer('walkin');
-      setSelectedCustomer(null);
-      setRedeemPoints(0);
-      setLoyalty(null);
-    }
-  }, [location, selectedCustomer, customer]);
+  }, [business, location, customerSearch, customer, selectedCustomer, canReadCustomer, canCreateCustomer]);
 
   /* Item suggestions for the scan box.
 
@@ -8245,7 +8258,7 @@ export default function PosTill() {
     setSelectedCustomer(existing);
     setCustomerSearch('');
     setCustomerFormError('');
-    setExistingCustomerMatch(null);
+    setExistingCustomerMatches([]);
     setShowCustomerForm(false);
     setMsg('');
   }
@@ -8253,7 +8266,7 @@ export default function PosTill() {
   async function saveCustomer(event) {
     event.preventDefault();
     setCustomerFormError('');
-    setExistingCustomerMatch(null);
+    setExistingCustomerMatches([]);
     if (!customerForm.typeId) {
       setCustomerFormError('Create a customer type in Customer Type master first.');
       return;
@@ -8269,24 +8282,16 @@ export default function PosTill() {
         gender: '',
       }
       : { ...customerForm, gstNo: '', businessName: '' };
-    /* A cashier's type is not theirs to choose - pin it to POS CUSTOMER even
-       if the form state somehow carries another id. The server enforces the
-       same rule, so this is belt-and-braces, not the only check. */
-    /* the popup's Type box is editable for every role now - only an empty
-       selection falls back to POS CUSTOMER for cashiers */
 
     try {
       const response = await fetch('/api/customer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ business, location, quick: true, data: payload }) });
       const data = await response.json();
-      if (response.status === 409 && data.existingCustomer) {
-        setExistingCustomerMatch(data.existingCustomer);
-        const match = data.existingCustomer;
-        const matchAllowed = match.scope !== 'locations'
-          || !location
-          || (Array.isArray(match.locationIds) ? match.locationIds : []).map(String).includes(String(location));
-        setCustomerFormError(matchAllowed
-          ? (data.error || 'A customer with this mobile number already exists.')
-          : 'A customer with this mobile number already exists, but is restricted to another branch.');
+      if (response.status === 409 && (data.existingCustomers?.length || data.existingCustomer)) {
+        const matches = Array.isArray(data.existingCustomers) && data.existingCustomers.length
+          ? data.existingCustomers
+          : [data.existingCustomer];
+        setExistingCustomerMatches(matches);
+        setCustomerFormError(data.error || 'A customer with this mobile number already exists.');
         return;
       }
       if (!response.ok) throw new Error(data.errors ? Object.values(data.errors).join(', ') : data.error || 'Unable to save customer');
@@ -8314,7 +8319,7 @@ export default function PosTill() {
   function closeCustomerForm() {
     setShowCustomerForm(false);
     setCustomerFormError('');
-    setExistingCustomerMatch(null);
+    setExistingCustomerMatches([]);
     setCustomerSearch('');
     setCustomer('walkin');
     setSelectedCustomer(null);
@@ -8329,7 +8334,7 @@ export default function PosTill() {
   function openCustomerForm() {
     if (!canCreateCustomer) return;
     setCustomerFormError('');
-    setExistingCustomerMatch(null);
+    setExistingCustomerMatches([]);
     setCustomer('walkin');
     setSelectedCustomer(null);
     setRedeemPoints(0);
@@ -8952,13 +8957,7 @@ export default function PosTill() {
           onSave={saveCustomer}
           saving={savingCustomer}
           error={customerFormError}
-          existingMatch={existingCustomerMatch}
-          canUseExisting={Boolean(
-            existingCustomerMatch
-            && (existingCustomerMatch.scope !== 'locations'
-              || !location
-              || (Array.isArray(existingCustomerMatch.locationIds) ? existingCustomerMatch.locationIds : []).map(String).includes(String(location))),
-          )}
+          existingMatches={existingCustomerMatches}
           onUseExisting={useExistingCustomer}
         />
       )}
