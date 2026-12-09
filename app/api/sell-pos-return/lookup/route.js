@@ -166,6 +166,17 @@ export const GET = handler(async (req) => {
 
   const { qtyByKey, docsByKey } = returnedQtyByBarcode(priorReturns);
 
+  /* SOLD QTY PER BARCODE, summed across every invoice line carrying it -
+     returns are tracked per barcode, so a barcode split over two lines must
+     offer the COMBINED remainder, not each line minus the whole returned
+     total (which under-counted and blocked valid MTR quantities). */
+  const soldByKey = new Map();
+  (invoice.items || []).forEach((l) => {
+    if (!l || l.isReturn || !l.barcodeNo) return;
+    const k = barcodeKey(l.barcodeNo);
+    soldByKey.set(k, round3((soldByKey.get(k) || 0) + (Number(l.qty) || 0)));
+  });
+
   /* Each line's composed value, so the screen can tick a line from a label
      that encodes it without asking the server again. One query over the
      lines' numbers; of rows sharing a number, the one sold on this invoice. */
@@ -189,7 +200,10 @@ export const GET = handler(async (req) => {
     const priorDocs = key ? (docsByKey.get(key) || []) : [];
     const soldQty = round3(Number(l.qty) || 1);
     const returnedQty = key && !l.isReturn ? round3(qtyByKey.get(key) || 0) : 0;
-    const availableQty = !code || l.isReturn ? 0 : round3(Math.max(0, soldQty - returnedQty));
+    /* barcode-level remainder: total sold for this barcode on the invoice
+       minus everything already returned against it */
+    const barcodeSold = key ? (soldByKey.get(key) || soldQty) : soldQty;
+    const availableQty = !code || l.isReturn ? 0 : round3(Math.max(0, barcodeSold - returnedQty));
 
     const fullAmounts = computeReturnLineAmounts(l, soldQty);
     const availAmounts = computeReturnLineAmounts(l, availableQty > 0 ? availableQty : 0);
