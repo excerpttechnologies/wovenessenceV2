@@ -9,6 +9,7 @@ import { escapeRegex } from '@/lib/validate';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { resolveAndVerifyProductImage } from '@/lib/ecommerceImageSync';
 import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
+import { getImageUrl, getImageUrlList } from '@/lib/imageUrl';
 
 const json = (data, status = 200) => Response.json(data, { status });
 const CLASSIFICATION_FIELDS = {
@@ -60,7 +61,11 @@ export async function GET(req) {
   if (!item) return json({ error: `Item "${itemCode}" was not found in this business.` }, 404);
 
   const product = await EcommerceProduct.findOne({ businessId: business, itemId: item._id }).lean();
-  return json({ item, product: product || null });
+  const normalizedItem = { ...item, image: getImageUrl(item.image) };
+  const normalizedProduct = product
+    ? { ...product, image: getImageUrl(product.image), additionalImages: getImageUrlList(product.additionalImages) }
+    : null;
+  return json({ item: normalizedItem, product: normalizedProduct });
 }
 
 export async function PATCH(req) {
@@ -203,5 +208,9 @@ export async function PATCH(req) {
     { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
   ).lean();
   triggerStorefrontRevalidation();
-  return json({ ok: true, item, product });
+  const normalizedItem = { ...item, image: getImageUrl(item.image) };
+  const normalizedProduct = product
+    ? { ...product, image: getImageUrl(product.image), additionalImages: getImageUrlList(product.additionalImages) }
+    : null;
+  return json({ ok: true, item: normalizedItem, product: normalizedProduct });
 }

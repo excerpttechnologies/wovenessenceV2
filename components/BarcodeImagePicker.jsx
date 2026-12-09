@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import { compressImage } from '@/lib/imageFile';
 import { barcodeImageProblem, BARCODE_IMAGE_ACCEPT, BARCODE_IMAGE_MESSAGES } from '@/lib/barcodeImage';
+import { useImageWithFallback } from '@/lib/useImageFallback';
 
 /* THE BARCODE IMAGE - picking, showing and uploading the picture of ONE
    barcode (lib/barcodeImage.js says where it is kept and why). Shared by
@@ -62,11 +63,8 @@ export async function uploadBarcodeImage(file) {
 /* A barcode image, or why there is none - never a broken-image icon: a
    picture that fails to load says so in the same fixed box. */
 export function BarcodeImageThumb({ src, fallbackSrc = '', alt = 'Barcode image', height = 160, emptyText = 'No barcode image available.', label = '', onClick = null }) {
-  const [failed, setFailed] = useState(false);
-  const [usingFallback, setUsingFallback] = useState(false);
-  useEffect(() => { setFailed(false); setUsingFallback(false); }, [src, fallbackSrc]);
-  const imageSrc = usingFallback ? fallbackSrc : (src || fallbackSrc);
-  const shown = Boolean(imageSrc) && !failed;
+  const img = useImageWithFallback(src, fallbackSrc);
+  const shown = !img.failed;
   return (
     <div className="min-w-0">
       {label ? <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-inkmuted">{label}</div> : null}
@@ -74,18 +72,16 @@ export function BarcodeImageThumb({ src, fallbackSrc = '', alt = 'Barcode image'
         {shown
           ? (
             <img
-              src={imageSrc}
+              src={img.src}
               alt={alt}
-              onError={() => {
-                if (!usingFallback && src && fallbackSrc && fallbackSrc !== src) setUsingFallback(true);
-                else setFailed(true);
-              }}
+              onError={img.onError}
+              onLoad={img.onLoad}
               className="max-h-full max-w-full object-contain cursor-pointer"
               onClick={onClick}
               title="Click to enlarge"
             />
           )
-          : <span>{imageSrc ? 'The barcode image could not be loaded.' : emptyText}</span>}
+          : <span>{(src || fallbackSrc) ? 'The barcode image could not be loaded.' : emptyText}</span>}
       </div>
     </div>
   );

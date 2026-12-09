@@ -10,6 +10,7 @@ import Uom from '@/models/Uom';
 import Hsn from '@/models/Hsn';
 import ProductImage from '@/models/ProductImage';
 import { imageUrl } from '@/lib/inventory';
+import { getImageUrlList } from '@/lib/imageUrl';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { barcodeLocationFilter } from '@/lib/reports';
 
@@ -270,7 +271,7 @@ export async function GET(req) {
         || imageByItemKey.get(code)
         || (nameIsUnique ? imageByItemKey.get(nm) : '')
         || '',
-      additionalImages: ecommerce?.additionalImages || [],
+      additionalImages: getImageUrlList(ecommerce?.additionalImages),
       itemCode: i.itemCode || '',
       hsnCode: hsn?.code || '',
       group: groupName,

@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useState } from 'react';
 import Icon from './Icon';
+import { useImageWithFallback } from '@/lib/useImageFallback';
 
 /* Product thumbnail with a real fallback.
 
@@ -15,30 +15,34 @@ import Icon from './Icon';
    fallback shows the item's initials, which is more use at a counter than a
    generic icon - it tells the operator which line they are looking at.
 
-   `onOpen` makes the thumbnail a button; without it the image is inert, so
-   a decorative thumbnail is not a dead control. */
+   With R2 delivery enabled, useImageWithFallback tries the primary URL, falls
+   back once to a local `/images/...` or `/august_8A_images/...` asset if one
+   exists, and caches known-broken URLs to avoid repeat failing requests. */
 
-/* `width` (optional, 21-10-2026) widens the box past `size` for the till's
-   top-right photo; without it the box stays the square it always was */
+export function FallbackImg({ src, secondarySrc = '', alt = '', ...props }) {
+  const img = useImageWithFallback(src, secondarySrc);
+  if (img.failed) return null;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={img.src} alt={alt} onError={img.onError} onLoad={img.onLoad} {...props} />;
+}
+
 export default function ProductImage({ src, alt = '', size = 40, width, onOpen, className = '', fit = 'cover' }) {
-  const [failed, setFailed] = useState(false);
-
-  /* a new src gets a fresh chance - without this, one failure would
-     permanently blank the slot as the operator scrolls through items */
-  useEffect(() => { setFailed(false); }, [src]);
+  const img = useImageWithFallback(src);
 
   const box = { width: width || size, height: size, minWidth: width || size };
   const initials = String(alt || '')
     .split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
 
-  const inner = src && !failed ? (
+  const inner = !img.failed ? (
+    // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={src}
+      src={img.src}
       alt={alt}
       loading="lazy"
       decoding="async"
       className={'block h-full w-full rounded ' + (fit === 'contain' ? 'object-contain' : 'object-cover')}
-      onError={() => setFailed(true)}
+      onError={img.onError}
+      onLoad={img.onLoad}
     />
   ) : (
     <span
@@ -57,12 +61,12 @@ export default function ProductImage({ src, alt = '', size = 40, width, onOpen, 
   return (
     <button
       type="button"
-      title={src && !failed ? 'Tap to enlarge' : 'No image'}
-      aria-label={src && !failed ? 'Enlarge image of ' + alt : 'No image for ' + alt}
-      disabled={!src || failed}
-      className={'block shrink-0 overflow-hidden rounded ' + (src && !failed ? 'cursor-zoom-in ring-offset-1 hover:ring-2 hover:ring-brand ' : 'cursor-default ') + className}
+      title={!img.failed ? 'Tap to enlarge' : 'No image'}
+      aria-label={!img.failed ? 'Enlarge image of ' + alt : 'No image for ' + alt}
+      disabled={img.failed}
+      className={'block shrink-0 overflow-hidden rounded ' + (!img.failed ? 'cursor-zoom-in ring-offset-1 hover:ring-2 hover:ring-brand ' : 'cursor-default ') + className}
       style={box}
-      onClick={(e) => { e.stopPropagation(); onOpen(); }}
+      onClick={(e) => { e.stopPropagation(); onOpen(img.src); }}
     >
       {inner}
     </button>

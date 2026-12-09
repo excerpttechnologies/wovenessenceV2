@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import styles from './dashboard.module.css';
-import ProductImage from '../ProductImage';
+import ProductImage, { FallbackImg } from '../ProductImage';
 import { EmptyState, Glyph, SectionHead } from './ui';
 import { inr, percent, units } from './format';
 
@@ -134,7 +134,7 @@ export default function TopProducts({ products, loading }) {
             >
               Close
             </button>
-            <img
+            <FallbackImg
               src={preview.src}
               alt={preview.alt}
               decoding="async"

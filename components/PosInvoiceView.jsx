@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import ProductImage from '@/components/ProductImage';
+import ProductImage, { FallbackImg } from '@/components/ProductImage';
 import BarcodeSvg from '@/components/BarcodeSvg';
 import Icon from '@/components/Icon';
 import { shareEmail } from '@/lib/shareRoutes';
@@ -552,7 +552,7 @@ export default function PosInvoiceView({ id, onBack, backLabel = 'Back', endpoin
             {!previewImage.hover && (
               <button type="button" aria-label="Close image preview" className="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/70 text-white" onClick={() => setPreviewImage(null)}>&times;</button>
             )}
-            <img src={previewImage.src} alt={previewImage.alt} className="max-h-[65vh] max-w-[60vw] object-contain" />
+            <FallbackImg src={previewImage.src} alt={previewImage.alt} className="max-h-[65vh] max-w-[60vw] object-contain" />
           </div>
         </div>
       )}

@@ -3435,6 +3435,7 @@ import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess
 import { barcodeLocationFilter } from '@/lib/reports';
 import { triggerStorefrontRevalidation } from '@/lib/storefrontRevalidate';
 import { resolveAndVerifyProductImage } from '@/lib/ecommerceImageSync';
+import { getImageUrlList } from '@/lib/imageUrl';
 
 /* /api/product-eccom - list only, read-only (19-10-2026).
 
@@ -4181,6 +4182,9 @@ async function listAllErpBarcodes({
       _id: `erp-barcode-${String(barcodeRow._id)}`,
       barcode,
       barcodeImage: image,
+      ...(Array.isArray(productForBarcode?.additionalImages)
+        ? { additionalImages: getImageUrlList(productForBarcode.additionalImages) }
+        : {}),
       itemId: item ? String(item._id) : product?.itemId || '',
       itemLabel: [itemCode, itemName].filter(Boolean).join(' - '),
       ecommItemCode: product?.ecommItemCode || itemCode,
@@ -5472,6 +5476,9 @@ export async function GET(req) {
           || imageByItemCode.get(itemCodeMapKey(r.businessId, item?.itemCode))
           || imageByItemCode.get(itemCodeMapKey(r.businessId, row.ecommItemCode))
           || '',
+        ...(Array.isArray(row.additionalImages)
+          ? { additionalImages: getImageUrlList(row.additionalImages) }
+          : {}),
         businessName: businessName || '',
         itemLabel: item ? [item.itemCode, item.name].filter(Boolean).join(' - ') : '',
         ecommItemCode: row.ecommItemCode || item?.itemCode || '',

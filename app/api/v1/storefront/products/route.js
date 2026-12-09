@@ -22,6 +22,7 @@ import {
 } from '@/lib/ecommerceFilterConfig';
 import { classificationGroupKeyFor } from '@/lib/productClassificationConstants';
 import { storefrontKeyConfigured, validStorefrontKey } from '@/lib/storefrontAuth';
+import { getImageUrl, getImageUrlList } from '@/lib/imageUrl';
 
 const json = (data, status = 200, headers = {}) => Response.json(data, { status, headers });
 const PAGE_SIZE = 24;
@@ -180,8 +181,8 @@ export async function GET(req) {
       name: product.displayName || item.name || '',
       description: product.printDescriptionOverride || item.description || '',
       productType: product.productType || '',
-      image: product.image || item.image || '',
-      additionalImages: product.additionalImages || [],
+      image: getImageUrl(product.image || item.image || ''),
+      additionalImages: getImageUrlList(product.additionalImages),
       price: product.barcodePriceOverride ?? item.rsp ?? null,
       discountPercent: product.ecommOffPercent ?? null,
       barcodeStatusOverride: product.barcodeStatusOverride || '',

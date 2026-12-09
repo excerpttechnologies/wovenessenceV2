@@ -7,6 +7,8 @@ import BarcodeSvg from './BarcodeSvg';
 import { useOptions } from './useOptions';
 import { useScope } from './ScopeContext';
 import { download, fmt, toCsv } from '@/lib/format';
+import { useImageWithFallback } from '@/lib/useImageFallback';
+import { FallbackImg } from './ProductImage';
 
 /* ==========================================================================
    STOCK GALLERY - the visual inventory screen.
@@ -133,13 +135,13 @@ function money(value) {
 }
 
 function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
-  const [broken, setBroken] = useState(false);
-  const showImage = card.imageUrl && !broken;
+  const img = useImageWithFallback(card.imageUrl);
+  const showImage = !img.failed;
   return (
     <article className={`min-w-0 overflow-hidden rounded-xl border border-line bg-white text-left shadow-sm transition hover:border-brand hover:shadow-md ${compact ? 'flex h-full flex-col' : ''}`}>
       <button
         type="button"
-        onClick={() => showImage && onZoom(card)}
+        onClick={() => showImage && onZoom({ ...card, imageUrl: img.src })}
         disabled={!showImage}
         aria-label={showImage ? `Preview image for ${card.itemName || card.itemCode}` : `No image available for ${card.itemCode}`}
         className={`group relative block w-full shrink-0 overflow-hidden bg-[#f4f3ef] ${compact ? 'h-[120px] p-1' : 'h-[360px] p-3 sm:h-[400px] lg:h-[450px]'}`}
@@ -147,12 +149,13 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
         {showImage ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={card.imageUrl}
+            src={img.src}
             alt={card.itemName || card.itemCode}
             loading="lazy"
             decoding="async"
             className="h-full w-full rounded-lg object-contain transition-transform duration-300 group-hover:scale-[1.02]"
-            onError={() => setBroken(true)}
+            onError={img.onError}
+            onLoad={img.onLoad}
           />
         ) : (
           <div className={`flex h-full w-full flex-col items-center justify-center rounded-lg border border-dashed border-[#cbd3dd] bg-[#f7f8fa] text-[#7b8797] ${compact ? 'gap-1' : 'gap-3'}`}>
@@ -1090,8 +1093,7 @@ export default function StockGallery({ stockImageReport = false }) {
               </button>
             </header>
             <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#f4f3ef] p-3 sm:p-6">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              <FallbackImg
                 src={preview.imageUrl}
                 alt={preview.itemName || preview.itemCode}
                 className={`max-h-full max-w-full object-contain transition-transform duration-200 ${previewZoomed ? 'scale-150' : ''}`}

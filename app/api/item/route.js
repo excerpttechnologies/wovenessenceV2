@@ -13,6 +13,7 @@ import {
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { globalContactBusinessFilter } from '@/lib/contacts';
 import { applyMasterScope, resolveRecordScope } from '@/lib/masterDataScope';
+import { getImageUrl } from '@/lib/imageUrl';
 
 /* Permission gate for this screen.
 
@@ -135,7 +136,11 @@ export async function GET(req) {
     .lean();
 
   const shapeRow = canSeeFullItem ? itemFieldsOnly : posSafeItemFieldsOnly;
-  const shapedRows = rows.map((r) => ({ ...shapeRow(r), _id: String(r._id), image: r.image || barcodeImageByCode[String(r.itemCode)] || '' }));
+  const shapedRows = rows.map((r) => ({
+    ...shapeRow(r),
+    _id: String(r._id),
+    image: getImageUrl(r.image || barcodeImageByCode[String(r.itemCode)] || ''),
+  }));
   return json({
     rows: shapedRows,
     labels: await resolveRefLabels(shapedRows),

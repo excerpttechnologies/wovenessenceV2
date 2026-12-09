@@ -7,6 +7,7 @@ import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { getImageUrl, getImageUrlList } from '@/lib/imageUrl';
 
 const json = (d, s = 200) => Response.json(d, { status: s });
 const PER_PAGE = 20;
@@ -123,7 +124,10 @@ export async function GET(req) {
         itemId: String(r._id),
         name: r.name || '',
         displayName: ecommerce?.displayName || '',
-        image: ecommerce?.image || r.image || '',
+        image: getImageUrl(ecommerce?.image || r.image || ''),
+        ...(Array.isArray(ecommerce?.additionalImages)
+          ? { additionalImages: getImageUrlList(ecommerce.additionalImages) }
+          : {}),
         stock: stockByCode.get(String(r.itemCode || '').toLowerCase()) || 0,
       };
     }),
@@ -228,6 +232,8 @@ export async function PATCH(req) {
     product: {
       ...item.toObject(),
       ...updated,
+      image: getImageUrl(updated?.image || item?.image || ''),
+      additionalImages: getImageUrlList(updated?.additionalImages),
       _id: String(item._id),
       itemId: String(item._id),
       name: item.name || '',
