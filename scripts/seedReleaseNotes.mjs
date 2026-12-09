@@ -28,7 +28,7 @@ const RELEASE = {
   description:
     'A shorter path to the documents an operator creates every day, a sidebar '
     + 'that remembers the screens each account uses most, and a dashboard '
-    + 'announcement that tells the team what changed.',
+    + 'announcement that tells the team what\'s new.',
   /* Published on the day the seed runs. The dashboard formats the day in
      India time, so a fresh install announces the day it went live rather
      than a date fixed in the past. */
