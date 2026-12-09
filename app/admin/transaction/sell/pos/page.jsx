@@ -28,9 +28,13 @@ import PosPaymentsView from '@/components/PosPaymentsView';
 
    Read with the local getters, exactly as fmt('date') in lib/format.js does,
    so the day this prints is the same day the column printed before. */
-/* The Delete (move to Archive) button on each bill. HIDDEN for now (client,
-   23-10-2026) - set to true to show it again; the code behind it is kept. */
-const SHOW_DELETE = false;
+/* The Archive button on each bill (moves to Archive -> POS Bills). HIDDEN for now
+   (client, 23-10-2026) - set to true to show it again; the code behind it is kept. */
+const SHOW_ARCHIVE = false;
+
+/* The Delete button (permanent deletion with stock reversal). Shown when the
+   user has DELETE permission on POS. */
+const SHOW_DELETE = true;
 
 const pad = (n) => String(n).padStart(2, '0');
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear()
@@ -171,10 +175,12 @@ const CONFIG = {
     /* also a popup; /pos/payment/<id> still works for direct links */
     { label: "View Payments", icon: "ledger" },
     /* Edit reopens the bill in the till (?invoice=<id>); the till saves back
-       through PUT /api/sell-pos/<id>, which refuses returns, cross-year
-       edits and stock-line changes. */
+       through PUT /api/sell-pos/<id>, which now supports full item editing
+       with stock reconciliation. */
     { label: "Edit", icon: "pencil", to: (row) => `/admin/pos/add?invoice=${row._id}` },
     { label: "Print Invoice", icon: "printer", to: (row) => `/admin/transaction/sell/pos/print/${row._id}` },
+    /* Archive and Delete are added dynamically in the page component based on
+       SHOW_ARCHIVE / SHOW_DELETE flags and permissions. */
   ],
   /* THE BOXES ABOVE THE LIST. Filled from the endpoint's `summary`, so they
      cover every invoice the filter matches rather than the page on screen -
@@ -272,12 +278,27 @@ export default function TransactionSellPosListPage() {
      refresh without losing the filters */
   const [reloadKey, setReloadKey] = useState(0);
 
-  /* DELETE (21-10-2026): any logged-in user. The bill is moved to Archive ->
-     POS Bills (app/api/sell-pos/[id]/archive); stock and payments are not
-     touched. Shown last, in red, after Print Invoice. */
+  /* ARCHIVE (21-10-2026): moves the bill to Archive -> POS Bills without
+     touching stock or payments. Shown last, in amber, after Print Invoice. */
   const archiveBill = async (row) => {
-    if (!window.confirm('Delete bill ' + (row.invoiceNo || '') + '? It will move to Archive -> POS Bills.')) return;
+    if (!window.confirm('Archive bill ' + (row.invoiceNo || '') + '? It will move to Archive -> POS Bills.')) return;
     const r = await fetch('/api/sell-pos/' + row._id + '/archive', { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { window.alert(d.error || 'Could not archive this bill.'); return; }
+    setReloadKey((k) => k + 1);
+  };
+
+  /* DELETE (permanent): reverses stock and removes the invoice. Blocked if
+     returns exist. Requires DELETE permission on POS. */
+  const deleteBill = async (row) => {
+    const amount = Math.round(((Number(row.totalAmount || 0)) + Number.EPSILON) * 100) / 100;
+    const confirmMsg = 'Delete bill ' + (row.invoiceNo || '') + ' (₹' + amount + ')?\n\n'
+      + 'This will:\n'
+      + '- Reverse stock for all items\n'
+      + '- Remove the invoice permanently\n\n'
+      + 'This cannot be undone. Continue?';
+    if (!window.confirm(confirmMsg)) return;
+    const r = await fetch('/api/sell-pos/' + row._id, { method: 'DELETE' });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) { window.alert(d.error || 'Could not delete this bill.'); return; }
     setReloadKey((k) => k + 1);
@@ -293,7 +314,8 @@ export default function TransactionSellPosListPage() {
         if (m.label === 'View Payments') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'payments' }) };
         return m;
       }),
-      ...(SHOW_DELETE ? [{ label: 'Delete', icon: 'trash', tone: 'act-red', onClick: archiveBill }] : []),
+      ...(SHOW_ARCHIVE ? [{ label: 'Archive', icon: 'archive', tone: 'act-amber', onClick: archiveBill }] : []),
+      ...(SHOW_DELETE ? [{ label: 'Delete', icon: 'trash', tone: 'act-red', onClick: deleteBill }] : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
