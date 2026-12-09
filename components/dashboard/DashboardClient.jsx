@@ -16,6 +16,7 @@ import RegionPerformance from './RegionPerformance';
 import ChannelPerformance from './ChannelPerformance';
 import ForecastPanel from './ForecastPanel';
 import DataNotes from './DataNotes';
+import ClosingStockPanel from './ClosingStockPanel';
 import ReleaseAnnouncement from './ReleaseAnnouncement';
 import { EmptyState, ErrorPanel, Glyph, Skeleton, StatusPill } from './ui';
 import { useScope } from '@/components/ScopeContext';
@@ -470,6 +471,8 @@ export default function DashboardClient() {
             recommendations={data.recommendations}
             inventory={data.inventory}
           />
+
+          <ClosingStockPanel />
 
           <DataNotes dataQuality={data.dataQuality} meta={data.meta} />
 
