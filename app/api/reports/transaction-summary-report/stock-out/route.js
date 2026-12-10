@@ -5,6 +5,7 @@ import CompanyLocation from '@/models/CompanyLocation';
 import StockMovement from '@/models/StockMovement';
 import { BarcodeLabel } from '@/lib/barcodeLabel';
 import { json, num, r2, requireReportScope, dateRange } from '@/lib/reports';
+import { imageUrl } from '@/lib/inventory';
 
 const OUTGOING_TYPES = ['TRANSFER_OUT', 'TRANSFER_RETURN_OUT', 'ECOM_OUT'];
 
@@ -67,7 +68,7 @@ export async function GET(req) {
       qty: r2(qty),
       rate: r2(rate),
       value: r2(qty * rate),
-      imageUrl: barcode?.imageUrl || '',
+      imageUrl: imageUrl(barcode?.imageUrl || '', barcode?.barcodeNo || barcode?.barcodeGenerated || ''),
     };
   });
 

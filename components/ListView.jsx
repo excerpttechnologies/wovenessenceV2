@@ -2529,6 +2529,7 @@ import Toolbar from "./Toolbar";
 import ModalForm from "./ModalForm";
 import FilterPanel, { filterDefaults } from "./FilterPanel";
 import { useScope } from "./ScopeContext";
+import ProductImage from "./ProductImage";
 import NumberedPager, { SortHeader } from "./NumberedPager";
 import Modal from "./Modal";
 import ConfirmDialog from "./ConfirmDialog";
@@ -2997,11 +2998,10 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
     } else if (col.f === "dash") {
       } else if (col.f === "image") {
       content = raw ? (
-        <img
-          src={raw}
-          alt=""
-          className="h-10 w-10 rounded object-cover border border-line"
-          onError={(e) => { e.currentTarget.style.display = "none"; }}
+        <ProductImage
+          src={String(raw)}
+          alt={String(row.name || row.itemCode || row.barcodeNo || "")}
+          size={40}
         />
       ) : (
         <span className="text-cell">—</span>

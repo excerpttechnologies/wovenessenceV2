@@ -233,7 +233,7 @@ import { useRouter } from 'next/navigation';
 import ListView from '@/components/ListviewEccom';
 import Modal from '@/components/Modal';
 import Icon from '@/components/Icon';
-import ProductImage from '@/components/ProductImage';
+import ProductImage, { FallbackImg } from '@/components/ProductImage';
 import { useScope } from '@/components/ScopeContext';
 
 /* E-commerce -> product-eccom (19-10-2026).
@@ -477,7 +477,7 @@ function ProductView({ row, filters = [] }) {
     <div className="grid grid-cols-1 gap-4 md:grid-cols-[160px_1fr]">
       <div>
         {row.barcodeImage
-          ? <img src={row.barcodeImage} alt={row.displayName || row.barcode || 'Product image'} className="w-full rounded border border-line object-cover" />
+          ? <FallbackImg src={row.barcodeImage} alt={row.displayName || row.barcode || 'Product image'} className="w-full rounded border border-line object-cover" />
           : <div className="flex h-40 items-center justify-center rounded border border-line text-[12px] text-inkmuted">No image</div>}
       </div>
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-[13px] sm:grid-cols-2">

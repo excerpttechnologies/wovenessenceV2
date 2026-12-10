@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import Icon from '@/components/Icon';
+import { FallbackImg } from '@/components/ProductImage';
 
 /* Gallery manager for the existing product-eccom Add/Edit form.
    Uploads real JPEG/PNG/WebP photos, previews them, reorders them, sets the
@@ -233,7 +234,7 @@ export default function ProductGalleryManager({
           <div className="f-label">Primary image</div>
           <div className="relative h-36 overflow-hidden rounded border border-line bg-white">
             {primaryUrl ? (
-              <img src={primaryUrl} alt="Primary product" className="h-full w-full object-cover" />
+              <FallbackImg src={primaryUrl} alt="Primary product" className="h-full w-full object-cover" />
             ) : (
               <div className="flex h-full items-center justify-center px-2 text-center text-[12px] text-inkmuted">
                 No primary image set
@@ -253,7 +254,7 @@ export default function ProductGalleryManager({
             <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {extras.map((url, index) => (
                 <li key={`${url}-${index}`} className="relative h-36 overflow-hidden rounded border border-line bg-white">
-                  <img src={url} alt={`Gallery image ${index + 1}`} className="h-full w-full object-cover" />
+                  <FallbackImg src={url} alt={`Gallery image ${index + 1}`} className="h-full w-full object-cover" />
                   {primaryUrl === url && (
                     <span className="absolute inset-x-0 bottom-0 bg-blue-600/80 py-0.5 text-center text-[10px] font-semibold uppercase tracking-wide text-white">
                       Primary

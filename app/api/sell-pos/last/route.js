@@ -44,7 +44,7 @@ export async function GET(req) {
   if (y) filter.finYear = y;
 
   const last = await PosInvoice.findOne(filter)
-    .sort({ createdAt: -1, _id: -1 })
+    .sort({ _id: -1 })
     .select('invoiceNo')
     .lean();
 

@@ -5,6 +5,7 @@ import Icon from '@/components/Icon';
 import MultiSelect from '@/components/MultiSelect';
 import { useOptions } from '@/components/useOptions';
 import { useScope } from '@/components/ScopeContext';
+import { useImageWithFallback } from '@/lib/useImageFallback';
 
 function dateValue(date) {
   const year = date.getFullYear();
@@ -72,18 +73,19 @@ function SelectField({ label, children }) {
 }
 
 function ResultCard({ row }) {
-  const [imageFailed, setImageFailed] = useState(false);
+  const img = useImageWithFallback(row.imageUrl);
 
   return (
     <article className="overflow-hidden rounded-lg border border-line bg-white">
-      {row.imageUrl && !imageFailed ? (
+      {!img.failed && img.src ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={row.imageUrl}
+          src={img.src}
           alt={row.itemName || row.itemCode || 'Sold item'}
           className="h-48 w-full bg-[#f2f4f8] object-contain"
           loading="lazy"
-          onError={() => setImageFailed(true)}
+          onError={img.onError}
+          onLoad={img.onLoad}
         />
       ) : (
         <div className="flex h-48 items-center justify-center bg-[#f2f4f8] text-[#9aa6ba]">

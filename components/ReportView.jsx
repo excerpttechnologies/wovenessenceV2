@@ -3184,6 +3184,7 @@ import Icon from './Icon';
 import MultiSelect from './MultiSelect';
 import StockFilterCard from './StockFilterCard';
 import { useScope } from './ScopeContext';
+import { useImageWithFallback } from '@/lib/useImageFallback';
 import NumberedPager from './NumberedPager';
 import { useOptions } from './useOptions';
 import { fmt, toCsv, toXlsHtml, download, printTable, XLSX_MIME } from '@/lib/format';
@@ -3608,37 +3609,29 @@ function AddFilterMenu({ filters, visible, onAdd }) {
 const PREVIEW = 320;
 function HoverImage({ src, alt, fallbackSrc }) {
   const [hover, setHover] = useState(false);
-  const [usingFallback, setUsingFallback] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const img = useImageWithFallback(src, fallbackSrc);
 
   useEffect(() => {
     setHover(false);
-    setUsingFallback(false);
-    setFailed(false);
   }, [src, fallbackSrc]);
 
-  const imageSrc = usingFallback ? fallbackSrc : (src || fallbackSrc);
-  const onError = () => {
-    if (!usingFallback && src && fallbackSrc && fallbackSrc !== src) setUsingFallback(true);
-    else setFailed(true);
-  };
-
-  if (!imageSrc || failed) return <span className="text-cell">—</span>;
+  if (img.failed || !img.src) return <span className="text-cell">—</span>;
 
   return (
     <>
       <img
-        src={imageSrc}
+        src={img.src}
         alt={alt || ''}
         className="h-10 w-10 cursor-zoom-in rounded border border-line object-cover"
-        onError={onError}
+        onError={img.onError}
+        onLoad={img.onLoad}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
       />
       {hover && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <img
-            src={imageSrc}
+            src={img.src}
             alt={alt || ''}
             style={{ width: PREVIEW, height: PREVIEW }}
             className="rounded-lg border border-line bg-white object-cover shadow-xl"

@@ -5,6 +5,7 @@ import Grc from '@/models/Grc';
 import { Supplier } from '@/lib/contacts';
 import { BarcodeLabel } from '@/lib/barcodeLabel';
 import { json, num, r2, requireReportScope, scopeFilter, dateRange } from '@/lib/reports';
+import { imageUrl } from '@/lib/inventory';
 
 function itemValue(item, qty, rate) {
   return r2(num(item.netAmount) || num(item.amount) || num(item.Amount) || qty * rate);
@@ -74,7 +75,12 @@ export async function GET(req) {
       if (image.imageUrl && !imageByCode.has(image.itemCode)) imageByCode.set(image.itemCode, image.imageUrl);
     });
     lines.forEach((line) => {
-      if (!line.imageUrl) line.imageUrl = imageByCode.get(line.itemCode) || '';
+      const raw = line.imageUrl || imageByCode.get(line.itemCode) || '';
+      line.imageUrl = imageUrl(raw, line.barcodeNo);
+    });
+  } else {
+    lines.forEach((line) => {
+      line.imageUrl = imageUrl(line.imageUrl, line.barcodeNo);
     });
   }
 

@@ -369,7 +369,7 @@ export async function GET(req) {
       totalItems: { select: 'items._id', value: (d) => (d.items || []).length },
     },
   })) ?? await PosInvoice.find(filter)
-    .sort({ createdAt: -1 })
+    .sort({ _id: -1 })
     .skip((page - 1) * perPage)
     .limit(perPage)
     .lean();

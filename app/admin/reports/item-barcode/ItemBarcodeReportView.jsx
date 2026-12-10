@@ -6,6 +6,7 @@ import MultiSelect from '@/components/MultiSelect';
 import { useOptions } from '@/components/useOptions';
 import { useScope } from '@/components/ScopeContext';
 import { download, printTable, toCsv, toXlsHtml } from '@/lib/format';
+import { getLocalFallbackImageUrl } from '@/lib/imageUrl';
 
 const EMPTY_FILTERS = {
   location: '',
@@ -30,8 +31,12 @@ function amount(value) {
 }
 
 function ItemImageCell({ row }) {
+  const rawSources = [row.imageUrl, row.itemImageUrl, row.legacyImageUrl].filter(Boolean);
   const sources = [...new Set(
-    [row.imageUrl, row.itemImageUrl, row.legacyImageUrl].filter(Boolean)
+    rawSources.flatMap((u) => {
+      const local = getLocalFallbackImageUrl(u);
+      return local && local !== u ? [u, local] : [u];
+    })
   )];
   const sourceKey = [row._id, ...sources].join('|');
   const [failed, setFailed] = useState({ key: '', count: 0 });

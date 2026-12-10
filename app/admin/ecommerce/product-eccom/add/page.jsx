@@ -5,6 +5,7 @@ import Icon from '@/components/Icon';
 import MultiSelect from '@/components/MultiSelect';
 import ClassificationPicker from '@/components/ClassificationPicker';
 import ProductGalleryManager from '@/components/ProductGalleryManager';
+import { FallbackImg } from '@/components/ProductImage';
 import { useScope } from '@/components/ScopeContext';
 import {
   CLASSIFICATION_GROUPS,
@@ -644,7 +645,7 @@ export default function ProductEccomAddPage() {
       return (
         <div>
           {v && (
-            <img
+            <FallbackImg
               src={v}
               alt="Product image from barcode"
               className="h-48 w-80 max-w-full cursor-zoom-in rounded border border-line object-cover"

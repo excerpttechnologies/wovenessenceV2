@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Icon from '@/components/Icon';
+import ProductImage from '@/components/ProductImage';
 import MultiSelect from '@/components/MultiSelect';
 import { useOptions } from '@/components/useOptions';
 import { useScope } from '@/components/ScopeContext';
@@ -360,7 +361,7 @@ export default function PurchaseDetailView({
                         </a>
                       ) : column.key === 'imageUrl' ? (
                         row.imageUrl
-                          ? <img src={row.imageUrl} alt={row.itemName || 'Item'} className="mx-auto h-9 w-9 rounded object-cover" />
+                          ? <div className="flex justify-center"><ProductImage src={row.imageUrl} alt={row.itemName || row.itemCode || 'Item'} size={36} /></div>
                           : <span className="text-inkmuted">-</span>
                       ) : column.key === 'date' ? fmt('date', row.date)
                         : ['qty', 'rate', 'value'].includes(column.key) ? fmt('amount', row[column.key])

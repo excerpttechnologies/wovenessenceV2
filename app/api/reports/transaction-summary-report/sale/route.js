@@ -6,6 +6,7 @@ import { BarcodeLabel } from '@/lib/barcodeLabel';
 import {
   json, num, r2, requireReportScope, salesDocuments, lineQty, lineItemCode, lineItemName,
 } from '@/lib/reports';
+import { imageUrl } from '@/lib/inventory';
 
 const lineRate = (item) => num(
   item.rsp ?? item.rate ?? item.sellingPrice ?? item.price ?? item['Rate']
@@ -106,7 +107,7 @@ export async function GET(req) {
     return {
       ...line,
       supplier: supplierById.get(line.supplierId || String(label?.supplierId || '')) || '',
-      imageUrl: line.imageUrl || label?.imageUrl || '',
+      imageUrl: imageUrl(line.imageUrl || label?.imageUrl || '', line.barcodeNo),
     };
   });
   const totals = rows.reduce((sum, line) => ({
