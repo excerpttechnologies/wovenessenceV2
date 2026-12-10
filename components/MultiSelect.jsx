@@ -36,6 +36,7 @@ export default function MultiSelect({
     : options.find((o) => String(o.value) === String(value ?? '')) || (value ? { value, label: String(value) } : null);
 
   const shown = options.filter((o) => {
+    if (o.selectionOnly) return false;
     if (o.addCustomer) return true;
     if (filterLocally && term && !String(o.label).toLowerCase().includes(term.toLowerCase())) return false;
     if (mode === 'multi') return !(value || []).map(String).includes(String(o.value));

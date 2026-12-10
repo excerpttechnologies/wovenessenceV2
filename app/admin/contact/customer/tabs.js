@@ -645,7 +645,7 @@ export const TABS = [
               "k": "typeId",
               "label": "Type",
               "type": "ref",
-              "ref": "contact-type",
+              "ref": "contact-type-customer",
               "req": true
             },
             /* AVAILABILITY SCOPE - see Masters > Master Data Scope. Blank

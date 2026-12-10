@@ -1547,11 +1547,14 @@ function RefField({ f, value, onChange, multi, onOptionChange, selectedOption })
   const [query, setQuery] = useState('');
   const [lastSelectedOption, setLastSelectedOption] = useState(null);
   const meetsMinimum = !f.minSearch || query.trim().length >= f.minSearch;
-  const { options, loading, error } = useOptions(f.ref, query, meetsMinimum);
+  const isContactType = !multi && f.k === 'typeId' && f.ref?.startsWith('contact-type-');
+  const { options, loading, error } = useOptions(
+    f.ref, query, meetsMinimum, isContactType && value ? { selectedTypeId: value } : null,
+  );
   /* the remembered pick only while it is still the value - a value changed
      from outside (e.g. Stock Point following the header location) must not
      leave the old option pinned to the top of the list */
-  const currentSelectedOption = selectedOption
+  const currentSelectedOption = isContactType ? null : selectedOption
     || (lastSelectedOption && lastSelectedOption.value === value ? lastSelectedOption : null);
   const displayedOptions = currentSelectedOption && !options.some((option) => option.value === currentSelectedOption.value)
     ? [currentSelectedOption, ...options]
@@ -1559,6 +1562,7 @@ function RefField({ f, value, onChange, multi, onOptionChange, selectedOption })
   return (
     <MultiSelect
       mode={multi ? 'multi' : 'single'}
+      filterLocally={!isContactType}
       options={displayedOptions}
       loading={loading}
       error={error}

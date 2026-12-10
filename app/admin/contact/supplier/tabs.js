@@ -20,7 +20,7 @@ export const TABS = [
               "k": "typeId",
               "label": "Type",
               "type": "ref",
-              "ref": "contact-type",
+              "ref": "contact-type-supplier",
               "req": true
             },
             /* AVAILABILITY SCOPE - see Masters > Roles & Permissions >

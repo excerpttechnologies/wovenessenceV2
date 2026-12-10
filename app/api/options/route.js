@@ -5715,7 +5715,7 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { getSessionLocationAccess, resolveAuthorizedScope } from '@/lib/locationAccess';
-import { contactTypeDisplayName } from '@/lib/contactTypeLabels';
+import { contactTypeDisplayName, contactTypeOption, distinctContactTypeOptions } from '@/lib/contactTypeLabels';
 import {
   screenDenialAnyAction,
   effectivePermissions,
@@ -6493,6 +6493,24 @@ export async function GET(req) {
       moduleKey: scopeModule.key,
       locationIds: scopeLocationIds,
     });
+  }
+
+  if (ref.startsWith('contact-type-') && entry.where?.contactType) {
+    const projection = 'name contactType status businessId loyaltySchemeId';
+    const rows = await Model.find({ ...filter, ...entry.where }).select(projection).lean();
+    const options = distinctContactTypeOptions(rows, {
+      businessId: sp.get('business') || '',
+      query: sp.get('q') || '',
+    }).slice(0, 200);
+    const selectedId = sp.get('selectedTypeId');
+    if (selectedId && isValidObjectId(selectedId) && !options.some((option) => option.value === selectedId)) {
+      // Older contacts can point at a duplicate, inactive, or wrong-kind type.
+      // Resolve its label under the same access scope for display only.
+      const selected = rows.find((row) => String(row._id) === selectedId)
+        || await Model.findOne({ ...filter, _id: selectedId }).select(projection).lean();
+      if (selected) options.push({ ...contactTypeOption(selected), selectionOnly: true });
+    }
+    return json({ options });
   }
 
   if (entry.kind) filter.contactKind = entry.kind;
