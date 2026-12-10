@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import AnswerView from './AnswerView';
+import { useScope } from '../ScopeContext';
 import KnowledgeBasePanel from './KnowledgeBasePanel';
 import {
   clearAll, createConversation, loadHistory, newId, saveHistory,
@@ -82,6 +83,7 @@ const selectClass = 'h-8 min-w-0 max-w-[200px] truncate rounded-md border border
 
 export default function AiAssistantClient({ variant = 'page', onClose = null }) {
   const compact = variant === 'panel';
+  const { business, location, finYear, businessReady, locationReady } = useScope();
   const [meta, setMeta] = useState(null);
   const [metaError, setMetaError] = useState('');
   const [loadingMeta, setLoadingMeta] = useState(true);
@@ -90,7 +92,7 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
   const [ready, setReady] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [input, setInput] = useState('');
-  const [filters, setFilters] = useState({ company: '', branch: '', channel: 'all' });
+  const [filters, setFilters] = useState({ company: '@current', branch: '', channel: '' });
   const [view, setView] = useState('chat');
   const [stage, setStage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -250,6 +252,10 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
   const ask = useCallback(async (question, { retryTurnId = null } = {}) => {
     const text = String(question || '').trim();
     if (!text || busy) return;
+    if (filters.company === '@current' && (!businessReady || (business && !locationReady))) {
+      setBanner('Wait for the ERP company and location to load.');
+      return;
+    }
 
     setBanner('');
     setBusy(true);
@@ -299,9 +305,11 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
           question: text,
           stream: true,
           filters: {
-            company: filters.company || undefined,
-            branch: filters.branch || undefined,
-            channel: filters.channel || 'all',
+            company: filters.company === '@current' ? business : filters.company,
+            branch: filters.branch,
+            channel: filters.channel || undefined,
+            locationId: filters.company === '@current' && !filters.branch ? location : '',
+            finYear,
           },
           context: followUpContext(),
           history: (active?.turns || [])
@@ -309,7 +317,7 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
             .slice(-6)
             .flatMap((row) => ([
               { role: 'user', content: row.question },
-              { role: 'assistant', content: row.answer?.summary || row.error || '' },
+              { role: 'assistant', content: row.answer?.type === 'erp_report' || row.answer?.kpis?.length ? '' : row.answer?.summary || '' },
             ])),
         }),
         signal: controller.signal,
@@ -380,7 +388,7 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [active, busy, commitTurn, filters, followUpContext, updateActive]);
+  }, [active, busy, business, businessReady, commitTurn, filters, finYear, followUpContext, location, locationReady, updateActive]);
 
   /* --------------------------------------------------------------- render -- */
 
@@ -395,7 +403,7 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
   const provider = meta?.provider || null;
   const companyOptions = meta?.scope?.companies || [];
   const branchOptions = (meta?.scope?.branches || []).filter((branch) => (
-    !filters.company || branch.businessId === filters.company
+    !filters.company || branch.businessId === (filters.company === '@current' ? business : filters.company)
   ));
   const channelOptions = meta?.scope?.channels || [
     { value: 'all', label: 'All channels' },
@@ -598,7 +606,8 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
             onChange={(event) => setFilter('company', event.target.value)}
             aria-label="Company filter"
           >
-            <option value="">All companies in scope</option>
+            <option value="@current">Current ERP company and location</option>
+            <option value="">All authorised companies</option>
             {companyOptions.map((company) => (
               <option key={company.id} value={company.id}>{company.name}</option>
             ))}
@@ -628,6 +637,7 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
             onChange={(event) => setFilter('channel', event.target.value)}
             aria-label="Channel filter"
           >
+            <option value="">From question</option>
             {channelOptions.map((channel) => (
               <option key={channel.value} value={channel.value}>{channel.label}</option>
             ))}

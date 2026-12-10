@@ -10,6 +10,41 @@ Assistant**, or from the floating assistant button on any admin page.
 
 ---
 
+## Live reporting and acceptance
+
+The planner runs before general chat routing. It receives the tool schemas and the
+code-defined collection catalog, then can request up to four read-only ERP tools
+in a plan. The server validates the arguments and checks source report, company
+and location permissions before querying. Duplicate calls are collapsed within
+the request. General chat and knowledge retrieval continue to use the same chat
+interface.
+
+The POS Report adapter compares MongoDB bill aggregates with a separately read
+set of bill IDs and amounts under the same filters, using the POS Report's
+per-bill rounding. Catalog queries independently compare their matching record
+count with MongoDB. Other tools retain their existing ERP calculations and show
+the unavailable reconciliation checks in the validation panel. A failed
+reconciliation hides the affected report and displays the discrepancy. Planning,
+reconciliation and interpretation share a configurable correction budget.
+
+When `AI_SHARE_ERP_AGGREGATES=true`, the analyst receives only quantitative KPI
+displays with evidence IDs and reporting context. An independent AI request
+reviews the selected references. The server renders the selected backend numbers.
+Party names, transaction rows and the previous report's text are excluded from
+this review. The validation provider defaults to the planning provider in a
+separate request. A separately configured provider or base URL requires its own
+key. Successful model requests record latency and token usage when returned by
+the provider.
+
+Run `npm run test:ai-assistant` for the read-only database suite. Run
+`npm run test:ai-assistant:live` for real structured JSON and native tool
+invocation checks, the validator probe, and a MongoDB ping. For the authenticated
+20-question run configure `AI_E2E_URL`, `AI_E2E_COOKIE` (an authorized ERP
+session cookie) and `AI_E2E_EVIDENCE_FILE` (a new private output path).
+The evidence file contains the authorized report responses and reconciliation
+comparisons. The script exits unsuccessfully if any required validation is absent.
+Store credentials and evidence outside version control.
+
 ## 1. What existed before this change
 
 | Concern | Existing implementation that was reused |
@@ -87,20 +122,12 @@ The UI renders a visual only when its supporting array is non-empty.
 
 ### Layer 3 — Reasoning (`lib/ai-assistant/intent.js`, `orchestrator.js`, `provider.js`)
 
-1. Classify the question (sales, inventory, purchases, finance, customers,
-   branches, channels, e-commerce, website) and extract period and filters.
-2. Merge filters from the previous turn only when the question is a follow-up.
-3. Select tools — from rules, or from the model when a provider is configured.
-4. Run them through the BI layer; validate/normalise the numbers.
-5. Write the explanation from the returned figures:
-   - with an AI provider: the model phrases the answer and may only use the
-     supplied computed values;
-   - without one: `compose.js` templates write the same answer. This is a
-     supported degraded mode, and the UI says so instead of claiming live AI.
-6. Return prose, cards, tables, charts, sources, period and limitations.
-
-Aggregates used in prose are computed by the backend. The model cannot run
-queries, write data, or see collections.
+1. Resolve session permissions and the current company, branch, location and period.
+2. Ask the provider to route the question and plan the data calls.
+3. Run registered tools under the validated authorization and filter scope.
+4. Compare supported measurements against independent reads and the POS Report rules.
+5. Review selected KPI references through a separate AI request when aggregate sharing is enabled.
+6. Return the report and the actual validation outcomes.
 
 ---
 
@@ -123,7 +150,7 @@ All three require `reports.view` and run on the Node runtime with
 Add to `.env.local` (never commit it):
 
 ```bash
-# Optional. Without a key, the deterministic layer writes the answers.
+# Required for live report planning and general chat.
 AI_PROVIDER=openai          # openai | anthropic | gemini
 AI_API_KEY=sk-...
 AI_MODEL=gpt-4o-mini        # provider default used when omitted
@@ -132,8 +159,7 @@ AI_TIMEOUT_MS=25000         # 3s–60s, default 25s
 ```
 
 `/api/ai-assistant/meta` reports `provider.configured` so the header badge can
-be honest: *AI reasoning* when a key is present, *Deterministic analysis* when
-it is not. No key is ever sent to the browser.
+show the configured provider. A live request establishes whether it works. No key is ever sent to the browser.
 
 Supported providers: OpenAI-compatible (`/chat/completions`), Anthropic
 (`/v1/messages`), Gemini (`:generateContent`). Requests time out, retry once on

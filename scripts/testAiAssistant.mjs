@@ -26,6 +26,7 @@ import {
   PeriodError, defaultPeriod, detectPeriod, periodFromArgs, periodFromPreset, withComparison,
 } from '@/lib/ai-assistant/periods';
 import { classify, SUGGESTED_QUESTIONS } from '@/lib/ai-assistant/intent';
+import { assessResult } from '@/lib/ai-assistant/validation';
 import { runTool } from '@/lib/ai-assistant/tools';
 import { composeAnswer } from '@/lib/ai-assistant/compose';
 import { answerCsv, answerWorkbook } from '@/lib/ai-assistant/export';
@@ -144,12 +145,15 @@ async function main() {
     assert.equal(plan.period.start, '2026-09-01');
   });
 
-  ok('a genuinely unrecognised question asks for clarification', () => {
+  ok('a creative question is routed to general conversation', () => {
     const plan = classify('compose a poem about the sea', { today: TODAY });
-    assert.equal(plan.questionType, 'clarify');
+    assert.equal(plan.questionType, 'general');
+    assert.deepEqual(plan.tools, []);
   });
 
   group('Layer 2 - authorisation');
+  mongoose.set('autoCreate', false);
+  mongoose.set('autoIndex', false);
   await dbConnect();
   const session = {
     id: 'test-ai-assistant',
@@ -191,6 +195,29 @@ async function main() {
   const period = withComparisonSafe(periodFromPreset('last_month', { today: TODAY }));
   const filters = resolveFilters(scope, { channel: 'all' }, '');
   const ctx = { scope, filters, period, question: 'test', today: TODAY };
+
+  const pos = assessResult(await runTool('getPosReport', {}, ctx));
+  ok('POS bill totals reconcile against an independent report read', () => {
+    assert.equal(pos.available, true);
+    assert.ok(pos.checks.some((check) => check.layer === 'database' && check.passed));
+    assert.equal(pos.result.kpis.length, 2);
+    assert.ok(pos.result.kpis.every((card) => card.validationStatus === 'verified'));
+  });
+
+  console.log(JSON.stringify({
+    source: 'POS Report',
+    period: pos.result.period.label,
+    values: pos.result.kpis.map(({ label, value, referenceValue, difference }) => ({ label, value, referenceValue, difference })),
+  }));
+  const dynamic = assessResult(await runTool('queryERPData', {
+    collection: 'posinvoice', metric: 'count', groupBy: 'day',
+  }, ctx));
+  ok('the dynamic query count includes every match independently of displayed groups', () => {
+    assert.ok(dynamic.checks.some((check) => check.layer === 'database' && check.passed));
+    assert.equal(dynamic.result.kpis[0].validationStatus, 'verified');
+    assert.equal(dynamic.result.kpis[0].value, dynamic.result.kpis[0].referenceValue);
+    assert.ok(dynamic.result.tables[0].rows.length <= 25);
+  });
 
   const salesResult = await runTool('getSalesSummary', {
     startDate: period.start,

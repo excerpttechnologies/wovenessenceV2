@@ -101,6 +101,7 @@
     "hsr:sync": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/seedHsrOpening.mjs --sync",
     "hsr:sync:apply": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/seedHsrOpening.mjs --sync --apply",
     "test:barcode-import": "node --max-old-space-size=4096 --env-file=.env --import ./scripts/aliasRegister.mjs scripts/testBarcodeMasterImport.mjs",
+    "test:ai-assistant:live": "node --env-file-if-exists=.env --import ./scripts/aliasRegister.mjs scripts/testAiAssistantLive.mjs",
     "test:ai-assistant": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/testAiAssistant.mjs",
     "create-vector-index": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/createVectorIndex.mjs",
     "ingest:knowledge": "node --env-file-if-exists=.env --import ./scripts/aliasRegister.mjs scripts/ingestKnowledge.mjs",

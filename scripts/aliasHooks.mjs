@@ -14,6 +14,7 @@ import { pathToFileURL, fileURLToPath } from 'url';
 const ROOT = process.cwd();
 
 export async function resolve(specifier, context, next) {
+  if (specifier === 'next/headers') return next('next/headers.js', context);
   if (specifier.startsWith('@/')) {
     const target = path.join(ROOT, specifier.slice(2));
     /* the alias is written without an extension in some places */

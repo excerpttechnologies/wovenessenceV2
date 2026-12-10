@@ -73,6 +73,8 @@ function KpiCard({ card }) {
         <p className="text-[19px] font-bold leading-tight text-ink">{card.display}</p>
         <ChangePill change={card.change} changeLabel={card.changeLabel} />
       </div>
+      {card.report && <p className="mt-1 text-[11px] text-inkmuted">{card.report}</p>}
+      {card.validationStatus && <span className={validationTone(card.validationStatus)}>{validationLabel(card.validationStatus)}</span>}
       {card.note && <p className="mt-1.5 text-[11px] leading-snug text-inkmuted">{card.note}</p>}
     </div>
   );
@@ -195,6 +197,91 @@ function openPrintView(answer, options) {
   win.print();
 }
 
+function validationLabel(status) {
+  return ({
+    passed: 'Passed',
+    pending: 'Pending',
+    verified: 'Verified',
+    partially_verified: 'Partially verified',
+    failed: 'Failed',
+    unavailable: 'Unavailable',
+  })[status] || 'Unavailable';
+}
+
+function validationTone(status) {
+  if (status === 'passed' || status === 'verified') return 'text-[11px] font-semibold text-[#116b3c]';
+  if (status === 'failed') return 'text-[11px] font-semibold text-red-700';
+  if (status === 'partially_verified' || status === 'pending') return 'text-[11px] font-semibold text-amber-700';
+  return 'text-[11px] font-semibold text-inkmuted';
+}
+
+const VALIDATION_STEPS = [
+  ['databaseConnection', 'Database connection'],
+  ['dataRetrieval', 'Data retrieval'],
+  ['permission', 'Source permissions'],
+  ['calculation', 'Calculation verification'],
+  ['reconciliation', 'ERP report reconciliation'],
+  ['interpretation', 'AI interpretation review'],
+];
+
+function ValidationDetails({ answer }) {
+  const validation = answer.validation;
+  if (!validation) return null;
+  return (
+    <details className="rounded-xl border border-line bg-white p-3.5 text-[12px]">
+      <summary className="cursor-pointer font-semibold text-ink">
+        View Validation Details <span className={'ml-2 ' + validationTone(validation.status)}>{validationLabel(validation.status)}</span>
+      </summary>
+      <dl className="mt-3 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+        {VALIDATION_STEPS.map(([key, label]) => (
+          <div key={key} className="flex justify-between gap-2">
+            <dt>{label}</dt>
+            <dd className={validationTone(validation.steps?.[key])}>{validationLabel(validation.steps?.[key])}</dd>
+          </div>
+        ))}
+      </dl>
+      {answer.reportScopes?.length > 0 && (
+        <ul className="mt-3 space-y-1">
+          {answer.reportScopes.map(({ title, period, filters }, index) => (
+            <li key={index} className="text-inkmuted">
+              <strong className="text-ink">{title}</strong>
+              {' ? '}{[period?.label, filters?.company, filters?.branch, filters?.location, filters?.channel, filters?.financialYear].filter(Boolean).join(' ? ')}
+            </li>
+          ))}
+        </ul>
+      )}
+      {answer.dataSources?.length > 0 && <p className="mt-2">{answer.dataSources.join(' ? ')}</p>}
+      {validation.checks?.length > 0 && (
+        <ul className="mt-3 space-y-1.5 border-t border-line pt-2">
+          {validation.checks.map((check, index) => (
+            <li key={index}>
+              <strong className={validationTone(check.passed ? 'passed' : 'failed')}>{validationLabel(check.passed ? 'passed' : 'failed')}</strong>
+              {' ? '}{check.label}
+              {check.referenceValue != null && (
+                <div className="text-inkmuted">
+                  Reported {check.value} {check.unit} ? Reference {check.referenceValue} ? Difference {check.difference}
+                  {' ? '}{check.source}{' ? '}{check.formula}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {validation.warnings?.length > 0 && (
+        <ul className="mt-3 list-disc space-y-1 pl-4 text-amber-800">
+          {validation.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+        </ul>
+      )}
+      {validation.corrections?.length > 0 && (
+        <ul className="mt-3 space-y-1 text-inkmuted">
+          {validation.corrections.map((correction, index) => <li key={index}>{correction.stage} retried ? {correction.reason}</li>)}
+        </ul>
+      )}
+      {validation.validatedAt && <p className="mt-2 text-inkmuted">Checked {formatDateTime(validation.validatedAt)}</p>}
+    </details>
+  );
+}
+
 export default function AnswerView({ answer, onAsk, onRetry, compact = false }) {
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState('');
@@ -251,9 +338,8 @@ export default function AnswerView({ answer, onAsk, onRetry, compact = false }) 
         <div className="min-w-0">
           <h2 className="text-[15px] font-bold tracking-tight text-ink">{answer.title}</h2>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-inkmuted">
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#e8f7ee] px-2 py-0.5 font-semibold text-[#116b3c]">
-              <span className="h-1.5 w-1.5 rounded-full bg-brand" />
-              {isAi ? 'AI reasoning' : 'Deterministic analysis'}
+            <span className={"inline-flex items-center gap-1 rounded-full bg-pillgrey px-2 py-0.5 " + validationTone(answer.validation?.status)}>
+              {answer.validation ? validationLabel(answer.validation.status) : isAi ? 'AI reasoning' : 'Assistant'}
             </span>
             {meta.period?.label && <span>{meta.period.label}</span>}
             {meta.period?.comparison?.label && <span>vs {meta.period.comparison.label}</span>}
@@ -320,6 +406,8 @@ export default function AnswerView({ answer, onAsk, onRetry, compact = false }) 
           </ul>
         </details>
       )}
+
+      <ValidationDetails answer={answer} />
 
       <footer className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-inkmuted">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">

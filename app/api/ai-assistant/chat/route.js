@@ -17,7 +17,7 @@ const HEADERS = {
 
 function fail(err) {
   const status = err && err.status && err.message ? err.status : 500;
-  if (status >= 500) console.error('[ai-assistant/chat]', err);
+  if (status >= 500) console.error('[ai-assistant/chat]', err?.code || err?.name || 'ERROR');
   return Response.json(
     {
       error: status >= 500
@@ -91,7 +91,7 @@ export async function POST(req) {
       { status: 400, headers: HEADERS });
   }
 
-  const question = String(body.question || '').trim();
+  const question = typeof body?.question === 'string' ? body.question.trim() : '';
   if (!question) {
     return Response.json({ error: 'Ask a question about your business.', code: 'EMPTY_QUESTION' },
       { status: 422, headers: HEADERS });
@@ -159,7 +159,7 @@ export async function POST(req) {
         audit(payload, null);
       } catch (err) {
         const status = err?.status && err.message ? err.status : 500;
-        if (status >= 500) console.error('[ai-assistant/chat] stream', err);
+        if (status >= 500) console.error('[ai-assistant/chat] stream', err?.code || err?.name || 'ERROR');
         send('error', {
           error: status >= 500
             ? 'The assistant could not complete that request. Please retry.'

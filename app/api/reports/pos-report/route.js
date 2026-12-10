@@ -219,6 +219,8 @@ import {
   linesOf, lineItemCode, lineItemName, lineQty,
 } from '@/lib/reports';
 
+import { posBillNet } from '@/lib/posReportTotals';
+
 /* /api/reports/pos-report - read-only.
 
    Finalized POS sales, bill by bill or item by item. Both tabs share one set
@@ -382,7 +384,7 @@ export async function GET(req) {
       ? num(b.taxableValue)
       : lines.reduce((a, l) => a + lineTaxable(l), 0));
     const d = filterLinesActive ? r2(lines.reduce((a, l) => a + lineDiscount(l), 0)) : discountOf(b, lines);
-    const n = filterLinesActive ? r2(lines.reduce((a, l) => a + lineAmount(l), 0)) : r2(b.totalAmount);
+    const n = filterLinesActive ? r2(lines.reduce((a, l) => a + lineAmount(l), 0)) : posBillNet(b);
     const salesPeople = [...new Set(lines.map((line) => personName.get(String(line.salesPerson || ''))).filter(Boolean))];
 
     return {
