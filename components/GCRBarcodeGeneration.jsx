@@ -4373,6 +4373,7 @@ import { renderToString } from "react-dom/server";
 import { useRouter } from "next/navigation";
 import { useScope } from "./ScopeContext";
 import GrcBarcodeLabelSheet, { Label, labelFor } from "./GrcBarcodeLabel";
+import TscLabelPanel from "./TscLabelPanel";
 import useBarcodeLabelFormat from "./useBarcodeLabelFormat";
 /* One geometry module for the sticker stock - the same one the label
    renderer lays a label out with and the GRC Barcode Print page prints
@@ -7196,7 +7197,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
   const { formats, format, formatName, setFormatName } = useBarcodeLabelFormat(open);
   const [paper, setPaper] = useState('stock_90x68');
   /* Printer bar profile: 'standard' draws the bars at the full readable size;
-     'tsc_te310' is the compact profile for the TSC TE310 (203dpi) - narrower
+     'tsc_te310' is the compact barcode profile - narrower
      symbol, shorter bars, module still at the scannable floor. The SAME
      profile drives the preview sheet and the hidden print render, so what is
      on screen is what comes off the printer. */
@@ -7205,6 +7206,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
 
   /* 90x68 mm ZPL Printer Integration */
   const [printerMode, setPrinterMode] = useState('boxb_4304e'); // 'boxb_4304e' | 'zpl_90x68' | 'tsc_te310' | 'browser'
+  const isTsc = printerMode === 'tsc_te310';
   const [zplConfig, setZplConfig] = useState(DEFAULT_ZPL_CONFIG);
   const [showZplConfigModal, setShowZplConfigModal] = useState(false);
   const [zplNotice, setZplNotice] = useState('');
@@ -8053,14 +8055,14 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                 {expectedLabels} label{expectedLabels === 1 ? '' : 's'}
                 {(isBoxp || isZplMode || paper === 'stock_90x68')
                   ? ' · 90 × 68 mm'
-                  : (format?.labelSize ? ' · ' + format.labelSize : '')}
+                  : (!isTsc && format?.labelSize ? ' · ' + format.labelSize : '')}
               </span>
             </div>
             {/* The same choices the GRC Barcode Print page offers, from
                 the same catalog - picking one re-lays the preview out at that
                 stock's real size and the Print run uses it unchanged. */}
             <div className="mb-3 flex flex-wrap items-center gap-3">
-              {!(isBoxp || isZplMode || paper === 'stock_90x68') && (
+              {!(isTsc || isBoxp || isZplMode || paper === 'stock_90x68') && (
                 <label className="flex items-center gap-1 text-xs text-gray-600">
                   Label
                   <select
@@ -8073,21 +8075,23 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                   </select>
                 </label>
               )}
-              <label className="flex items-center gap-1 text-xs text-gray-600">
-                Paper
-                <select
-                  value={paper}
-                  onChange={(event) => {
-                    const val = event.target.value;
-                    setPaper(val);
-                  }}
-                  className="rounded border border-gray-300 px-2 py-1 text-xs font-medium"
-                >
-                  <option value="a4">A4 SHEET</option>
-                  <option value="stock">LABEL STOCK 100 × 40 MM</option>
-                  <option value="stock_90x68">LABEL STOCK 90 × 68 MM</option>
-                </select>
-              </label>
+              {!isTsc && (
+                <label className="flex items-center gap-1 text-xs text-gray-600">
+                  Paper
+                  <select
+                    value={paper}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      setPaper(val);
+                    }}
+                    className="rounded border border-gray-300 px-2 py-1 text-xs font-medium"
+                  >
+                    <option value="a4">A4 SHEET</option>
+                    <option value="stock">LABEL STOCK 100 × 40 MM</option>
+                    <option value="stock_90x68">LABEL STOCK 90 × 68 MM</option>
+                  </select>
+                </label>
+              )}
               {!(isBoxp || isZplMode || paper === 'stock_90x68') && (
                 <label className="flex items-center gap-1 text-xs text-gray-600">
                   Barcode
@@ -8097,12 +8101,14 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                     className="rounded border border-gray-300 px-2 py-1 text-xs"
                   >
                     <option value="standard">Standard (full size)</option>
-                    <option value="tsc_te310">TSC TE310 (compact)</option>
+                    <option value="tsc_te310">{isTsc ? "Compact" : "TSC TE310 (compact)"}</option>
                   </select>
                 </label>
               )}
             </div>
-            {chosen.length === 0 ? (
+            {isTsc ? (
+              <TscLabelPanel rows={selectedRows} profile={barProfile} pendingCount={pendingBatch.length} />
+            ) : chosen.length === 0 ? (
               <div className="rounded border border-dashed border-gray-300 bg-white p-8 text-center text-sm text-gray-500">Select a barcode to preview.</div>
             ) : expectedLabels === 0 ? (
               <div className="rounded border border-dashed border-gray-300 bg-white p-8 text-center text-sm text-gray-500">
@@ -8192,7 +8198,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                   if (val === 'boxb_4304e' || val === 'boxp') {
                     setPaper('stock_90x68');
                   } else if (val === 'tsc_te310') {
-                    setBarProfile('tsc_te310');
+                    setBarProfile('standard');
                     setPaper('stock');
                   } else if (val === 'zpl_90x68') {
                     setPaper('stock_90x68');
@@ -8203,7 +8209,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                 className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-2xs"
               >
                 <option value="boxb_4304e">BOXP BP 4304e (300 DPI) [90×68 MM]</option>
-                <option value="tsc_te310">TSC TE310 (Browser / HTML 100×40 MM)</option>
+                <option value="tsc_te310">TSC Dual-column (50 × 40 mm stickers)</option>
                 <option value="zpl_90x68">Zebra / ZPL Thermal Printer (90×68 mm)</option>
                 <option value="browser">Standard Browser Printer (HTML/PDF)</option>
               </select>
@@ -8295,18 +8301,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                   <span>{directPrinting ? 'Sending to Printer...' : 'Direct Print (90×68 mm)'}</span>
                 </button>
               </>
-            ) : printerMode === 'tsc_te310' ? (
-              <button
-                type="button"
-                disabled={printing}
-                onClick={(event) => { if (event.detail > 1) return; runPrint(); }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-brand-dark disabled:opacity-60"
-                title="Print labels on TSC TE310 printer stock (100×40 mm 2-up)"
-              >
-                <Icon name="printer" size={14} />
-                <span>{printing ? 'Preparing...' : 'Print (TSC TE310)'}</span>
-              </button>
-            ) : (
+            ) : isTsc ? null : (
               <button
                 type="button"
                 disabled={printing}

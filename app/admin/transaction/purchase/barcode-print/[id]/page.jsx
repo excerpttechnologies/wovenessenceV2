@@ -103,6 +103,7 @@ import {
 import GrcZplLabelPreview from '@/components/GrcZplLabelPreview';
 import ZplPrinterConfigModal from '@/components/ZplPrinterConfigModal';
 import { PrintLabelPicker } from '@/components/GCRBarcodeGeneration';
+import TscLabelPanel from '@/components/TscLabelPanel';
 import {
   generateBatchZpl90x68,
   downloadPrnFile,
@@ -150,7 +151,7 @@ export default function GrcBarcodePrintPage() {
   const { formats, format, formatName, setFormatName } = useBarcodeLabelFormat(true);
   const [paper, setPaper] = useState('stock');
   /* Printer bar profile: 'standard' draws the bars at the full readable size;
-     'tsc_te310' is the compact profile for the TSC TE310 (203dpi) - narrower
+     'tsc_te310' is the compact barcode profile - narrower
      symbol, shorter bars, module still at the scannable floor. The SAME
      profile drives the on-screen sheet and the hidden print render, so what
      is previewed is what prints. */
@@ -159,6 +160,7 @@ export default function GrcBarcodePrintPage() {
 
   /* 90x68 mm ZPL Printer Integration */
   const [printerMode, setPrinterMode] = useState('browser'); // 'browser' | 'zpl_90x68'
+  const isTsc = printerMode === 'tsc_te310';
   /* The SAME Print Label Picker the Barcode Generation screen opens -
      selection, batch counts, format/paper choice and the print run all live
      inside it, so this page offers it rather than growing a second one. */
@@ -828,14 +830,14 @@ export default function GrcBarcodePrintPage() {
                 if (val === 'boxb_4304e' || val === 'boxp' || val === 'zpl_90x68') {
                   setPaper('stock_90x68');
                 } else if (val === 'tsc_te310') {
-                  setBarProfile('tsc_te310');
+                  setBarProfile('standard');
                   setPaper('stock');
                 }
               }}
               className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-2xs"
             >
               <option value="browser">Standard Browser Printer (HTML/PDF)</option>
-              <option value="tsc_te310">TSC TE310 (Browser / HTML 100×40 MM)</option>
+              <option value="tsc_te310">TSC Dual-column (50 × 40 mm stickers)</option>
               <option value="boxb_4304e">BOXP BP 4304e (300 DPI) [90×68 MM]</option>
               <option value="zpl_90x68">Zebra / ZPL Thermal Printer (90×68 mm)</option>
             </select>
@@ -915,7 +917,7 @@ export default function GrcBarcodePrintPage() {
                 {printing ? 'Preparing...' : 'Print Labels'}
               </button>
             </>
-          ) : (
+          ) : isTsc ? null : (
             <>
               <button
                 type="button"
@@ -1060,6 +1062,9 @@ export default function GrcBarcodePrintPage() {
             <GrcZplLabelPreview row={counted[zplPreviewIndex] || counted[0]} config={zplConfig} />
           </div>
         </div>
+      ) : isTsc ? (
+        <TscLabelPanel rows={counted} profile={barProfile}
+          pendingCount={pendingCount} />
       ) : (
         /* WHAT IS ON SCREEN IS WHAT IS PRINTED: the same component, the same
            rows, the same format and the same gutter as the print surface
