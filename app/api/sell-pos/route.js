@@ -459,7 +459,13 @@ export const POST = handler(async (req) => {
   if (scope.locationId) doc.locationId = scope.locationId;
   if (body.finYear) doc.finYear = body.finYear;
 
-  doc.date = body.data?.date ? new Date(body.data.date) : new Date();
+  if (String(session.role || '').trim() === ROLES.CASHIER) {
+    /* Cashiers can only bill on today's IST date — never allow backdating/future-dating. */
+    const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    doc.date = new Date(todayIst);
+  } else {
+    doc.date = body.data?.date ? new Date(body.data.date) : new Date();
+  }
   doc.customerId = body.data?.customerId && isValidObjectId(body.data.customerId) ? body.data.customerId : null;
   doc.customerContact = String(body.data?.customerContact || '');
   doc.counterId = body.data?.counterId && isValidObjectId(body.data.counterId) ? body.data.counterId : null;

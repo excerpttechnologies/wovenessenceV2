@@ -7108,6 +7108,10 @@ export default function PosTill() {
      box is locked on the POS CUSTOMER contact type, and POST /api/customer
      refuses anything else from this role. */
   const isCashier = user?.role === 'Cashier';
+  /* Cashiers always bill on today's date: lock the date picker in the UI and
+     pin/enforce today's date server-side in POST/PUT /api/sell-pos. */
+  const dateLocked = isCashier;
+  const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
   /* Cashiers bill at list price: the discount boxes stay VISIBLE but locked.
      POST/PUT /api/sell-pos reject discount values from this role server-side
      too, so the lock is presentation, not the enforcement. */
@@ -7299,12 +7303,16 @@ export default function PosTill() {
   });
 
   useEffect(() => {
-    const current = new Date();
-    setNow(current);
-    setSaleDate(current.toISOString().slice(0, 10));
-    const timer = setInterval(() => setNow(new Date()), 30000);
+    const syncClock = () => {
+      const current = new Date();
+      setNow(current);
+      if (isCashier && !editId) setSaleDate(todayYmd());
+    };
+    setNow(new Date());
+    if (!editId) setSaleDate(todayYmd());
+    const timer = setInterval(syncClock, 30000);
     return () => clearInterval(timer);
-  }, []);
+  }, [isCashier, editId]);
 
   /* Things that do not depend on the chosen business. */
   useEffect(() => {
@@ -8138,6 +8146,7 @@ export default function PosTill() {
     setExchangeReturnId('');
     setExchangeReturnNo('');
     setExchangeReason('Exchange');
+    if (isCashier && !editId) setSaleDate(todayYmd());
   }
 
   /* BILL IN PROGRESS SURVIVES A PAGE REFRESH (user, 22-10-2026). The lines
@@ -8228,7 +8237,8 @@ export default function PosTill() {
       setPayMode(h.billingType || 'Cash');
       setSalesPerson(canReadSalesPerson ? (h.salesPerson || '') : '');
       setShipping(Number(h.shipping || 0));
-      if (h.date) setSaleDate(String(h.date).slice(0, 10));
+      if (isCashier) setSaleDate(todayYmd());
+      else if (h.date) setSaleDate(String(h.date).slice(0, 10));
 
       await fetch('/api/pos-hold/' + id, { method: 'DELETE' });
       setShowHolds(false);
@@ -8642,7 +8652,7 @@ export default function PosTill() {
           every one of them was a dead control: it looked pressable and did
           nothing. The Calculator above is the only one of the five that was
           ever wired, and it stays. */}</div>
-      <div className={'grid grid-cols-1 gap-2 px-4 ' + ((canReadSalesPerson && canReadCustomer) ? 'md:grid-cols-[1fr_1fr_0.85fr_0.7fr]' : (canReadSalesPerson || canReadCustomer) ? 'md:grid-cols-[1fr_1fr_0.7fr]' : 'md:grid-cols-[1fr_0.7fr]')}><input className="f-input" type="date" value={saleDate} onChange={(e) => setSaleDate(e.target.value)} />{canReadSalesPerson && <MultiSelect mode="single" options={salesPeople} value={salesPerson} placeholder="Sales Person" onChange={pickHeaderSalesPerson} />}{canReadCustomer && <div className="flex items-center gap-2"><div className="min-w-0 flex-1"><MultiSelect mode="single" options={customerOptions} value={customer} placeholder="Walk-in Customer / phone number" filterLocally={false} onSearch={setCustomerSearch} onChange={selectCustomer} /></div></div>}<input className="f-input" value={cashier} readOnly /></div>
+      <div className={'grid grid-cols-1 gap-2 px-4 ' + ((canReadSalesPerson && canReadCustomer) ? 'md:grid-cols-[1fr_1fr_0.85fr_0.7fr]' : (canReadSalesPerson || canReadCustomer) ? 'md:grid-cols-[1fr_1fr_0.7fr]' : 'md:grid-cols-[1fr_0.7fr]')}><input className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" type="date" value={saleDate} disabled={dateLocked} title={dateLocked ? 'Cashier cannot change the invoice date' : undefined} onChange={(e) => { if (!dateLocked) setSaleDate(e.target.value); }} />{canReadSalesPerson && <MultiSelect mode="single" options={salesPeople} value={salesPerson} placeholder="Sales Person" onChange={pickHeaderSalesPerson} />}{canReadCustomer && <div className="flex items-center gap-2"><div className="min-w-0 flex-1"><MultiSelect mode="single" options={customerOptions} value={customer} placeholder="Walk-in Customer / phone number" filterLocally={false} onSearch={setCustomerSearch} onChange={selectCustomer} /></div></div>}<input className="f-input" value={cashier} readOnly /></div>
       <div className="mt-2 grid grid-cols-1 items-center gap-2 px-4 md:grid-cols-[1fr_1.5fr_1fr_auto]"><select className="f-input" value={payMode} onChange={(e) => setPayMode(e.target.value)}>{PAYMENT_MODES.map((mode) => <option key={mode}>{mode}</option>)}</select><div className="relative"><input ref={scanRef} data-scan-target="" className="f-input" placeholder="Scan barcode, or type a product name / SKU" value={code} /* typed in CAPITALS (user, 26-10-2026) - the screen only showed capitals, the value stayed as typed */ onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (['Enter', 'F9', 'Tab'].includes(e.key)) { e.preventDefault(); scan(); } }} />{scanBusy && <span className="absolute right-2 top-2 text-[11px] text-inkmuted">checking...</span>}{itemSuggestions.length > 0 && <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-auto rounded border border-line bg-white shadow-lg">{itemSuggestions.map((item) => <button type="button" key={item._id} className="flex w-full items-center gap-2 border-b border-line px-3 py-2 text-left text-[12px] hover:bg-[#f4f7fb]" onClick={() => addBarcodeItem(item)}><ProductImage src={item.productImageUrl} alt={item.itemId || item.itemCode} size={44} /><span className="min-w-0 flex-1"><b className="block truncate">{item.itemId || item.description || item.itemCode}</b><span className="text-inkmuted">{item.barcodeNo} · RSP {money(item.rsp)}{item.availableQty ? ' · ' + item.availableQty + ' ' + (item.uom || '') + ' avail' : ''}</span></span></button>)}</div>}</div><select className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" value={counter} disabled={counterLocked} title={counterLocked ? 'Your assigned cash counter' : undefined} onChange={(e) => setCounter(e.target.value)}><option value="">Select Cash Counter</option>{counterChoices.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><div className="flex items-center gap-3 whitespace-nowrap"><button type="button" className="btn bg-danger px-2 py-1 text-white disabled:opacity-50" title={!canPosReturn ? 'Requires POS Return permission' : (editId ? 'Return or exchange items from this invoice' : 'Process a customer return against a previous bill')} disabled={permsReady && !canPosReturn} onClick={() => { if (!canPosReturn) { setMsg('You do not have permission to process POS returns.'); beep('err'); return; } if (editId) { setReturnModalExchangeHint(false); setShowReturnModal(true); return; } const activeCode = activeRow !== null ? (items[activeRow]?.barcodeNo || '') : ''; const qs = new URLSearchParams({ business: business || '', location: location || '', finYear: finYear || '' }); if (customer && customer !== 'walkin') qs.set('customer', customer); if (activeCode) qs.set('barcode', activeCode); const w = window.open(`/admin/transaction/sell/pos-return/add?${qs}`, '_blank'); if (w) { try { w.opener = null; } catch { /* cross-origin */ } } }}><Icon name="undo" size={13} /> Return / Refund</button><label className={'flex items-center gap-1 ' + (permsReady && !canPosReturn ? 'cursor-not-allowed opacity-50' : 'cursor-pointer')} title={!canPosReturn ? 'Requires POS Return permission' : (editId ? 'Return an item from this invoice and start a new exchange sale' : 'Take goods back against a previous bill')}><input type="checkbox" disabled={permsReady && !canPosReturn} checked={isExchange} onChange={(e) => { if (!canPosReturn) { setMsg('You do not have permission to process POS returns / exchanges.'); beep('err'); return; } if (editId) { setReturnModalExchangeHint(true); setShowReturnModal(true); return; } setIsExchange(e.target.checked); setExchangePick(null); setExchangeInvoiceId(''); setExchangeParentNo(''); setExchangeReturnId(''); setExchangeReturnNo(''); }} /> Exchange</label></div></div>
       </div>{selectedProduct && <div className="flex shrink-0 flex-col items-center justify-center gap-1 border-l border-line px-4 py-2"><ProductImage src={selectedProduct.image} alt={selectedProduct.name} size={170} width={300} onOpen={() => setPreviewImage({ src: selectedProduct.image, alt: selectedProduct.name })} /><span className="max-w-[300px] truncate text-[12px] font-semibold">{selectedProduct.barcode || selectedProduct.code}</span></div>}</div>
       {/* The customer summary strip that used to sit here - name, contact id,
@@ -8814,7 +8824,7 @@ export default function PosTill() {
             setExchangeReturnId('');
             setExchangeReturnNo('');
             setExchangeReason(reason || 'Exchange');
-            setSaleDate(new Date().toISOString().slice(0, 10));
+            setSaleDate(todayYmd());
             const nextReturnItems = selectedLines.map((l) => ({
               itemId: l.itemId || l.barcodeNo,
               barcodeNo: l.barcodeNo,

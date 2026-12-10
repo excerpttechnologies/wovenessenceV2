@@ -402,7 +402,14 @@ export async function PUT(req, { params }) {
   if (body.data?.exempted !== undefined) doc.exempted = String(body.data.exempted || 'NO');
   if (body.data?.date) {
     const d = new Date(body.data.date);
-    if (!Number.isNaN(d.getTime())) doc.date = d;
+    if (!Number.isNaN(d.getTime())) {
+      const targetYmd = target.date ? new Date(target.date).toISOString().slice(0, 10) : '';
+      const nextYmd = d.toISOString().slice(0, 10);
+      if (String(session.role || '').trim() === ROLES.CASHIER && nextYmd !== targetYmd) {
+        return json({ error: 'Cashier accounts cannot change the invoice date.', code: 'CASHIER_DATE_LOCKED' }, 403);
+      }
+      if (String(session.role || '').trim() !== ROLES.CASHIER) doc.date = d;
+    }
   }
   /* Attribution can be corrected after the sale - a bill rung up as a store
      sale and later confirmed as an Instagram order, or the reverse. */
