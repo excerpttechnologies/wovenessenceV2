@@ -54,10 +54,10 @@ function ChangePill({ change, changeLabel }) {
   const tone = trendTone(change);
   if (change === null || change === undefined || !changeLabel) return null;
   const styles = tone === 'up'
-    ? 'bg-[#e8f7ee] text-[#116b3c]'
+    ? 'bg-[#dcfce7] text-[#15803d]'
     : tone === 'down'
-      ? 'bg-[#fdecea] text-[#a12a22]'
-      : 'bg-[#f0f3f6] text-[#5b6878]';
+      ? 'bg-[#fee2e2] text-[#b91c1c]'
+      : 'bg-[#f1f5f9] text-[#475569]';
   return (
     <span className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${styles}`}>
       {tone === 'up' ? '\u2191' : tone === 'down' ? '\u2193' : '\u2022'} {changeLabel}
@@ -67,7 +67,7 @@ function ChangePill({ change, changeLabel }) {
 
 function KpiCard({ card }) {
   return (
-    <div className="rounded-xl border border-line bg-white p-3.5 shadow-[0_1px_2px_rgba(20,30,60,0.04)]">
+    <div className="rounded-xl border border-line bg-white p-3.5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_12px_26px_-22px_rgba(15,23,42,0.28)]">
       <p className="text-[11px] font-semibold uppercase tracking-wide text-inkmuted">{card.label}</p>
       <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
         <p className="text-[19px] font-bold leading-tight text-ink">{card.display}</p>
@@ -83,7 +83,7 @@ function DataTable({ table }) {
   const rows = table.rows || [];
   if (!columns.length) return null;
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-white">
+    <div className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_1px_2px_rgba(15,23,42,0.035),0_16px_34px_-30px_rgba(15,23,42,0.3)]">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <p className="text-[13px] font-bold text-ink">{table.title}</p>
         <span className="text-[11px] text-inkmuted">{rows.length} row{rows.length === 1 ? '' : 's'}</span>

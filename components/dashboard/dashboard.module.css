@@ -1,32 +1,31 @@
 /* ==========================================================================
-   Sales intelligence dashboard
-   A warm ivory canvas, deep emerald and a brass thread. The visual language
-   borrows from the saree trade without using a single invented image: every
-   mark below is CSS, and every figure comes from the API.
+   Premium enterprise dashboard
+   Navy/royal-blue gradient theme with refined shadows and cards. Every
+   figure comes from the API; the design is premium SaaS, not invented.
    ========================================================================== */
 
 .shell {
   --paper: #ffffff;
-  --canvas: #f2f7fd;
-  --ink: #0f2a4a;
-  --muted: #5a6b82;
-  --soft: #8496ad;
-  --line: #e2ebf6;
-  --line-strong: #d2dfef;
-  --brand: #1d4ed8;
-  --brand-deep: #1e3a8a;
+  --canvas: #f1f5f9;
+  --ink: #0f172a;
+  --muted: #475569;
+  --soft: #64748b;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --brand: #2563eb;
+  --brand-deep: #1e40af;
   --brand-bright: #3b82f6;
-  --gold: #b98a2f;
-  --gold-soft: #fdf3df;
-  --maroon: #be123c;
-  --clay: #b45309;
+  --gold: #f59e0b;
+  --gold-soft: #fffbeb;
+  --maroon: #dc2626;
+  --clay: #ea580c;
   color: var(--ink);
   font-family: "Nunito Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   text-transform: none;
   padding: 6px 2px 30px;
   background:
-    radial-gradient(1100px 420px at 12% -8%, rgba(29, 78, 216, 0.055), transparent 65%),
-    radial-gradient(900px 380px at 96% 2%, rgba(14, 165, 233, 0.07), transparent 62%);
+    radial-gradient(1100px 420px at 12% -8%, rgba(30, 58, 138, 0.04), transparent 65%),
+    radial-gradient(900px 380px at 96% 2%, rgba(37, 99, 235, 0.06), transparent 62%);
   border-radius: 22px;
 }
 
@@ -43,12 +42,12 @@
   position: relative;
   overflow: hidden;
   margin-bottom: 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: 20px;
   background:
-    radial-gradient(700px 300px at 88% 4%, rgba(59, 130, 246, 0.16), transparent 62%),
-    linear-gradient(125deg, #ffffff 0%, #f6faff 46%, #e9f2ff 100%);
-  box-shadow: 0 18px 40px -34px rgba(15, 42, 74, 0.4);
+    radial-gradient(700px 300px at 88% 4%, rgba(37, 99, 235, 0.12), transparent 62%),
+    linear-gradient(125deg, #ffffff 0%, #f8fafc 46%, #f1f5f9 100%);
+  box-shadow: 0 18px 40px -34px rgba(15, 23, 42, 0.5);
   color: var(--ink);
 }
 .heroWeave {
@@ -56,8 +55,8 @@
   inset: 0;
   pointer-events: none;
   background:
-    repeating-linear-gradient(105deg, rgba(29, 78, 216, 0.05) 0 1px, transparent 1px 17px),
-    repeating-linear-gradient(-15deg, rgba(29, 78, 216, 0.03) 0 1px, transparent 1px 23px);
+    repeating-linear-gradient(105deg, rgba(37, 99, 235, 0.04) 0 1px, transparent 1px 17px),
+    repeating-linear-gradient(-15deg, rgba(37, 99, 235, 0.02) 0 1px, transparent 1px 23px);
   mask-image: linear-gradient(90deg, transparent 0%, #000 48%, #000 100%);
 }
 .hero::after {
@@ -67,9 +66,9 @@
   top: -120px;
   width: 330px;
   height: 330px;
-  border: 1px solid rgba(29, 78, 216, 0.18);
+  border: 1px solid rgba(37, 99, 235, 0.12);
   border-radius: 50%;
-  box-shadow: 0 0 0 28px rgba(29, 78, 216, 0.05), 0 0 0 64px rgba(29, 78, 216, 0.03);
+  box-shadow: 0 0 0 28px rgba(37, 99, 235, 0.04), 0 0 0 64px rgba(37, 99, 235, 0.02);
   pointer-events: none;
 }
 .heroInner {
@@ -86,7 +85,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #1d4ed8;
+  color: #2563eb;
   font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.16em;
@@ -108,7 +107,7 @@
   font-size: 12.5px;
   line-height: 1.65;
 }
-.heroSub b { color: var(--brand); font-weight: 800; }
+.heroSub b { color: #2563eb; font-weight: 800; }
 .heroMeta {
   display: flex;
   flex-wrap: wrap;
@@ -143,7 +142,7 @@
   border-left: 1px solid var(--line-strong);
 }
 .heroAsideLabel {
-  color: var(--brand);
+  color: #2563eb;
   font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.14em;
@@ -166,7 +165,7 @@
   width: 32px;
   height: 1px;
   margin: 7px 0 5px;
-  background: rgba(29, 78, 216, 0.35);
+  background: rgba(37, 99, 235, 0.35);
 }
 
 /* --------------------------------------------------------------- filterbar -- */
@@ -177,7 +176,7 @@
   border-top: 3px solid var(--brand);
   border-radius: 16px;
   background: var(--paper);
-  box-shadow: 0 1px 2px rgba(15, 42, 74, 0.04), 0 16px 34px -28px rgba(15, 42, 74, 0.3);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 16px 34px -28px rgba(15, 23, 42, 0.3);
 }
 .filterHead {
   display: flex;
@@ -188,7 +187,7 @@
 }
 .eyebrow {
   display: block;
-  color: var(--brand);
+  color: #2563eb;
   font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.16em;
@@ -228,7 +227,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--brand-bright);
+  background: #3b82f6;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
 }
 .btn,
@@ -249,13 +248,13 @@
 }
 .btn,
 .btnPrimary {
-  border: 1px solid #1d4ed8;
-  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  border: 1px solid #2563eb;
+  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
   color: #fff;
-  box-shadow: 0 7px 16px -11px rgba(29, 78, 216, 0.9);
+  box-shadow: 0 7px 16px -11px rgba(37, 99, 235, 0.9);
 }
 .btnPrimary:hover:not(:disabled),
-.btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 12px 22px -14px rgba(29, 78, 216, 0.9); }
+.btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 12px 22px -14px rgba(37, 99, 235, 0.9); }
 .btnGhost {
   border: 1px solid var(--line-strong);
   background: #fff;
@@ -295,7 +294,7 @@
 }
 .field select:focus,
 .field input:focus {
-  border-color: var(--brand-bright);
+  border-color: #3b82f6;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.11);
 }
 .filterError {
@@ -339,15 +338,15 @@
   border-top: 3px solid var(--kpi-color);
   border-radius: 14px;
   background: var(--paper);
-  box-shadow: 0 1px 2px rgba(15, 42, 74, 0.04), 0 12px 26px -22px rgba(15, 42, 74, 0.28);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 26px -22px rgba(15, 23, 42, 0.28);
   transition: transform 0.16s ease, box-shadow 0.16s ease;
 }
-.kpiCard:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(15, 42, 74, 0.04), 0 20px 34px -24px rgba(15, 42, 74, 0.34); }
-.kpi_emerald { --kpi-color: #1d4ed8; }
-.kpi_maroon { --kpi-color: #be123c; }
-.kpi_gold { --kpi-color: #b98a2f; }
-.kpi_teal { --kpi-color: #0e7490; }
-.kpi_clay { --kpi-color: #b45309; }
+.kpiCard:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(15, 23, 42, 0.04), 0 20px 34px -24px rgba(15, 23, 42, 0.34); }
+.kpi_emerald { --kpi-color: #2563eb; }
+.kpi_maroon { --kpi-color: #dc2626; }
+.kpi_gold { --kpi-color: #f59e0b; }
+.kpi_teal { --kpi-color: #0ea5e9; }
+.kpi_clay { --kpi-color: #ea580c; }
 .kpiTop { display: flex; align-items: center; gap: 8px; }
 .kpiIcon {
   display: grid;
@@ -448,8 +447,8 @@
   padding: 3px 7px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #f5f9ff;
-  color: #64748b;
+  background: #f1f5fb;
+  color: #475569;
   font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -472,10 +471,10 @@
   text-transform: uppercase;
   white-space: nowrap;
 }
-.status_positive { border-color: #cfeedb; background: #e8f7ee; color: #15803d; }
-.status_warning { border-color: #efdcbf; background: #fbf1e2; color: #8a5a18; }
+.status_positive { border-color: #cfeedb; background: #dcfce7; color: #15803d; }
+.status_warning { border-color: #fde68a; background: #fef3c7; color: #92400e; }
 .status_neutral { border-color: #e4ecf7; background: #f1f5fb; color: #475569; }
-.status_gold { border-color: #ead7b2; background: #f8efdd; color: #83601c; }
+.status_gold { border-color: #fde68a; background: #fffbeb; color: #92400e; }
 
 /* ----------------------------------------------------------------- card -- */
 .card {
@@ -519,14 +518,14 @@
   font-weight: 700;
 }
 .chartLegend > span { display: inline-flex; align-items: center; gap: 5px; }
-.legendRevenue { width: 14px; height: 3px; border-radius: 3px; background: linear-gradient(90deg, #1d4ed8, #60a5fa); }
+.legendRevenue { width: 14px; height: 3px; border-radius: 3px; background: linear-gradient(90deg, #2563eb, #60a5fa); }
 .legendOrders { width: 14px; height: 0; border-top: 2px dashed #b98a2f; }
 .chartLegendNote { margin-left: auto; color: #94a3b8; font-size: 9.5px; font-weight: 600; }
 .chartWrap { position: relative; margin-top: 2px; }
 .chart { display: block; width: 100%; height: auto; overflow: visible; }
-.axisText { fill: #64748b; font-size: 9.5px; font-weight: 700; }
+.axisText { fill: #475569; font-size: 9.5px; font-weight: 700; }
 .axisTextMuted { fill: #94a3b8; font-size: 9.5px; font-weight: 700; }
-.axisTextPartial { fill: #8e6a2b; font-weight: 800; }
+.axisTextPartial { fill: #526580; font-weight: 800; }
 .chartTooltip {
   position: absolute;
   top: 2px;
@@ -536,10 +535,10 @@
   gap: 2px;
   min-width: 138px;
   padding: 8px 10px;
-  border: 1px solid #d6e4f7;
+  border: 1px solid #cbd5e1;
   border-radius: 10px;
   background: #ffffff;
-  box-shadow: 0 14px 30px -16px rgba(15, 42, 74, 0.35);
+  box-shadow: 0 14px 30px -16px rgba(15, 23, 42, 0.35);
   color: var(--muted);
   font-size: 10.2px;
   line-height: 1.4;
@@ -549,7 +548,7 @@
 }
 .chartTooltip b { color: var(--ink); font-size: 11.2px; }
 .tooltipMonth {
-  color: #1d4ed8;
+  color: #2563eb;
   font-size: 9.3px;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -582,9 +581,9 @@
 }
 .donutWrap { position: relative; min-width: 0; }
 .donut { display: block; width: 100%; height: auto; max-width: 230px; margin: 0 auto; }
-.donutKicker { fill: #8496ad; font-size: 8px; font-weight: 800; letter-spacing: 0.12em; }
-.donutTotal { fill: #0f2a4a; font-family: inherit; font-size: 22px; font-weight: 600; }
-.donutCaption { fill: #8496ad; font-size: 8.5px; font-weight: 600; }
+.donutKicker { fill: #64748b; font-size: 8px; font-weight: 800; letter-spacing: 0.12em; }
+.donutTotal { fill: #0f172a; font-family: inherit; font-size: 22px; font-weight: 600; }
+.donutCaption { fill: #64748b; font-size: 8.5px; font-weight: 600; }
 .donutLegend {
   max-height: 245px;
   overflow-y: auto;
@@ -607,8 +606,8 @@
 .donutLegendActive { background: #eff5ff; }
 .donutLegendRow i { width: 8px; height: 8px; border-radius: 2px; }
 .donutName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
-.donutValue { color: #526580; font-size: 9.8px; text-align: right; font-variant-numeric: tabular-nums; }
-.donutRevenue { color: #0f2a4a; font-size: 10px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+.donutValue { color: #475569; font-size: 9.8px; text-align: right; font-variant-numeric: tabular-nums; }
+.donutRevenue { color: #0f172a; font-size: 10px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
 .donutNote {
   display: flex;
   align-items: flex-start;
@@ -616,7 +615,7 @@
   margin-top: 9px !important;
   padding-top: 8px;
   border-top: 1px dashed var(--line);
-  color: #8496ad;
+  color: #64748b;
   font-size: 9.8px;
   line-height: 1.5;
 }
@@ -631,12 +630,12 @@
 
 /* -------------------------------------------------------------- insights -- */
 .insightsCard {
-  border-color: #d6e4f7;
+  border-color: #cbd5e1;
   background:
-    radial-gradient(380px 220px at 100% 0%, rgba(29, 78, 216, 0.08), transparent 65%),
+    radial-gradient(380px 220px at 100% 0%, rgba(37, 99, 235, 0.06), transparent 65%),
     #ffffff;
   color: var(--ink);
-  box-shadow: 0 1px 2px rgba(15, 42, 74, 0.04), 0 16px 34px -30px rgba(15, 42, 74, 0.3);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 16px 34px -30px rgba(15, 23, 42, 0.3);
 }
 .insightsHead {
   display: flex;
@@ -649,7 +648,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #1d4ed8;
+  color: #2563eb;
   font-size: 9.2px;
   font-weight: 800;
   letter-spacing: 0.15em;
@@ -665,7 +664,7 @@
 .insightsCard .status_gold {
   border-color: #cfe0f5;
   background: #eaf2ff;
-  color: #1d4ed8;
+  color: #2563eb;
 }
 .providerNote {
   margin-bottom: 7px !important;
@@ -679,7 +678,7 @@
   overflow-y: auto;
   padding-right: 4px !important;
   scrollbar-width: thin;
-  scrollbar-color: rgba(29, 78, 216, 0.25) transparent;
+  scrollbar-color: rgba(37, 99, 235, 0.25) transparent;
 }
 .insightItem {
   display: flex;
@@ -697,9 +696,9 @@
   border-radius: 8px;
   border: 1px solid transparent;
 }
-.tone_positive { background: #e8f7ee; color: #15803d; }
-.tone_warning { background: #fdf3df; color: #b45309; }
-.tone_neutral { background: #eef4ff; color: #1d4ed8; }
+.tone_positive { background: #dcfce7; color: #15803d; }
+.tone_warning { background: #fef3c7; color: #92400e; }
+.tone_neutral { background: #eff6ff; color: #2563eb; }
 .insightBody { min-width: 0; }
 .insightTitle {
   color: var(--ink);
@@ -745,8 +744,8 @@
   padding: 3px 6px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #f5f9ff;
-  color: #334155;
+  background: #eff6ff;
+  color: #1e293b;
   font-size: 8.9px;
   font-weight: 600;
 }

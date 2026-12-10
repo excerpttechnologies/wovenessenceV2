@@ -644,21 +644,21 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
       {/* ---------------------------------------------------------- body ---- */}
       <div className={'grid min-h-0 gap-3 ' + (compact ? 'flex-1' : (expanded || historyVisible ? '' : 'lg:grid-cols-[220px_minmax(0,1fr)]'))}>
         {!compact && !expanded && (
-          <div className={'min-h-0 rounded-xl border border-line bg-[#f7faf8] p-2 ' + (historyVisible ? 'block' : 'hidden lg:block')}>
+          <div className={'min-h-0 rounded-xl border border-line bg-[#f8fafc] p-2 ' + (historyVisible ? 'block' : 'hidden lg:block')}>
             {historyRail}
           </div>
         )}
 
-        <div className={'flex min-h-0 flex-col rounded-xl border border-line bg-[#fbfdfc] ' + (compact ? 'flex-1' : 'min-h-[520px]')}>
+        <div className={'flex min-h-0 flex-col rounded-xl border border-line bg-white ' + (compact ? 'flex-1' : 'min-h-[520px]')}>
           <div
             className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3 sm:px-4"
             aria-live="polite"
           >
             {!hasTurns && (
               <div className="mx-auto max-w-3xl space-y-4 py-2">
-                <div className="rounded-2xl border border-line bg-white p-4 shadow-[0_1px_2px_rgba(20,30,60,0.04)]">
+                <div className="rounded-2xl border border-line bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                   <div className="mb-2 flex items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#e8f7ee] text-brand">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#eff6ff] text-brand">
                       <Icon name="spark" size={15} />
                     </span>
                     <p className="text-[13px] font-bold text-ink">AI Intelligence</p>
@@ -677,7 +677,7 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
                         type="button"
                         onClick={() => ask(question)}
                         disabled={busy || loadingMeta}
-                        className="rounded-lg border border-line bg-white px-3 py-2 text-left text-[12px] text-cell transition-colors hover:border-brand hover:bg-[#f4fbf7] hover:text-ink disabled:opacity-60"
+                        className="rounded-lg border border-line bg-white px-3 py-2 text-left text-[12px] text-cell transition-colors hover:border-brand hover:bg-[#eff6ff] hover:text-ink disabled:opacity-60"
                       >
                         {question}
                       </button>
@@ -690,13 +690,13 @@ export default function AiAssistantClient({ variant = 'page', onClose = null }) 
             {turns.map((turn) => (
               <div key={turn.id} className="space-y-2">
                 <div className="flex justify-end">
-                  <p className="max-w-[85%] rounded-2xl rounded-br-md bg-brand px-3 py-2 text-[13px] leading-snug text-white shadow-[0_1px_2px_rgba(20,30,60,0.12)]">
+                  <p className="max-w-[85%] rounded-2xl rounded-br-md bg-brand px-3 py-2 text-[13px] leading-snug text-white shadow-[0_1px_2px_rgba(37,99,235,0.15)]">
                     {turn.question}
                   </p>
                 </div>
 
                 <div className="flex justify-start">
-                  <div className="w-full max-w-[95%] rounded-2xl rounded-bl-md border border-line bg-white px-3 py-3 shadow-[0_1px_2px_rgba(20,30,60,0.04)]">
+                  <div className="w-full max-w-[95%] rounded-2xl rounded-bl-md border border-line bg-white px-3 py-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                     {turn.pending && (
                       <div className="flex items-center gap-2 text-[12px] text-inkmuted">
                         <Spinner />
