@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  LuArrowRight, LuCalendar, LuMegaphone, LuX,
+  LuArrowRight, LuCalendar, LuEye, LuHistory, LuMegaphone, LuX,
 } from 'react-icons/lu';
 import Modal from '@/components/Modal';
 import { useScope } from '@/components/ScopeContext';
@@ -205,19 +205,17 @@ export default function ReleaseAnnouncement() {
   return (
     <>
       <section className="rel-panel" aria-label="Latest release notes">
-        <span className="rel-panel-accent" aria-hidden="true" />
-
         <div className="rel-panel-main">
           <div className="rel-panel-top">
             <span className="rel-eyebrow">
               <LuMegaphone size={13} strokeWidth={2.2} />
               Latest release
             </span>
-            <span className="rel-version">{formatReleaseVersion(latest.version)}</span>
+            <span className="rel-version">v{latest.version}</span>
             <span className="pill pill-green">Latest</span>
             <span className="rel-date">
               <LuCalendar size={13} strokeWidth={2} />
-              {formatReleaseDate(latest.releaseDate)}
+              Released: {formatReleaseDate(latest.releaseDate)}
             </span>
           </div>
 
@@ -245,28 +243,29 @@ export default function ReleaseAnnouncement() {
         <div className="rel-panel-actions">
           <button
             type="button"
-            className="btn btn-primary rel-action-primary"
+            className="btn rel-action-primary"
             onClick={() => openNotes(latest)}
           >
-            View release notes
+            <LuEye size={15} strokeWidth={2.2} /> View Release Notes
           </button>
           <button
             type="button"
             className="btn rel-action-secondary"
             onClick={openAllReleases}
           >
-            All releases
-          </button>
-          <button
-            type="button"
-            className="rel-dismiss"
-            onClick={dismiss}
-            aria-label="Dismiss this announcement"
-            title="Dismiss"
-          >
-            <LuX size={15} strokeWidth={2.2} />
+            <LuHistory size={15} strokeWidth={2.2} /> All Releases
           </button>
         </div>
+
+        <button
+          type="button"
+          className="rel-dismiss"
+          onClick={dismiss}
+          aria-label="Dismiss this announcement"
+          title="Dismiss"
+        >
+          <LuX size={15} strokeWidth={2.2} />
+        </button>
       </section>
 
       <Modal
