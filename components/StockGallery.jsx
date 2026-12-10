@@ -40,6 +40,11 @@ const SORTS = [
   { k: 'age', label: 'Age (oldest first)' },
 ];
 
+/* Exports are collected in windows because a single response holding every
+   card can exceed MongoDB's 16 MB document limit for a large location. */
+const EXPORT_PAGE_SIZE = 20000;
+const EXPORT_MAX_PAGES = 1000;
+
 const BLANK = {
    location: '', groupId: '', subGroupId: '', itemId: [], supplierId: [], search: '',
   qohMin: '', qohMax: '', rspMin: '', rspMax: '',
@@ -738,6 +743,7 @@ export default function StockGallery({ stockImageReport = false }) {
   const [open, setOpen] = useState(null);
   const [preview, setPreview] = useState(null);
   const [previewZoomed, setPreviewZoomed] = useState(false);
+  const [exporting, setExporting] = useState('');
 
   const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
 
@@ -861,13 +867,35 @@ export default function StockGallery({ stockImageReport = false }) {
   }
 
   async function fetchExportCards() {
-    const res = await fetch('/api/reports/stock-gallery?' + query(1) + '&export=1', { cache: 'no-store' });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(d.error || 'Could not export Stock Gallery.');
-      return null;
+    const collected = [];
+    let expected = 0;
+    for (let exportPage = 1; exportPage <= EXPORT_MAX_PAGES; exportPage += 1) {
+      let res;
+      try {
+        res = await fetch(
+          '/api/reports/stock-gallery?' + query(exportPage)
+            + `&export=1&exportPerPage=${EXPORT_PAGE_SIZE}`,
+          { cache: 'no-store' },
+        );
+      } catch {
+        setError('Could not reach the server.');
+        return null;
+      }
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error || 'Could not export Stock Gallery.');
+        return null;
+      }
+      const chunk = d?.sections?.[0]?.rows || [];
+      const serverPageSize = Number(d?.exportPerPage) || EXPORT_PAGE_SIZE;
+      expected = Number(d?.total) || expected;
+      collected.push(...chunk);
+      /* A short window means the server had nothing more to give (including
+         the Stock Image Report's 20,000-row cap); a full window means there
+         may be another page. */
+      if (!chunk.length || collected.length >= expected || chunk.length < serverPageSize) break;
     }
-    return d?.sections?.[0]?.rows || [];
+    return collected;
   }
 
   function formatExportRows(list) {
@@ -888,28 +916,61 @@ export default function StockGallery({ stockImageReport = false }) {
   }
 
   async function exportCsv() {
-    const list = await fetchExportCards();
-    if (!list) return;
-    const { headers, rows, numeric } = formatExportRows(list);
-    download('stock-gallery.csv', toCsv(headers, rows, numeric), 'text/csv');
+    setError('');
+    setExporting('csv');
+    try {
+      const list = await fetchExportCards();
+      if (!list) return;
+      const { headers, rows, numeric } = formatExportRows(list);
+      download('stock-gallery.csv', toCsv(headers, rows, numeric), 'text/csv');
+    } finally {
+      setExporting('');
+    }
   }
 
   async function exportExcel() {
-    const list = await fetchExportCards();
-    if (!list) return;
-    const { headers, rows, numeric } = formatExportRows(list);
-    download(
-      'stock-gallery.xls',
-      toXlsHtml(stockImageReport ? 'Stock Image Report' : 'Stock Gallery View', headers, rows, numeric),
-      'application/vnd.ms-excel',
-    );
+    setError('');
+    setExporting('excel');
+    try {
+      const list = await fetchExportCards();
+      if (!list) return;
+      const { headers, rows, numeric } = formatExportRows(list);
+      download(
+        'stock-gallery.xls',
+        toXlsHtml(stockImageReport ? 'Stock Image Report' : 'Stock Gallery View', headers, rows, numeric),
+        'application/vnd.ms-excel',
+      );
+    } finally {
+      setExporting('');
+    }
   }
 
   async function printReport() {
-    const list = await fetchExportCards();
-    if (!list) return;
-    const { headers, rows } = formatExportRows(list);
-    printTable(stockImageReport ? 'Stock Image Report' : 'Stock Gallery View', headers, rows);
+    /* Open the print window while the click is still a user gesture. Waiting
+       for a full export first made the browser treat window.open() as a
+       pop-up on a large location, so the print silently did nothing. */
+    const printWindow = window.open('', '_blank');
+    if (printWindow) {
+      try {
+        printWindow.document.title = 'Preparing print view...';
+        printWindow.document.body.innerHTML = '<p style="font-family:Arial;padding:20px">Preparing the print view...</p>';
+      } catch {
+        /* the blank window is enough - printTable will fill it below */
+      }
+    }
+    setError('');
+    setExporting('print');
+    try {
+      const list = await fetchExportCards();
+      if (!list) {
+        if (printWindow) printWindow.close();
+        return;
+      }
+      const { headers, rows } = formatExportRows(list);
+      printTable(stockImageReport ? 'Stock Image Report' : 'Stock Gallery View', headers, rows, printWindow);
+    } finally {
+      setExporting('');
+    }
   }
 
   const totalQtyLabel = (data?.tiles?.totalQtyByUom || [])
@@ -1119,14 +1180,14 @@ export default function StockGallery({ stockImageReport = false }) {
             {SORTS.map((o) => <option key={o.k} value={o.k}>{o.label}</option>)}
           </select>
         </label>
-        <button type="button" className="btn" onClick={exportCsv} disabled={!cards.length}>
-          <Icon name="file" size={14} /> Export CSV
+        <button type="button" className="btn" onClick={exportCsv} disabled={!cards.length || Boolean(exporting)}>
+          {exporting === 'csv' ? <span className="spin" /> : <Icon name="file" size={14} />} Export CSV
         </button>
-        <button type="button" className="btn" onClick={exportExcel} disabled={!cards.length}>
-          <Icon name="download" size={14} /> Export Excel
+        <button type="button" className="btn" onClick={exportExcel} disabled={!cards.length || Boolean(exporting)}>
+          {exporting === 'excel' ? <span className="spin" /> : <Icon name="download" size={14} />} Export Excel
         </button>
-        <button type="button" className="btn" onClick={printReport} disabled={!cards.length}>
-          <Icon name="printer" size={14} /> Print
+        <button type="button" className="btn" onClick={printReport} disabled={!cards.length || Boolean(exporting)}>
+          {exporting === 'print' ? <span className="spin" /> : <Icon name="printer" size={14} />} Print
         </button>
         </div>
       )}

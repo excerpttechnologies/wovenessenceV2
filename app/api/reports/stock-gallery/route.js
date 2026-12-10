@@ -456,8 +456,33 @@ export async function GET(req) {
 
   const isExport = sp.get('export') === '1';
   const EXPORT_CAP = 20000;
+  const EXPORT_PAGE_MAX = 20000;
   const allowed = perPage;
   const sort = SORTS[s(sp.get('sort'))] || SORTS.value;
+
+  /* Exports are read in windows too. Returning every matching card inside one
+     $facet builds a single BSON document, and MongoDB caps a document at 16 MB
+     (and a $facet result at 100 MB). A large location - Temple Fabrics alone
+     holds more than 40,000 in-stock barcodes - crosses both limits, so its
+     export failed while the paginated report loaded normally. The client walks
+     these windows with ?export=1&exportPerPage=... until it has all `total`
+     rows, so the export is complete and each response stays small. */
+  const exportPerPage = isExport
+    ? Math.min(EXPORT_PAGE_MAX, Math.max(1, Math.floor(Number(sp.get('exportPerPage')) || EXPORT_PAGE_MAX)))
+    : 0;
+  const exportOffset = isExport ? (page - 1) * exportPerPage : 0;
+  /* The Stock Image Report has always capped its export at 20,000 rows; keep
+     that cap while still reading it in windows. The Stock Gallery is uncapped. */
+  const exportRemaining = stockImageReport ? Math.max(0, EXPORT_CAP - exportOffset) : Infinity;
+  const exportLimit = isExport ? Math.min(exportPerPage, exportRemaining) : 0;
+  const rowsStage = isExport
+    ? (exportLimit > 0
+      ? [{ $sort: sort }, { $skip: exportOffset }, { $limit: exportLimit }]
+      /* An empty $facet sub-pipeline passes EVERY input document through.
+         A window past the Stock Image Report's cap must yield no rows, so
+         match a deliberately impossible expression instead of using []. */
+      : [{ $match: { $expr: { $eq: [1, 0] } } }])
+    : [{ $sort: sort }, { $skip: (page - 1) * allowed }, { $limit: allowed }];
 
   const pipeline = [
     { $match: filter },
@@ -502,9 +527,7 @@ export async function GET(req) {
     ...(exprs.length ? [{ $match: { $expr: exprs.length === 1 ? exprs[0] : { $and: exprs } } }] : []),
     {
       $facet: {
-        rows: isExport
-          ? [{ $sort: sort }, ...(stockImageReport ? [{ $limit: EXPORT_CAP }] : [])]
-          : [{ $sort: sort }, { $skip: (page - 1) * allowed }, { $limit: allowed }],
+        rows: rowsStage,
         total: [{ $count: 'n' }],
         summary: [{
           $group: {
@@ -517,7 +540,25 @@ export async function GET(req) {
     },
   ];
 
-  const [facet] = await BarcodeLabel.aggregate(pipeline).allowDiskUse(true);
+  let facet;
+  try {
+    [facet] = await BarcodeLabel.aggregate(pipeline).allowDiskUse(true);
+  } catch (err) {
+    /* Do not hide the database's reason behind a generic "could not export":
+       a timeout, an oversized document and a bad filter all look the same to
+       the screen otherwise. */
+    console.error('[stock-gallery] report query failed', {
+      business: scope.businessId,
+      location: scope.locationId,
+      export: isExport,
+      page,
+      message: err?.message,
+    });
+    return json({
+      error: `${isExport ? 'Could not export Stock Gallery' : 'Could not run that report'}: ${err?.message || 'database error'}`,
+      code: 'STOCK_GALLERY_QUERY_FAILED',
+    }, 500);
+  }
   const total = facet?.total?.[0]?.n || 0;
   const summaryByUom = (facet?.summary || []).map((row) => ({
     uom: s(row._id) || 'PC',
@@ -677,5 +718,6 @@ export async function GET(req) {
     pages: Math.max(1, Math.ceil(total / allowed)),
     page,
     perPage: allowed,
+    ...(isExport ? { exportPerPage, exportOffset } : {}),
   });
 }
