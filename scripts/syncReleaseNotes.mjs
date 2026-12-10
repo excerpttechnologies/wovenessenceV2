@@ -48,6 +48,10 @@ const APPLY = args.includes('--apply');
 const versionArg = valueOf('--version');
 const titleArg = valueOf('--title');
 const limitArg = Number.parseInt(valueOf('--limit') || '', 10);
+/* --since=YYYY-MM-DD overrides the automatic "releaseDate + 24h" boundary.
+   Needed when a hand-typed release was stamped midday: the +24h buffer can
+   land AFTER commits made later that same local day, hiding them. */
+const sinceArg = valueOf('--since');
 
 function valueOf(flag) {
   const index = args.indexOf(flag);
@@ -176,6 +180,15 @@ async function startPoint(latest) {
       /* The recorded commit is gone - a rebase, or a fresh clone that does not
          reach that far. Fall back to the release date rather than failing. */
     }
+  }
+
+  if (sinceArg) {
+    const d = new Date(sinceArg);
+    if (Number.isNaN(d.getTime())) throw new Error('--since must be a date like 2026-12-08');
+    return {
+      range: `--since=${d.toISOString()} HEAD`,
+      from: `v${latest.version} (overridden to ${sinceArg})`,
+    };
   }
 
   const since = latest.releaseDate ? new Date(latest.releaseDate) : new Date();
