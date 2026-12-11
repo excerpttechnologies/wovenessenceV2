@@ -110,7 +110,17 @@ export async function GET(req) {
 
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
-    filter.$or = [{ gstNo: rx }, { businessName: rx }, { shortName: rx }, { firstName: rx }, { middleName: rx }, { lastName: rx }, { userName: rx }, { billingAddressLine1: rx }];
+    filter.$or = [
+      { contactId: rx },
+      { gstNo: rx },
+      { businessName: rx },
+      { shortName: rx },
+      { firstName: rx },
+      { middleName: rx },
+      { lastName: rx },
+      { userName: rx },
+      { billingAddressLine1: rx },
+    ];
   }
 
   const total = await Supplier.countDocuments(filter);
