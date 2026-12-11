@@ -1059,6 +1059,7 @@ import {
   masterIndex, normaliseItemCode, rowItemIssues, itemValidationSummary, itemValidationMessage,
 } from '@/lib/itemMasterValidation';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { commitGrcBarcodeEntry } from '@/lib/grcBarcodeEntry';
 
 /* /api/barcode-generation
 
@@ -1258,7 +1259,7 @@ export const GET = handler(async (req) => {
 export const POST = handler(async (req) => {
   const body = await req.json().catch(() => ({}));
   const {
-    rows, business, location, finYear, totals,
+    rows, business: selectedBusiness, location: selectedLocation, finYear, totals,
     supplierId, vendorDocNo, grcDate, grcId, stockPointId,
   } = body || {};
   /* Saved barcodes the operator removed and confirmed on the screen, by id.
@@ -1267,9 +1268,20 @@ export const POST = handler(async (req) => {
     (Array.isArray(body?.deleteIds) ? body.deleteIds : []).map(String).filter((id) => isValidObjectId(id))
   )];
 
-  const session = await requirePermission(PERMISSIONS.BARCODE_GENERATE, { locationId: location });
+  const session = await requirePermission(PERMISSIONS.BARCODE_GENERATE, { locationId: selectedLocation });
   await dbConnect();
 
+  if (grcId && !isValidObjectId(grcId)) return json({ error: 'Invalid grcId', code: 'BAD_INPUT' }, 400);
+  const targetGrc = grcId ? await Grc.findById(grcId).select('businessId locationId').lean() : null;
+  if (grcId && !targetGrc) return json({ error: 'GRC not found', code: 'NOT_FOUND' }, 404);
+  const grcBusiness = String(targetGrc?.businessId || '');
+  const grcLocation = String(targetGrc?.locationId || '');
+  if ((grcBusiness && selectedBusiness && selectedBusiness !== 'all' && String(selectedBusiness) !== grcBusiness)
+    || (grcLocation && selectedLocation && selectedLocation !== 'all' && String(selectedLocation) !== grcLocation)) {
+    return json({ error: 'Select the company and location of this GRC before submitting barcodes.', code: 'GRC_SCOPE_MISMATCH' }, 403);
+  }
+  const business = grcBusiness || selectedBusiness;
+  const location = grcLocation || selectedLocation;
   const scope = await resolveAuthorizedScope(session, {
     businessId: business,
     locationId: location,
@@ -1438,15 +1450,13 @@ export const POST = handler(async (req) => {
        Everything is checked before anything is written, and a refusal is
        thrown rather than returned, so the transaction rolls back whole. */
     if (grcId) {
-      if (!isValidObjectId(grcId)) return json({ error: 'Invalid grcId', code: 'BAD_INPUT' }, 400);
-
       /* Written FIRST, so two saves of one GRC cannot interleave: the second
          conflicts on this document, and withTransaction runs it again once
          the first has committed - when it can see the rows the first one
          inserted. That is what stops a double-clicked Submit inserting its
          new rows twice. */
-      const existing = await Grc.findByIdAndUpdate(
-        grcId,
+      const existing = await Grc.findOneAndUpdate(
+        { _id: grcId, businessId: targetGrc.businessId ?? null, locationId: targetGrc.locationId ?? null },
         { $set: { updatedAt: new Date() } },
         { new: true, timestamps: false, ...(dbSession ? { session: dbSession } : {}) }
       );
@@ -1692,11 +1702,13 @@ export const POST = handler(async (req) => {
         dbSession ? { session: dbSession } : {}
       );
       await raiseSerialFloors(existing._id, savedFloors, { base: floorsInit, session: dbSession });
+      const entry = await commitGrcBarcodeEntry(existing._id, created, dbSession);
 
       return {
         grcId: String(grcId), grcNumber: existing.grcNumber, count: all.length,
         created: created.length, updated: updates.length, unchanged: matched.length - updates.length,
         deleted: deleting.length,
+        entry,
         /* the stored values - the screen shows and prints these, never its own */
         rows: savedRowsOf(all),
         createdRows: created.map((doc, i) => ({ id: clientIdOf(fresh[i]), ...savedRowOf(doc) })),
@@ -1757,9 +1769,11 @@ export const POST = handler(async (req) => {
 
     await Grc.updateOne({ _id: grc._id }, { $max: { lastBarcodeSeq: highestSeq(created) } }, dbSession ? { session: dbSession } : {});
     await raiseSerialFloors(grc._id, floors, { base: 0, session: dbSession });
+    const entry = await commitGrcBarcodeEntry(grc._id, created, dbSession);
 
     return {
       grcId: String(grc._id), grcNumber: grcPayload.grcNumber, count: created.length,
+      entry,
       rows: savedRowsOf(created),
       createdRows: created.map((doc, i) => ({ id: clientIdOf(rows[i]), ...savedRowOf(doc) })),
     };

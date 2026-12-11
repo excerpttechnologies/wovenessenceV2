@@ -54,7 +54,8 @@ import { LABEL_MODE, resolveBarcodeType, resolveBarcodeLabelCount } from '@/lib/
 import { TABS as SUPPLIER_TABS } from '@/app/admin/contact/supplier/tabs';
 import { priceSetupFieldDefs, buildSupplierPriceSetup } from '@/lib/supplierPriceSetup';
 import { screenDenial, screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertDocumentLocationAccess, resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { readGrcBarcodeEntry } from '@/lib/grcBarcodeEntry';
 
 const json = (data, status = 200) => Response.json(data, { status });
 
@@ -63,7 +64,7 @@ const json = (data, status = 200) => Response.json(data, { status });
    Barcode Generation without another change here. */
 const PRICE_SETUP_DEFS = priceSetupFieldDefs(SUPPLIER_TABS);
 
-export async function GET(_req, { params }) {
+export async function GET(req, { params }) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
   await dbConnect();
@@ -89,7 +90,26 @@ export async function GET(_req, { params }) {
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
-  const [rows, supplier, delivery] = await Promise.all([
+  const query = new URL(req.url).searchParams;
+  const entryId = query.get('barcodeEntry');
+  const includeLatestBarcodeEntry = query.get('includeLatestBarcodeEntry') === '1';
+  let entryScope;
+  if (entryId !== null || includeLatestBarcodeEntry) {
+    if (entryId !== null && entryId !== 'latest' && !isValidObjectId(entryId)) {
+      return json({ error: 'Invalid barcode entry ID.', code: 'BAD_INPUT' }, 400);
+    }
+    entryScope = await resolveAuthorizedScope(session, { businessId: grc.businessId, locationId: grc.locationId });
+    if (!entryScope.ok) return scopeErrorResponse(entryScope);
+    if (entryId !== null) {
+      const result = await readGrcBarcodeEntry(id, entryScope, entryId);
+      if (!result.entry && entryId !== 'latest') {
+        return json({ error: 'This barcode entry has no available records in this GRC.', code: 'NOT_FOUND' }, 404);
+      }
+      return json(result);
+    }
+  }
+
+  const [rows, supplier, delivery, latestBarcodeEntry] = await Promise.all([
     /* _id breaks ties: one Submit inserts its rows within the same few
        milliseconds, and MongoDB does not keep equal createdAt values in any
        particular order - the grid and the label sheet came back shuffled */
@@ -111,6 +131,7 @@ export async function GET(_req, { params }) {
       grc.lrTransactionId && isValidObjectId(grc.lrTransactionId)
         ? Delivery.findById(grc.lrTransactionId).select('document transactionNo').lean()
         : null,
+    includeLatestBarcodeEntry ? readGrcBarcodeEntry(id, entryScope).then((result) => result.entry) : null,
   ]);
   const supplierPriceSetup = buildSupplierPriceSetup(PRICE_SETUP_DEFS, supplier, { supplierId: grc.supplierId || '' });
   const setupValue = (key) => supplierPriceSetup.fields.find((f) => f.key === key)?.value ?? null;
@@ -119,6 +140,7 @@ export async function GET(_req, { params }) {
   const lrCopy = hasLrCopy ? grc.lrCopy : (delivery?.document || []);
 
   return json({
+    ...(includeLatestBarcodeEntry ? { latestBarcodeEntry } : {}),
     grc: {
       ...grc,
       _id: String(grc._id),

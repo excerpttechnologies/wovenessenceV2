@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import GCRBarcodeGeneration from '@/components/GCRBarcodeGeneration';
 
@@ -7,31 +7,38 @@ export default function GrcBarcodeGenerationPage() {
   const { id } = useParams();
   const router = useRouter();
   const [data, setData] = useState(null);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
+  const loadVersion = useRef(0);
 
-  /* Also run after every successful Submit (onSaved below), so the grid is
-     re-read from the database and shows what was actually saved rather than
-     what the browser last held. The data is replaced, never cleared first, so
-     the screen - and a print dialog opened by Submit & Print - stays mounted.
-
-     ONE request: GET /api/grc/:id answers with the GRC, its barcode rows AND
-     its supplier's Price Calculation Setup, so the form is never shown with
-     prices that are not the supplier's. */
-  const load = useCallback(() => {
+  // Re-read the grid after Submit while keeping the operator's entry pinned.
+  const load = useCallback(async (signal) => {
     if (!id) return;
-    fetch(`/api/grc/${id}`, { cache: 'no-store' })
-      .then((response) => response.json())
-      .then((result) => {
-        if (result.error) throw new Error(result.error);
+    const version = ++loadVersion.current;
+    try {
+      const response = await fetch(`/api/grc/${id}?includeLatestBarcodeEntry=1`, { cache: 'no-store', signal });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to load GRC');
+      if (!signal?.aborted && version === loadVersion.current) {
         setData(result);
-      })
-      .catch((loadError) => setError(loadError.message || 'Failed to load GRC'));
+        setError(null);
+      }
+    } catch (loadError) {
+      if (!signal?.aborted && version === loadVersion.current) {
+        setError({ id, message: loadError.message || 'Failed to load GRC' });
+      }
+    }
   }, [id]);
 
-  useEffect(() => { load(); }, [load]);
-
-  if (error) return <div className="p-6 text-sm text-red-600">{error}</div>;
-  if (!data) return <div className="p-6 text-sm text-slate-500">Loading GRC and supplier price calculation setup...</div>;
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [load]);
+  const loadError = error?.id === id ? error.message : '';
+  if (data?.grc?._id !== id || !data) {
+    if (loadError) return <div className="p-6 text-sm text-red-600">{loadError}</div>;
+    return <div className="p-6 text-sm text-slate-500">Loading GRC and supplier price calculation setup...</div>;
+  }
 
   return (
     <div>
@@ -42,6 +49,7 @@ export default function GrcBarcodeGenerationPage() {
         <div className="text-sm font-semibold">Barcode Generation - {data.grc.grcNumber}</div>
       </div>
 
+        {loadError && <p role="alert" className="px-4 py-2 text-sm text-red-600">{loadError}</p>}
 
         {/* The GRC header is passed as grcHeader for the barcode value every
             barcode of this GRC carries - SUPPLIER_CODE * GRC_NUMBER *
@@ -51,8 +59,11 @@ export default function GrcBarcodeGenerationPage() {
             lastBarcodeSeq are the serials the GRC has already given, so the
             grid counts on from where the save route will. */}
         <GCRBarcodeGeneration
+          key={id}
           grcId={id}
           initialRows={data.rows}
+          latestEntryOnly
+          initialLatestEntry={data.latestBarcodeEntry}
           supplierMarkup={data.grc.supplierMarkup}
           supplierPriceSetup={data.grc.supplierPriceSetup || null}
           grcHeader={{

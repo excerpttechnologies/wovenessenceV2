@@ -5060,6 +5060,10 @@ function cutEditError(rows, index, nextValue, totalMtr) {
   return `Cut quantity cannot exceed the available balance of ${balance} MTR.`;
 }
 
+function newClientRowId() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16).padStart(8, "0")).join("");
+}
+
 function emptyRow(id) {
   return {
     id,
@@ -6539,9 +6543,9 @@ function AddItemModal({ open, onClose, onSubmit, barcodeFormat, business = "", m
     }
     setReserveError("");
 
-    barcodePlan.forEach((planItem, index) => {
+    barcodePlan.forEach((planItem) => {
       generatedRows.push(calculatePrices({
-        ...emptyRow(`${Date.now()}-${index}`),
+        ...emptyRow(newClientRowId()),
         /* carried through to the saved label (the save route already persists
            oldBarcode), so the new barcode stays traceable to the old one.
            Empty when none was entered - stored as '' to match the schema
@@ -7182,7 +7186,7 @@ function AddItemModal({ open, onClose, onSubmit, barcodeFormat, business = "", m
    the rule, and a batch asks.
    ========================================================================== */
 
-export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
+export function PrintLabelPicker({ rows, open, onClose, autoPrint = false, title = "Print Label Picker" }) {
   const [selected, setSelected] = useState([]);
   /* The operator's answer for each BATCH barcode, keyed by barcode number.
      UNIQUE and MTR barcodes never get an entry: their count is the rule
@@ -7931,7 +7935,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
       />
       <div className="flex max-h-[calc(100vh-2rem)] w-full max-w-[960px] flex-col rounded-lg bg-white shadow-xl">
         <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-4 py-3">
-          <h3 className="text-lg font-semibold">Print Label Picker</h3>
+          <h3 className="text-lg font-semibold">{title}</h3>
           <button type="button" onClick={onClose} className="text-2xl leading-none text-gray-500">×</button>
         </div>
 
@@ -8344,7 +8348,10 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
   );
 }
 
-export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_ROWS, supplierMarkup = {}, supplierPriceSetup = null, grcHeader = {}, onSaved = null }) {
+export default function GCRBarcodeGeneration({
+  grcId = null, initialRows = NO_ROWS, supplierMarkup = {}, supplierPriceSetup = null, grcHeader = {}, onSaved = null,
+  latestEntryOnly = false, initialLatestEntry = null,
+}) {
   const router = useRouter();
   const scope = useScope();
 
@@ -8356,6 +8363,10 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [showPrint, setShowPrint] = useState(false);
   const [printRows, setPrintRows] = useState([]);
+  const [submittedEntry, setSubmittedEntry] = useState(null);
+  const [loadingEntry, setLoadingEntry] = useState(false);
+  const entryRequest = useRef(null);
+  const latestEntry = submittedEntry ?? initialLatestEntry;
   const lastSubmittedClientIdRef = useRef(null);
   const latestSubmittedRowRef = useRef(null);
   const [showAddItem, setShowAddItem] = useState(true);
@@ -8384,7 +8395,6 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
   /* asks the ITEMS sheet to put its cursor on a cell: a refused Submit
      points at the first cell to fix */
   const [sheetFocus, setSheetFocus] = useState(null);
-  const sheetRowSeq = useRef(0);
   /* the rows as last rendered, for the next serial of a new sheet row */
   const sheetRowsRef = useRef([]);
   sheetRowsRef.current = rows;
@@ -8395,6 +8405,8 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
      settings card; NOTHING is numbered from it any more - the save route
      gives every barcode its value (lib/barcodeValue.js). */
   const sequenceRef = useRef(1);
+
+  useEffect(() => () => entryRequest.current?.abort(), []);
 
   useEffect(() => {
     /* a fresh read from the database: any deletion that was pending has
@@ -8762,7 +8774,7 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
       const notes = { offerKept: [], offerStarted: [], finalKept: [] };
       planned.forEach(({ changes, original, index, existing }) => {
         if (original && Object.keys(changes).length === 1) return;   // exported and left untouched
-        const id = existing?.id || `import-${Date.now()}-${index}`;
+        const id = existing?.id || newClientRowId();
         const barcodeNo = existing?.barcodeNo || changes.barcodeNo || "";
         const rowNotes = [];
         const merged = mergeImportedRow(existing, changes, {
@@ -8812,6 +8824,7 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
     /* one save at a time - see savingRef */
     if (savingRef.current) return false;
     savingRef.current = true;
+    entryRequest.current?.abort();
     setSaving(true);
     setSaveError("");
     setSaveNotice("");
@@ -9062,39 +9075,23 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
           }
           : row;
       };
-      // Determine the latest newly generated or submitted row in this submission
-      let targetLatest = null;
-      if (lastSubmittedClientIdRef.current) {
-        // Matched by clientRowId from this specific submission
-        const itemInRows = rowsToSave.find((r) => String(r.id) === lastSubmittedClientIdRef.current);
-        if (itemInRows) {
-          targetLatest = asStored(itemInRows);
-        } else {
-          const doc = storedByClientId.get(lastSubmittedClientIdRef.current);
-          if (doc) targetLatest = asStored(doc);
+      if (latestEntryOnly) {
+        if (saved.entry?.grcId === grcId && saved.entry.status === 'committed' && saved.entry.count > 0) {
+          // Keep this operator's exact Submit printable when the grid refresh
+          // observes another user's later submission for the same GRC.
+          setSubmittedEntry(saved.entry);
+        } else if (latestEntry && deleteIds.length) {
+          const deleted = new Set(deleteIds.map(String));
+          const barcodeIds = latestEntry.barcodeIds.filter((id) => !deleted.has(id));
+          setSubmittedEntry({ ...latestEntry, barcodeIds, count: barcodeIds.length });
         }
-      }
-
-      if (!targetLatest && Array.isArray(saved.createdRows) && saved.createdRows.length > 0) {
-        // Final newly added row in current submission
-        targetLatest = asStored(saved.createdRows[saved.createdRows.length - 1]);
-      }
-
-      if (!targetLatest) {
-        // Check for modified or changed rows
-        const touched = rowsToSave.filter((r) => r._edited || r._importStatus === 'CHANGED');
-        if (touched.length > 0) {
-          targetLatest = asStored(touched[touched.length - 1]);
-        }
-      }
-
-      if (!targetLatest && rowsToSave.length > 0) {
-        // Fallback: final row in current submission
-        targetLatest = asStored(rowsToSave[rowsToSave.length - 1]);
-      }
-
-      if (targetLatest) {
-        latestSubmittedRowRef.current = targetLatest;
+      } else {
+        const clientId = lastSubmittedClientIdRef.current;
+        const targeted = clientId && (rowsToSave.find((row) => String(row.id) === clientId) || storedByClientId.get(clientId));
+        const latest = targeted || saved.createdRows?.at(-1)
+          || rowsToSave.filter((row) => row._edited || row._importStatus === 'CHANGED').at(-1)
+          || rowsToSave.at(-1);
+        if (latest) latestSubmittedRowRef.current = asStored(latest);
       }
 
       if (printAfterSave) {
@@ -9130,8 +9127,7 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
       // Close progress overlay
       setSavingProgress({ show: false, stage: '', completed: 0, total: 0 });
 
-      /* Open the print selection popup only after successful backend confirmation */
-      setShowPrintModal(true);
+      if (!latestEntryOnly) setShowPrintModal(true);
 
       /* NO AUTOMATIC NAVIGATION. This used to push the operator to the GRC
          list 500ms after every save, so the screen vanished while the print
@@ -9163,6 +9159,35 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
     } finally {
       savingRef.current = false;
       setSaving(false);
+    }
+  }
+
+  async function openLatestEntry() {
+    if (savingRef.current || entryRequest.current || !latestEntry?.count || latestEntry.grcId !== grcId) return;
+    const controller = new AbortController();
+    entryRequest.current = controller;
+    setLoadingEntry(true);
+    setSaveError("");
+    try {
+      const response = await fetch(
+        `/api/grc/${encodeURIComponent(grcId)}?barcodeEntry=${encodeURIComponent(latestEntry.id)}`,
+        { cache: "no-store", signal: controller.signal },
+      );
+      const result = await response.json();
+      if (controller.signal.aborted) return;
+      if (response.status === 404) setSubmittedEntry({ ...latestEntry, count: 0 });
+      if (!response.ok) throw new Error(result.error || "Could not load the latest barcode entry.");
+      if (result.entry?.id !== latestEntry.id || result.entry.grcId !== grcId || !result.rows?.length) {
+        throw new Error("This barcode entry has no available records.");
+      }
+      setSubmittedEntry(result.entry);
+      setPrintRows(result.rows);
+      setShowPrint(true);
+    } catch (error) {
+      if (!controller.signal.aborted) setSaveError(error.message || "Could not load the latest barcode entry.");
+    } finally {
+      entryRequest.current = null;
+      setLoadingEntry(false);
     }
   }
 
@@ -9230,7 +9255,7 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
 
      No barcode number here either: the save route composes it. */
   const createSheetRow = useCallback((template) => {
-    const row = emptyRow(`sheet-${Date.now()}-${sheetRowSeq.current++}`);
+    const row = emptyRow(newClientRowId());
     if (template) {
       SHEET_INHERITED_FIELDS.forEach((key) => {
         if (template[key] !== undefined && template[key] !== null) row[key] = template[key];
@@ -9332,11 +9357,22 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
         </div>
       )}
       
-      <div className="flex items-center justify-between gap-4 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-3">
         <div>
           <h1 className="text-xl font-semibold text-gray-800">GRC Barcode Generation</h1>
         </div>
-        <div className="text-sm text-gray-500">Barcode labels are ready after submit</div>
+        {latestEntryOnly ? latestEntry?.grcId === grcId && latestEntry.count > 0 && (
+          <button
+            type="button"
+            className="btn flex items-center gap-2 disabled:opacity-60"
+            onClick={openLatestEntry}
+            disabled={saving || loadingEntry}
+            aria-busy={loadingEntry}
+          >
+            <Icon name="printer" size={16} />
+            Latest Entry Label ({latestEntry.count})
+          </button>
+        ) : <div className="text-sm text-gray-500">Barcode labels are ready after submit</div>}
       </div>
 
       <AddItemModal
@@ -9374,6 +9410,7 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
           return saveRows(validRows, false);
         }}
         onSubmit={(items) => {
+          if (savingRef.current) return false;
           const nextRows = [...rows, ...items];
           setRows(nextRows);
           const finalItem = items[items.length - 1];
@@ -9667,7 +9704,7 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
       </div>
 
       {/* Post-Submit Print Selection Modal */}
-      {showPrintModal && (
+      {!latestEntryOnly && showPrintModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="w-full max-w-[500px] overflow-hidden rounded-xl bg-white shadow-2xl border border-gray-200">
             {/* Header */}
@@ -9764,7 +9801,8 @@ export default function GCRBarcodeGeneration({ grcId = null, initialRows = NO_RO
           else. A row not saved yet, or with an edit not saved yet, prints
           after Submit - see saveRows. */}
       <PrintLabelPicker
-        rows={printRows.length ? printRows : validRows.filter((row) => row._id && !row._edited)}
+        rows={latestEntryOnly || printRows.length ? printRows : validRows.filter((row) => row._id && !row._edited)}
+        title={latestEntryOnly ? "Latest Entry Label" : undefined}
         open={showPrint}
         autoPrint={false}
         onClose={() => { setShowPrint(false); setPrintRows([]); }}
