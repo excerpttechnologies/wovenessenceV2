@@ -56,6 +56,8 @@ export default function ReceiveDeliveryChallanPage() {
   /* returnQty is keyed challanId|barcodeNo so two challans carrying the same
      barcode cannot share a box */
   const [returnQty, setReturnQty] = useState({});
+  /* Delete confirmation state */
+  const [deleteCandidate, setDeleteCandidate] = useState(null);
 
   const label = (id) => labels[String(id)] || '-';
 
@@ -250,6 +252,39 @@ export default function ReceiveDeliveryChallanPage() {
     }
   }
 
+  /* Show delete confirmation dialog */
+  function confirmDelete(row) {
+    setDeleteCandidate(row);
+  }
+
+  /* Delete received delivery challan */
+  async function deleteReceivedDC() {
+    if (!deleteCandidate) return;
+    setBusy(deleteCandidate._id);
+    setFlash(null);
+    try {
+      const r = await fetch(`/api/ic-receive-delivery-challan/${deleteCandidate._id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ business: scope.business }),
+      });
+      const d = await r.json();
+      if (!r.ok) {
+        setFlash({ type: 'err', msg: d.error || 'Could not delete the received delivery challan.' });
+        setDeleteCandidate(null);
+        return;
+      }
+      setFlash({ type: 'ok', msg: d.message || 'Receive Delivery Challan deleted successfully.' });
+      setDeleteCandidate(null);
+      load();
+    } catch {
+      setFlash({ type: 'err', msg: 'Could not delete the received delivery challan.' });
+      setDeleteCandidate(null);
+    } finally {
+      setBusy('');
+    }
+  }
+
   /* Sorting and paging (19-10-2026) over the rows already loaded - one per
      table, so each keeps its own order and page. The value is what the
      cell shows. */
@@ -278,7 +313,19 @@ export default function ReceiveDeliveryChallanPage() {
      Completed - but they are the same kind of row, so they are drawn by
      one function. Two copies of this markup would drift the moment a
      column changed. */
-  const renderRow = (row, i) => (
+  const renderRow = (row, i) => {
+    /* Determine if Edit/Delete should be shown:
+       - Only for received (not awaiting) challans
+       - Not if linked to invoice or has returns/return requests
+       - Not if deleted */
+    const canModify = !row.awaiting 
+      && row.receivedAt 
+      && !row.deletedAt 
+      && !row.icSalesInvoiceId
+      && !(Array.isArray(row.returns) && row.returns.length)
+      && !(Array.isArray(row.returnRequests) && row.returnRequests.some(r => r?.status === 'approved' || r?.status === 'pending'));
+
+    return (
       <tr key={row._id} className={row.awaiting ? 'bg-[#fff8e6]' : undefined}>
                   <td>
                     <span className="inline-flex items-center gap-1.5">
@@ -303,6 +350,27 @@ export default function ReceiveDeliveryChallanPage() {
                         >
                           <Icon name="check" size={12} />
                         </button>
+                      )}
+                      {/* Edit and Delete for received challans */}
+                      {canModify && (
+                        <>
+                          <button
+                            type="button"
+                            className="act-btn act-primary"
+                            title="Edit Received Delivery Challan"
+                            onClick={() => window.location.href = `/admin/transaction/intercompanysell/receivedeliverychallan/${row._id}`}
+                          >
+                            <Icon name="edit" size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="act-btn act-danger"
+                            title="Delete Received Delivery Challan"
+                            onClick={() => confirmDelete(row)}
+                          >
+                            <Icon name="trash" size={12} />
+                          </button>
+                        </>
                       )}
                     </span>
                   </td>
@@ -586,6 +654,57 @@ export default function ReceiveDeliveryChallanPage() {
             ))}
           </div>
         )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteCandidate && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/40 p-4"
+          onMouseDown={() => setDeleteCandidate(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-lg bg-white shadow-xl"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="border-b border-line px-5 py-3">
+              <span className="card-title">Delete Received Delivery Challan</span>
+            </div>
+            <div className="p-5">
+              <p className="mb-4 text-[13px] text-ink">
+                Are you sure you want to delete this Received Delivery Challan? The received stock will be withdrawn from the destination location if no downstream transactions have consumed it.
+              </p>
+              <div className="mb-4 space-y-2 rounded border border-line bg-[#f8f9fa] p-3 text-[12px]">
+                <div><strong>DC Number:</strong> {deleteCandidate.dcNo || '-'}</div>
+                <div><strong>DC Date:</strong> {day(deleteCandidate.dcDate)}</div>
+                <div><strong>From Business:</strong> {label(deleteCandidate.businessId)}</div>
+                <div><strong>From Location:</strong> {label(deleteCandidate.locationId)}</div>
+                <div><strong>To Business:</strong> {label(deleteCandidate.toBusinessId)}</div>
+                <div><strong>To Location:</strong> {label(deleteCandidate.toLocationId)}</div>
+                <div><strong>Total Items:</strong> {(deleteCandidate.items || []).length}</div>
+                <div><strong>Total Quantity:</strong> {money(deleteCandidate.totalQty)}</div>
+                <div><strong>Received On:</strong> {day(deleteCandidate.receivedAt)}</div>
+              </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setDeleteCandidate(null)}
+                  disabled={busy === deleteCandidate._id}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={deleteReceivedDC}
+                  disabled={busy === deleteCandidate._id}
+                >
+                  {busy === deleteCandidate._id ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
