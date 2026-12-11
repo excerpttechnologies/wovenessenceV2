@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Icon from './Icon';
 import ProductImage from './ProductImage';
@@ -26,17 +26,12 @@ import { computeStoreLine, computeStoreTotals, GST_MODE, num, r2 } from '@/lib/s
    and the totals from the HSN > Tax master, so the saved document is the
    server's arithmetic, not the browser's.
 
-   HEADER, Inter Store Delivery Challan (matched to the Inter Company form):
+   HEADER, Inter Store Delivery Challan:
 
-     Business          the branch BOTH stores belong to. Switching it switches
-                       the top bar's business, because the source store, the
-                       barcode stock and the stock points all hang off it -
-                       one source of truth rather than a second, contradictory
-                       selector on the form.
+     Business          the company selected in the top bar.
      Location Name     the destination store - any other store of the
                        company, across its branches (lib/storeLocations.js).
-                       The source store is the top bar's location and is
-                       shown read-only.
+                       The source store is the top bar's location.
      Customer GSTN     copied from the destination store's master record; the
                        API re-derives it on save, so it is never trusted from
                        the browser.
@@ -89,23 +84,28 @@ export default function StoreSellDocForm({ kind }) {
   const [barcode, setBarcode] = useState('');
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState(null);
+  const sourceVersion = useRef(0);
+  const { registerSourceChangeGuard } = scope;
 
-  const [businesses, setBusinesses] = useState([]);
   const [stores, setStores] = useState([]);
   const [upstreamAll, setUpstreamAll] = useState([]);
   const [upstreamId, setUpstreamId] = useState('');
   const [upstreamDoc, setUpstreamDoc] = useState(null);
   const [loadingUpstream, setLoadingUpstream] = useState(false);
 
-  /* ------------------------------------------------------------ business -- */
   useEffect(() => {
-    let off = false;
-    fetch('/api/options?ref=business', { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((d) => { if (!off) setBusinesses(d.options || []); })
-      .catch(() => { if (!off) setBusinesses([]); });
-    return () => { off = true; };
-  }, []);
+    if (kind !== 'challan') return;
+    return registerSourceChangeGuard((apply) => {
+      if (busy || (lines.length && !window.confirm('Change source and clear the items on this challan?'))) return;
+      sourceVersion.current += 1;
+      setHeader((h) => ({ ...h, toLocationId: '', stockPointId: '' }));
+      setStores([]);
+      setLines([]);
+      setBarcode('');
+      setFlash(null);
+      apply();
+    });
+  }, [kind, registerSourceChangeGuard, busy, lines.length]);
 
   /* ------------------------------------------------- destination stores -- */
   /* The destination is any OTHER store of this company - see
@@ -117,12 +117,15 @@ export default function StoreSellDocForm({ kind }) {
   const [storesLoading, setStoresLoading] = useState(false);
   const [storesError, setStoresError] = useState('');
   useEffect(() => {
-    if (kind !== 'challan' || !scope.business) { setStores([]); return undefined; }
+    if (kind !== 'challan' || !scope.business || !scope.locationReady) { setStores([]); return undefined; }
     let off = false;
     setStoresLoading(true);
     setStoresError('');
     fetch('/api/options?ref=companylocations&groupStores=1&business=' + scope.business, { cache: 'no-store' })
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error('Could not load the store list.');
+        return r.json();
+      })
       .then((d) => {
         if (off) return;
         const list = (d.options || [])
@@ -142,7 +145,7 @@ export default function StoreSellDocForm({ kind }) {
       })
       .finally(() => { if (!off) setStoresLoading(false); });
     return () => { off = true; };
-  }, [kind, scope.business, scope.location]);
+  }, [kind, scope.business, scope.location, scope.locationReady]);
 
   /* ---------------------------------------------------------- stock point -- */
   /* Same rule as the IC challan: stock points are locationScoped, so this is
@@ -270,15 +273,17 @@ export default function StoreSellDocForm({ kind }) {
 
   async function scan() {
     const code = barcode.trim();
-    if (!code || !scope.business || !scope.location) return;
+    if (!code || !scope.business || !scope.location || !scope.locationReady) return;
     if (lines.some((l) => String(l.barcodeNo).toLowerCase() === code.toLowerCase())) {
       setFlash({ type: 'err', msg: 'That barcode is already on the challan.' });
       return;
     }
+    const version = sourceVersion.current;
     try {
       const qs = new URLSearchParams({ business: scope.business, location: scope.location, barcode: code });
       const r = await fetch('/api/is-delivery-challan/item-lookup?' + qs, { cache: 'no-store' });
       const d = await r.json();
+      if (version !== sourceVersion.current) return;
       if (!r.ok) { setFlash({ type: 'err', msg: d.error || 'Lookup failed.' }); return; }
       if (!d.found) { setFlash({ type: 'err', msg: 'No stock for barcode ' + code + ' at this store.' }); return; }
 
@@ -301,7 +306,7 @@ export default function StoreSellDocForm({ kind }) {
       setBarcode('');
       setFlash(null);
     } catch {
-      setFlash({ type: 'err', msg: 'Could not reach the server.' });
+      if (version === sourceVersion.current) setFlash({ type: 'err', msg: 'Could not reach the server.' });
     }
   }
 
@@ -310,24 +315,6 @@ export default function StoreSellDocForm({ kind }) {
   )));
 
   const removeLine = (i) => setLines((cur) => cur.filter((_, n) => n !== i));
-
-  /* ------------------------------------------------------- business switch -- */
-
-  /* The WHOLE document hangs off the business, so switching it switches the
-     top bar's business - the source store, its stock points and its barcodes
-     then re-resolve together and no contradictory pair is possible. */
-  const changeBusiness = (next) => {
-    /* the placeholder is not a business - clearing the top bar would leave the
-       whole form (source store, stock points, barcodes) with nothing to scope to */
-    if (!next || next === scope.business) return;
-    setHeader((h) => ({ ...h, toLocationId: '', stockPointId: '' }));
-    setUpstreamAll([]);
-    setUpstreamId('');
-    setUpstreamDoc(null);
-    setLines([]);
-    setFlash(null);
-    scope.setBusiness(next);
-  };
 
   const changeBuyingStore = (next) => {
     setHeader((h) => ({ ...h, toLocationId: next }));
@@ -338,6 +325,7 @@ export default function StoreSellDocForm({ kind }) {
 
   /* ------------------------------------------------------------- totals -- */
 
+  const sourceBusiness = scope.businesses.find((o) => o.value === scope.business);
   const sourceStore = (scope.locations || []).find((o) => String(o.value) === String(scope.location || ''));
   const destStore = stores.find((o) => o.value === header.toLocationId);
 
@@ -504,15 +492,8 @@ export default function StoreSellDocForm({ kind }) {
         {kind === 'challan' ? (
           <div className="form-grid-4">
             <div>
-              <label className="f-label">Business<span className="f-req">*</span></label>
-              <select
-                className="f-input"
-                value={scope.business || ''}
-                onChange={(e) => changeBusiness(e.target.value)}
-              >
-                <option value="">--Select--</option>
-                {businesses.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
+              <label htmlFor="store-challan-business" className="f-label">Business<span className="f-req">*</span></label>
+              <input id="store-challan-business" className="f-input bg-[#eff2f7] text-inkmuted" value={sourceBusiness?.label || ''} readOnly />
             </div>
 
             <div>
@@ -520,20 +501,19 @@ export default function StoreSellDocForm({ kind }) {
               <select
                 className="f-input"
                 value={header.toLocationId}
-                disabled={!scope.business || storesLoading}
+                disabled={!scope.business || !scope.locationReady || storesLoading || stores.length === 0}
                 onChange={(e) => setHeader((h) => ({ ...h, toLocationId: e.target.value }))}
               >
                 <option value="">
                   {!scope.business ? 'Select a business first'
-                    : storesLoading ? 'Loading stores...'
+                    : storesLoading || !scope.locationReady ? 'Loading stores...'
+                    : storesError ? 'Store list unavailable'
                     : stores.length ? '--Select--'
                     : 'No other store in this company'}
                 </option>
                 {stores.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
-              <div className="f-hint">
-                {storesError || 'Every store of this company, except the source store'}
-              </div>
+              {storesError && <div className="f-err">{storesError}</div>}
             </div>
 
             <div>
@@ -568,16 +548,6 @@ export default function StoreSellDocForm({ kind }) {
                   <option key={o.value} value={o.value}>{o.label}</option>
                 ))}
               </select>
-            </div>
-
-            <div>
-              <label className="f-label">Source Store</label>
-              <input
-                className="f-input bg-[#eff2f7] text-inkmuted"
-                readOnly
-                value={sourceStore?.label || ''}
-                placeholder="From the top bar"
-              />
             </div>
 
             <div>
