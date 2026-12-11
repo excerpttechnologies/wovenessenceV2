@@ -598,11 +598,14 @@ export default function IcChallanForm({ cfg, id }) {
 
   const [businesses, setBusinesses] = useState([]);
   const [locations, setLocations] = useState([]);
+  const [destinationBusinessLabel, setDestinationBusinessLabel] = useState('');
   const [customerPricing, setCustomerPricing] = useState(null);
   const [customerOptions, setCustomerOptions] = useState([]);
   const [savedSnapshotMeta, setSavedSnapshotMeta] = useState(null);
 
   const isIcDc = cfg.endpoint === '/api/ic-delivery-challan';
+  const manualDestination = Boolean(cfg.manualDestination);
+  const sameBusiness = manualDestination && Boolean(data.toBusinessId) && data.toBusinessId === scope.business;
 
   const [scan, setScan] = useState('');
   /* type-ahead over the codes this branch actually holds - fed by
@@ -664,16 +667,21 @@ export default function IcChallanForm({ cfg, id }) {
 
   useEffect(() => {
     if (!billingGrid || !data.toBusinessId || !data.toLocationId) return;
+    const { toBusinessId, toLocationId } = data;
     const abort = new AbortController();
     Promise.all([
-      fetch('/api/company-location/' + data.toLocationId + '?transferTarget=1', { signal: abort.signal }).then((r) => r.json()),
-      fetch('/api/business/' + data.toBusinessId, { signal: abort.signal }).then((r) => r.json()),
+      fetch('/api/company-location/' + toLocationId + '?transferTarget=1', { signal: abort.signal }).then((r) => r.json()),
+      fetch('/api/business/' + toBusinessId, { signal: abort.signal }).then((r) => r.json()),
     ]).then(([site, business]) => {
-      if (!abort.signal.aborted) setData((current) => ({
-        ...current, customerGstn: site.doc?.gstin || business.doc?.gstin || '',
+      if (abort.signal.aborted) return;
+      if (String(site.doc?.businessId || '') !== toBusinessId) throw new Error('Could not load the selected destination location.');
+      setData((current) => current.toBusinessId !== toBusinessId || current.toLocationId !== toLocationId ? current : ({
+        ...current, customerGstn: site.doc.gstin || business.doc?.gstin || '',
         customerAddress: ['addressLine1', 'addressLine2', 'city', 'state', 'zipCode'].map((key) => site.doc?.[key] || business.doc?.[key]).filter(Boolean).join(', '),
       }));
-    }).catch(() => {});
+    }).catch(() => {
+      if (!abort.signal.aborted) setErrors((e) => ({ ...e, customerGstn: 'Could not load the selected destination location.' }));
+    });
     return () => abort.abort();
   }, [billingGrid, data.toBusinessId, data.toLocationId]);
 
@@ -683,6 +691,7 @@ export default function IcChallanForm({ cfg, id }) {
      it, so there is no pinned location and no route to explain.
      /api/ic-destinations supplies the list. */
   useEffect(() => {
+    if (manualDestination) setBusinesses([]);
     if (!scope.business) { setBusinesses([]); return undefined; }
     let off = false;
     fetch('/api/ic-destinations?business=' + scope.business, { cache: 'no-store' })
@@ -690,25 +699,15 @@ export default function IcChallanForm({ cfg, id }) {
       .then((d) => {
         if (off) return;
         setBusinesses(d.options || []);
-        /* One destination and nothing to choose - pick it, so the operator is
-           not asked a question with a single answer. */
-        if ((d.options || []).length === 1) {
+        if (!manualDestination && (d.options || []).length === 1) {
           setData((cur) => (cur.toBusinessId ? cur : { ...cur, toBusinessId: d.options[0].value }));
         }
       })
       .catch(() => { if (!off) setBusinesses([]); });
     return () => { off = true; };
-  }, [scope.business]);
+  }, [scope.business, manualDestination]);
 
-  /* locations of whichever business is picked on THIS form.
-
-     The first one is selected automatically, so picking a Business fills
-     Location Name too - most branches have exactly one, and being made to
-     choose from a list of one is a question with a single answer. It stays a
-     normal dropdown, so a branch with several can still be changed.
-
-     Only when the field is EMPTY: an operator who has already chosen a
-     location must not have it overwritten by a late response. */
+  /* Destination locations follow the form's Business selection. */
   useEffect(() => {
     if (!data.toBusinessId) { setLocations([]); return undefined; }
 
@@ -719,13 +718,13 @@ export default function IcChallanForm({ cfg, id }) {
         if (off) return;
         const options = d.options || [];
         setLocations(options);
-        if (options.length) {
+        if (!manualDestination && options.length) {
           setData((cur) => (cur.toLocationId ? cur : { ...cur, toLocationId: options[0].value }));
         }
       })
       .catch(() => { if (!off) setLocations([]); });
     return () => { off = true; };
-  }, [data.toBusinessId]);
+  }, [data.toBusinessId, manualDestination]);
 
   /* STOCK POINT follows the top bar.
 
@@ -767,10 +766,16 @@ export default function IcChallanForm({ cfg, id }) {
   }, [stockPointOptions.options]);
 
   /* GSTIN and address follow the chosen business */
-  const pickBusiness = async (v) => {
+  const pickBusiness = async (v, label) => {
     if (!clearDestinationPricing()) return;
+    setDestinationBusinessLabel(label);
+    setLocations([]);
+    if (manualDestination) {
+      setCustomerPricing(null);
+      setCustomerOptions([]);
+    }
     setData((d) => ({ ...d, toBusinessId: v, toLocationId: '', customerId: '', customerGstn: '', customerAddress: '' }));
-    setErrors((e) => ({ ...e, toBusinessId: undefined }));
+    setErrors((e) => ({ ...e, toBusinessId: undefined, toLocationId: undefined, customerGstn: undefined }));
     if (!v) {
       setCustomerPricing(null);
       return;
@@ -791,8 +796,9 @@ export default function IcChallanForm({ cfg, id }) {
 
   /* Fetch receiving customer pricing setup on create (or non-snapshot drafts) */
   useEffect(() => {
-    if (!isIcDc || !scope.business || !data.toBusinessId) {
+    if (!isIcDc || !scope.business || !data.toBusinessId || (manualDestination && (!data.toLocationId || sameBusiness))) {
       setCustomerPricing(null);
+      if (manualDestination) setCustomerOptions([]);
       return undefined;
     }
     if (isEdit && savedSnapshotMeta?.priceMode === 'PROFIT_SHARING') {
@@ -811,7 +817,7 @@ export default function IcChallanForm({ cfg, id }) {
         setCustomerOptions(Array.isArray(d.customers) ? d.customers : []);
         const cust = d.customer || null;
         setCustomerPricing(cust);
-        if (cust?.customerId && !data.customerId) {
+        if (!manualDestination && cust?.customerId && !data.customerId) {
           setData((cur) => (cur.customerId ? cur : { ...cur, customerId: cust.customerId }));
         }
       })
@@ -819,7 +825,7 @@ export default function IcChallanForm({ cfg, id }) {
         if (!off) setCustomerPricing(null);
       });
     return () => { off = true; };
-  }, [isIcDc, isEdit, savedSnapshotMeta?.priceMode, scope.business, data.toBusinessId, data.customerId]);
+  }, [isIcDc, isEdit, manualDestination, sameBusiness, savedSnapshotMeta?.priceMode, scope.business, data.toBusinessId, data.toLocationId, data.customerId]);
 
   /* ------------------------------------------------------- load on edit -- */
   useEffect(() => {
@@ -904,6 +910,10 @@ export default function IcChallanForm({ cfg, id }) {
   const addScanned = useCallback(async (code) => {
     const term = String(code || '').trim();
     if (!term) return;
+    if (sameBusiness) {
+      setFlash({ type: 'err', msg: 'Select a destination business different from the source company.' });
+      return;
+    }
     if (billingGrid && (!scope.locationReady || stockPointOptions.loading || !data.toLocationId)) {
       setFlash({ type: 'err', msg: 'Wait for the source to load and select a destination location.' });
       return;
@@ -998,7 +1008,7 @@ export default function IcChallanForm({ cfg, id }) {
     } catch {
       setFlash({ type: 'err', msg: 'Item lookup failed' });
     }
-  }, [scope.business, scope.location, scope.locationReady, scope.finYear, data.toBusinessId, data.toLocationId, data.customerId, data.stockPointId, cfg.lookupEndpoint, isProfitSharing, activePricing, billingGrid, stockPointOptions.loading]);
+  }, [scope.business, scope.location, scope.locationReady, scope.finYear, data.toBusinessId, data.toLocationId, data.customerId, data.stockPointId, cfg.lookupEndpoint, isProfitSharing, activePricing, billingGrid, sameBusiness, stockPointOptions.loading]);
 
   /* Item-code suggestions.
 
@@ -1045,6 +1055,10 @@ export default function IcChallanForm({ cfg, id }) {
   /* ------------------------------------------------------------- save ---- */
   async function submit() {
     if (savingRef.current || (billingGrid && (!scope.locationReady || stockPointOptions.loading))) return;
+    if (sameBusiness) {
+      setFlash({ type: 'err', msg: 'Select a destination business different from the source company.' });
+      return;
+    }
     if (isProfitSharing && activePricing?.validation && !activePricing.validation.ok) {
       setFlash({ type: 'err', msg: activePricing.validation.error });
       return;
@@ -1124,7 +1138,7 @@ export default function IcChallanForm({ cfg, id }) {
 
       if (r.status === 422) {
         setErrors(d.errors || {});
-        setFlash({ type: 'err', msg: 'Please correct the highlighted fields.' });
+        setFlash({ type: 'err', msg: d.error || 'Please correct the highlighted fields.' });
         return;
       }
       if (!r.ok) { setFlash({ type: 'err', msg: d.error || 'Save failed' }); return; }
@@ -1186,23 +1200,27 @@ export default function IcChallanForm({ cfg, id }) {
         {/* ---------------------------------------------------- header --- */}
         <div className="form-grid-4">
           <div>
-            <label className="f-label">Business<span className="f-req">*</span></label>
+            <label htmlFor="ic-destination-business" className="f-label">Business<span className="f-req">*</span></label>
             <select
+              id="ic-destination-business"
               className="f-input"
               value={data.toBusinessId || ''}
-              onChange={(e) => pickBusiness(e.target.value)}
+              onChange={(e) => pickBusiness(e.target.value, e.target.selectedOptions[0]?.textContent || '')}
             >
               <option value="">--Select--</option>
+              {manualDestination && data.toBusinessId && !businesses.some((o) => o.value === data.toBusinessId) && (
+                <option value={data.toBusinessId} disabled>{destinationBusinessLabel}</option>
+              )}
               {businesses.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            {errors.toBusinessId && <div className="f-err">{errors.toBusinessId}</div>}
-            {/* Says why the list is short, rather than leaving the operator to
-                wonder where the other branches went. */}
+            {sameBusiness ? <div className="f-err">Choose a destination business different from the source company.</div>
+              : errors.toBusinessId && <div className="f-err">{errors.toBusinessId}</div>}
           </div>
 
           <div>
-            <label className="f-label">Location Name<span className="f-req">*</span></label>
+            <label htmlFor="ic-destination-location" className="f-label">Location Name<span className="f-req">*</span></label>
             <select
+              id="ic-destination-location"
               className="f-input"
               value={data.toLocationId || ''}
               onChange={(e) => {
@@ -1210,6 +1228,7 @@ export default function IcChallanForm({ cfg, id }) {
                 const toLocationId = e.target.value;
                 set('toLocationId', toLocationId);
                 if (billingGrid) setData((d) => ({ ...d, customerGstn: '', customerAddress: '' }));
+                setErrors((e) => ({ ...e, customerGstn: undefined }));
               }}
               disabled={!data.toBusinessId}
             >
