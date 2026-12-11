@@ -40,6 +40,8 @@ export async function GET(req, { params }) {
         addressLine1: doc.addressLine1 || '',
         addressLine2: doc.addressLine2 || '',
         city: doc.city || '',
+        state: doc.state || '',
+        zipCode: doc.zipCode || '',
         stateCode: doc.stateCode || '',
       },
     });

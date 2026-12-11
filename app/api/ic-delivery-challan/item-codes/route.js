@@ -5,6 +5,7 @@ import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 
 /* /api/ic-delivery-challan/item-codes?search=&business=&location=
 
@@ -55,8 +56,13 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const match = { status: BARCODE_STATUS.IN_STOCK };
-  if (scope.businessFilter) match.businessId = scope.businessFilter;
-  if (scope.locationFilter) match.locationId = scope.locationFilter;
+  if (sp.get('strictSource') === '1') {
+    if (!scope.businessId || !scope.locationId) return json({ rows: [] });
+    Object.assign(match, challanSourceFilter({ ...scope, stockPoint: sp.get('stockPoint') }));
+  } else {
+    if (scope.businessFilter) match.businessId = scope.businessFilter;
+    if (scope.locationFilter) match.locationId = scope.locationFilter;
+  }
 
   /* unanchored: barcodes and item codes are both compound (10-PF-CTNSLK),
      so operators search by the fragment they remember rather than by the
@@ -78,12 +84,13 @@ export async function GET(req) {
     {
       $group: {
         _id: { $ifNull: ['$barcodeNo', '$barcodeGenerated'] },
-        qty: { $sum: { $ifNull: ['$qtyNum', { $ifNull: ['$qty', 0] }] } },
+        qty: { $sum: { $ifNull: ['$qtyNum', { $convert: { input: '$qty', to: 'double', onError: 0, onNull: 0 } }] } },
         itemCode: { $first: '$itemCode' },
         printDescription: { $first: '$printDescription' },
         supplierDescription: { $first: '$supplierDescription' },
       },
     },
+    { $match: { qty: { $gt: 0 } } },
     { $sort: { _id: 1 } },
     { $limit: LIMIT },
   ]);

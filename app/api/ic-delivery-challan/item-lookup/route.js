@@ -193,10 +193,11 @@ import { imageUrl } from '@/lib/inventory';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { ProfitSharePricingError } from '@/lib/profitSharePricing';
-import { computeProfitSharingChallanLine, resolveReceivingCustomer } from '@/lib/icProfitSharing';
+import { computeProfitSharingChallanLine, resolveReceivingCustomer, resolveRegularChallanRate } from '@/lib/icProfitSharing';
 import CompanyLocation from '@/models/CompanyLocation';
 import { gstModeForLocations, resolveLineGst } from '@/lib/storeGst';
 import { GST_MODE } from '@/lib/storeSell';
+import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 
 /* /api/ic-delivery-challan/item-lookup?code=<item code>&business=&location=&finYear=
    &stockPoint=&toBusiness=
@@ -316,13 +317,7 @@ export async function GET(req) {
      "first in-stock row at this branch". Every barcode scanned came back as
      the same row (PR0144SU), which is exactly what the challan kept showing. */
   const scoped = (clause) => ({
-    $and: [clause, { status: BARCODE_STATUS.IN_STOCK }, strictSource ? {
-      $expr: { $and: [
-        { $eq: [{ $toString: { $ifNull: ['$currentBusinessId', '$businessId'] } }, String(scope.businessId)] },
-        { $eq: [{ $toString: { $ifNull: ['$currentLocationId', '$locationId'] } }, String(scope.locationId)] },
-        ...(stockPoint ? [{ $in: [{ $toString: '$currentStockPointId' }, [null, stockPoint]] }] : []),
-      ] },
-    } : stockScope(scope)]
+    $and: [clause, { status: BARCODE_STATUS.IN_STOCK }, strictSource ? challanSourceFilter({ ...scope, stockPoint }) : stockScope(scope)]
       .filter((c) => Object.keys(c).length),
   });
 
@@ -330,15 +325,28 @@ export async function GET(req) {
     $or: [{ barcodeNo: rx }, { barcodeGenerated: rx }, { oldBarcode: rx }],
   };
 
-  const barcodeRow = await BarcodeLabel.findOne(scoped(byBarcode)).lean();
+  let barcodeRow = await BarcodeLabel.findOne(scoped(byBarcode)).lean();
+  if (!barcodeRow && strictSource && sp.get('itemSearch') === '1') {
+    const candidates = await BarcodeLabel.aggregate([
+      { $match: scoped({ itemCode: rx, barcodeNo: { $type: 'string', $ne: '' } }) },
+      { $group: { _id: '$barcodeNo', qty: { $sum: { $ifNull: ['$qtyNum', { $convert: { input: '$qty', to: 'double', onError: 0, onNull: 0 } }] } },
+        itemCode: { $first: '$itemCode' }, printDescription: { $first: '$printDescription' } } },
+      { $match: { qty: { $gt: 0 } } },
+      { $sort: { _id: 1 } },
+      { $limit: 25 },
+    ]);
+    if (candidates.length > 1) return json({
+      error: 'Select an available barcode or batch for this item.',
+      choices: candidates.map(({ _id, ...row }) => ({ ...row, barcodeNo: _id })),
+    }, 409);
+    if (candidates.length === 1) barcodeRow = await BarcodeLabel.findOne(scoped({ barcodeNo: candidates[0]._id })).lean();
+  }
 
-  /* NO item-code fallback.
+  if (!barcodeRow && strictSource && sp.get('itemSearch') === '1') {
+    return json({ error: 'No available barcode or item-code stock at the source location and stock point.' }, 404);
+  }
 
-     It used to pick the first in-stock unit carrying that item code, so
-     typing "sk-10" silently put barcode PR0144SU on the challan - a unit the
-     operator never chose and cannot see the reason for. What goes in the
-     Barcode column must be what was scanned. An item code now gets told what
-     it is, and the type-ahead lists that code's actual barcodes to pick from. */
+  /* Barcode-only callers must provide the exact barcode. */
   if (!barcodeRow) {
     const asItemCode = await BarcodeLabel.findOne(scoped({ itemCode: rx })).lean();
 
@@ -498,17 +506,23 @@ export async function GET(req) {
   /* rule 3 - unit price from the customer's pricing setup (or Profit Sharing transferRate). */
   const unitRate = profitShareFields
     ? profitShareFields.transferRate
-    : (num(item && item.rsp) || num(barcodeRow.retailPrice));
+    : resolveRegularChallanRate(customerPricing.priceList, item, barcodeRow);
+  if (strictSource && unitRate === null) {
+    return json({ error: 'No saved rate exists for this item and the receiving customer’s price list.' }, 422);
+  }
   const storeTax = strictSource && !profitShareFields ? await resolveLineGst({
     businessId: scope.businessId,
     documentMode: gstModeForLocations(fromBizDoc, toBizDoc),
     line: { hsn: hsn?.code || barcodeRow.hsn, unitRate, qty: num(sp.get('qty')) || num(barcodeRow.qtyNum ?? barcodeRow.qty) || 1,
-      discountPct: Math.min(100, Math.max(0, num(sp.get('discountPct')))) },
+      discountPct: Math.min(100, Math.max(0, num(sp.get('discountPct')))), roffDiscount: num(sp.get('roffDiscount')) },
   }) : null;
   if (storeTax) {
     igstPct = storeTax.mode === GST_MODE.IGST ? storeTax.gstPct : 0;
     cgstPct = sgstPct = storeTax.mode === GST_MODE.IGST ? 0 : storeTax.gstPct / 2;
   }
+  const displaySlab = storeTax
+    ? (storeTax.taxId ? await Tax.findById(storeTax.taxId).select('taxName').lean() : null)?.taxName || ''
+    : slab?.name || '';
 
   /* How much of THIS BARCODE the branch holds.
 
@@ -560,7 +574,7 @@ export async function GET(req) {
       itemName: (item && item.name)
         || barcodeRow.printDescription || barcodeRow.supplierDescription || '',
       hsn: (hsn && hsn.code) || barcodeRow.hsn || '',
-      slabName: profitShareFields ? profitShareFields.slabName : (slab ? slab.name : ''),
+      slabName: profitShareFields ? profitShareFields.slabName : displaySlab,
       uom: (uom && (uom.shortName || uom.name)) || barcodeRow.uom || barcodeRow.uomType || '',
       /* The three facts the grid needs to decide whether the quantity box is
          editable - see the rule in components/IcChallanForm.jsx.
@@ -575,7 +589,7 @@ export async function GET(req) {
       uomType: barcodeRow.uomType || '',
       batchType: barcodeRow.batchType || '',
       qtyNum: Number(barcodeRow.qtyNum) || Number(barcodeRow.qty) || 0,
-      unitRate,
+      unitRate: unitRate ?? 0,
       ...(storeTax ? { gstPct: storeTax.gstPct, gstMode: storeTax.mode } : {}),
       discountPct: 0,
       roffDiscount: 0,

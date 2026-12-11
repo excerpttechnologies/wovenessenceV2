@@ -43,10 +43,10 @@ const IcDeliveryChallanSchema = new mongoose.Schema(
 
     stockPointId: { type: mongoose.Schema.Types.ObjectId, ref: 'stockPoint', default: null },
     agentId: { type: mongoose.Schema.Types.ObjectId, ref: 'contact', default: null },
-    salesPersonId: { type: mongoose.Schema.Types.ObjectId, ref: 'contact', default: null },
+    salesPersonId: { type: mongoose.Schema.Types.ObjectId, ref: 'salesPerson', default: null },
     salesTerm: { type: String, default: '' },
     logisticId: { type: mongoose.Schema.Types.ObjectId, ref: 'logistic', default: null },
-    customerWaybill: { type: String, default: '' },
+    customerWaybill: { type: mongoose.Schema.Types.Mixed, default: '' },
 
     /* totals block - computed on the form, stored so the list and the linked
        invoice read them back without recomputing */

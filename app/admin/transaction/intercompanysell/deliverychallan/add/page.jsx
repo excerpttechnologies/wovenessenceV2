@@ -16,11 +16,7 @@ export default function AddIcDeliveryChallanPage() {
         endpoint: '/api/ic-delivery-challan',
         scope: ['business', 'location', 'finYear'],
         docType: 'Inter Company Delivery Challan',
-        /* the three-rule Info panel is hidden on this screen - the rules still
-           apply, they are just not printed above every challan */
-        showInfo: false,
-        /* the printed challan's column set - see COMPACT_GRID_COLS */
-        compactGrid: true,
+        showInfo: true,
         billingGrid: true,
         /* Submit lands on the print preview; Print is pressed there */
         afterSaveHref: (savedId) =>

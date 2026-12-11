@@ -289,27 +289,18 @@ export const FIELDS = [
   { k: 'toBusinessId', label: 'Business', type: 'ref', ref: 'business', req: true },
   { k: 'toLocationId', label: 'Location Name', type: 'ref', ref: 'companylocations', req: true },
   { k: 'customerId', label: 'Customer', type: 'ref', ref: 'customer', hidden: true },
-  // { k: 'customerWaybill', label: 'Customer Waybill', type: 'file', info: true },
+  { k: 'customerWaybill', label: 'Customer Waybill', type: 'file' },
   { k: 'customerGstn', label: 'Customer GSTN', type: 'text', readOnly: true },
 
   { k: 'dcDate', label: 'DC Date', type: 'date', req: true, def: 'today' },
-  { k: 'stockPointId', label: 'Stock Point', type: 'ref', ref: 'stockpoint', req: true },
-  { k: 'remarks', label: 'Remarks', type: 'text' },
 
-  /* `hidden` keeps a field OUT OF THE FORM but IN the spec, which matters
-     because the API routes derive their accepted-field set from this same
-     array. Deleting these entries would make the server drop the values
-     instead of merely stopping the screen from asking for them - and
-     customerAddress is not asked for anyway: the form copies it off the
-     destination business when one is picked. */
-  { k: 'customerAddress', label: 'Customer Address', type: 'text', readOnly: true, hidden: true },
-  { k: 'salesPersonId', label: 'Sales Person', type: 'ref', ref: 'agent', placeholder: 'Select...', hidden: true },
-  {
-    k: 'salesTerm', label: 'Sales Term', type: 'select', placeholder: '--Select--', hidden: true,
-    opts: [{ v: 'After Tax', l: 'After Tax' }, { v: 'Before Tax', l: 'Before Tax' }],
-  },
-  { k: 'agentId', label: 'Agent', type: 'ref', ref: 'agent', placeholder: 'Select...', hidden: true },
-  { k: 'logisticId', label: 'Logistic Details', type: 'ref', ref: 'logistic', placeholder: 'Select...', hidden: true },
+  { k: 'customerAddress', label: 'Customer Address', type: 'text', readOnly: true },
+  { k: 'salesPersonId', label: 'Sales Person', type: 'ref', ref: 'salesperson' },
+  { k: 'salesTerm', label: 'Sales Term', type: 'ref', ref: 'sales/master/term' },
+  { k: 'agentId', label: 'Agent', type: 'ref', ref: 'agent' },
+  { k: 'stockPointId', label: 'Stock Point', type: 'ref', ref: 'stockpoint', req: true },
+  { k: 'logisticId', label: 'Logistic Details', type: 'ref', ref: 'logistic' },
+  { k: 'remarks', label: 'Remarks', type: 'text' },
 ];
 
 /* Stored totals. Not header fields, so the API allows them through

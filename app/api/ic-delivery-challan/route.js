@@ -299,12 +299,14 @@ export async function POST(req) {
 
   const [source, destination, point, destinationBusiness] = await Promise.all([
     CompanyLocation.exists({ _id: doc.locationId, businessId: doc.businessId }),
-    CompanyLocation.findOne({ _id: doc.toLocationId, businessId: doc.toBusinessId }).select('gstin').lean(),
+    CompanyLocation.findOne({ _id: doc.toLocationId, businessId: doc.toBusinessId }).select('gstin addressLine1 addressLine2 city state zipCode').lean(),
     StockPoint.exists({ _id: doc.stockPointId, businessId: doc.businessId, locationId: doc.locationId }),
-    Business.findById(doc.toBusinessId).select('gstin').lean(),
+    Business.findById(doc.toBusinessId).select('gstin addressLine1 addressLine2 city state zipCode').lean(),
   ]);
   if (!source || !destination || !point) return json({ error: 'Check the source stock point and destination location.' }, 422);
   doc.customerGstn = normalizeGstin(destination.gstin || destinationBusiness?.gstin || '');
+  doc.customerAddress = ['addressLine1', 'addressLine2', 'city', 'state', 'zipCode']
+    .map((key) => destination[key] || destinationBusiness?.[key]).filter(Boolean).join(', ');
   if (!isValidGstin(doc.customerGstn)) return json({ error: 'Set a valid GSTIN on the destination location or company.' }, 422);
 
   const validatedItems = [];
@@ -322,17 +324,26 @@ export async function POST(req) {
       customerId: doc.customerId || '', strictSource: '1',
       qty: String(qty),
       discountPct: String(line.discountPct ?? 0),
+      roffDiscount: String(Math.max(0, Number(line.roffDiscount) || 0)),
     }).toString();
     const response = await lookupChallanItem(new Request(url));
     const { item, error } = await response.json();
     if (!response.ok) return json({ error }, response.status);
+    if (line.itemCode && String(line.itemCode).trim().toLowerCase() !== String(item.itemCode || '').trim().toLowerCase()) {
+      return json({ error: 'The item code no longer matches barcode ' + item.barcodeNo }, 409);
+    }
     const key = item.barcodeNo.trim().toLowerCase();
     if (seen.has(key) || qty > item.maxQty) return json({ error: 'Duplicate barcode or insufficient source stock: ' + item.barcodeNo }, 409);
     seen.add(key);
     validatedItems.push({
       ...item, qty, remarks: String(line.remarks || '').slice(0, 200),
       discountPct: item.priceMode === 'PROFIT_SHARING' ? 0 : Math.min(100, Math.max(0, Number(line.discountPct) || 0)),
+      roffDiscount: item.priceMode === 'PROFIT_SHARING' ? 0 : Math.max(0, Number(line.roffDiscount) || 0),
     });
+    const priced = validatedItems.at(-1);
+    if (priced.roffDiscount > priced.unitRate * (1 - priced.discountPct / 100)) {
+      return json({ error: 'Round-off discount exceeds the discounted rate for ' + item.barcodeNo }, 422);
+    }
   }
 
   let preparedItems;

@@ -11,10 +11,21 @@ import { computeStoreLine, GST_MODE } from '@/lib/storeSell';
 import {
   extractBarcodePricingInputs,
   gstRateAtPrice,
+  resolveRegularChallanRate,
   splitGstByBusinesses,
 } from '@/lib/icProfitSharing';
+
+it('uses the receiving customer price list and rejects unavailable configured rates', () => {
+  const item = { rsp: 500, wsp: 350 };
+  const barcode = { retailPrice: 550, dpPrice: 275 };
+  assert.equal(resolveRegularChallanRate('ON RSP', item, barcode), 500);
+  assert.equal(resolveRegularChallanRate('ON WSP', item, barcode), 350);
+  assert.equal(resolveRegularChallanRate('ON DP', item, barcode), 275);
+  assert.equal(resolveRegularChallanRate('ON WSP', { rsp: 500 }, barcode), null);
+});
 import { buildReceiverBarcodeDoc, shipChallanStock } from '@/lib/icStock';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
+import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import StockMovement from '@/models/StockMovement';
 import { Types } from 'mongoose';
 import {
@@ -33,6 +44,15 @@ it('uses Inter Store split rounding for new standard Inter Company challan lines
     const row = { qty: 2.75, unitRate: 100.23, discountPct: 7.5, gstPct: 5, gstMode: mode };
     assert.deepEqual(computeLine(row), computeStoreLine(row, { mode }));
   }
+});
+
+it('scopes barcode and item-code lookup to current source stock with legacy location fallback', () => {
+  const filter = challanSourceFilter({ businessId: 'source', locationId: 'warehouse', stockPoint: 'main' });
+  assert.deepEqual(filter.$expr.$and, [
+    { $eq: [{ $toString: { $ifNull: ['$currentBusinessId', '$businessId'] } }, 'source'] },
+    { $eq: [{ $toString: { $ifNull: ['$currentLocationId', '$locationId'] } }, 'warehouse'] },
+    { $in: [{ $toString: '$currentStockPointId' }, [null, 'main']] },
+  ]);
 });
 
 it('dispatches only source stock and passes the transaction to deductions and ledger writes', async (t) => {

@@ -5808,7 +5808,7 @@ const TRANSPORT_PICKER_SCREENS = [
 ];
 
 const REF_GATES = {
-  salesperson: { screens: [SCREENS.SALES_PERSON], actions: [PERM.READ], label: 'sales persons' },
+  salesperson: { screens: [SCREENS.SALES_PERSON, SCREENS.IC_DELIVERY_CHALLAN], actions: [PERM.READ], label: 'sales persons' },
   /* POS is listed beside CUSTOMER so a Cashier - who has no Customer-master
      permission by design - can still pick customers and customer contact
      types on the till. Reads only; writes stay behind the real screens. */
@@ -5836,7 +5836,7 @@ const REF_GATES = {
   purchasegroup: { screens: [SCREENS.PURCHASE_GROUP, SCREENS.GRC, SCREENS.GRT, SCREENS.ITEM], actions: [PERM.READ], label: 'purchase groups' },
   'purchase/master/charge': { screens: [SCREENS.PURCHASE_CHARGE, SCREENS.GRC, SCREENS.GRT], actions: [PERM.READ], label: 'purchase charges' },
   'purchase/master/term': { screens: [SCREENS.PURCHASE_TERM, SCREENS.GRC, SCREENS.GRT], actions: [PERM.READ], label: 'purchase terms' },
-  'sales/master/term': { screens: [SCREENS.SALES_TERM, SCREENS.SELL_DELIVERY_CHALLAN, SCREENS.IC_ITEM_INVOICE], actions: [PERM.READ], label: 'sales terms' },
+  'sales/master/term': { screens: [SCREENS.SALES_TERM, SCREENS.SELL_DELIVERY_CHALLAN, SCREENS.IC_ITEM_INVOICE, SCREENS.IC_DELIVERY_CHALLAN], actions: [PERM.READ], label: 'sales terms' },
   ledgergroups: { screens: LEDGER_PICKER_SCREENS, actions: [PERM.READ], label: 'ledger groups' },
   ledger: { screens: LEDGER_PICKER_SCREENS, actions: [PERM.READ], label: 'ledgers' },
   accounts: { screens: LEDGER_PICKER_SCREENS, actions: [PERM.READ], label: 'accounts' },
