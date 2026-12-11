@@ -247,8 +247,8 @@ export async function PUT(req, { params }) {
     }
   }
   /* Header fields, plus the Voucher Section columns marked `header: true`
-     (Round Off). The rest of the Voucher Section lives in voucherRows and is
-     deliberately left out, exactly as it was before. */
+     (Round Off, Freight Amount). The rest of the Voucher Section lives in
+     voucherRows and is deliberately left out, exactly as it was before. */
   const fields = (FORM.cards || []).flatMap((card) => {
     if (card.type === 'fields') return card.fields || [];
     if (card.type === 'voucher') return (card.fields || []).filter((f) => f.header);

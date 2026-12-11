@@ -22,8 +22,9 @@ import { buildGrcItemSnapshot, isGrcOriginUnit, resolveGrcDisplayRows } from '@/
 const FIELDS = (FORM.cards || []).flatMap((c) => {
   if (c.type === 'fields') return c.fields || [];
   /* The Voucher Section's columns are stored inside voucherRows, so they are
-     NOT header fields - except the ones marked `header: true` (Round Off),
-     which the Edit screen reads off the header for Net Purchases Value. */
+     NOT header fields - except the ones marked `header: true` (Round Off,
+     Freight Amount), which the Edit screen reads off the header for Net
+     Purchases Value. */
   if (c.type === 'voucher') return (c.fields || []).filter((f) => f.header);
   if (c.type === 'totals') {
     return (c.rows || []).flatMap((r) => [

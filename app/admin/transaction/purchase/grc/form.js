@@ -422,7 +422,7 @@ export const FORM = {
           { "k": "invoiceQty", "label": "Enter Invoice Qty", "type": "number" },
           { "k": "taxableValue", "label": "Enter Taxable", "type": "number" },
           { "k": "taxAmount", "label": "Tax Amount", "type": "number" },
-          { "k": "freightAmount", "label": "Freight", "type": "number" },
+          { "k": "freightAmount", "label": "Freight", "type": "number", "header": true },
           /* Round Off - the operator's signed adjustment to the final amount.
              `header: true` marks it as one of the few Voucher Section columns
              that is ALSO a GRC header path: the Edit screen's Net Purchases
