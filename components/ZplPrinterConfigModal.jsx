@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import Icon from './Icon';
+import BoxpTransportSettings from './BoxpTransportSettings';
 import {
   DEFAULT_ZPL_CONFIG,
   REFERENCE_PRN_CONFIG,
@@ -13,7 +14,7 @@ import {
   sendToZebraBrowserPrint,
 } from '@/lib/zpl90x68';
 
-export default function ZplPrinterConfigModal({ open, onClose, onSave }) {
+export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = false }) {
   const [cfg, setCfg] = useState(DEFAULT_ZPL_CONFIG);
   const [testStatus, setTestStatus] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -22,9 +23,12 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave }) {
 
   useEffect(() => {
     if (open) {
-      setCfg(loadZplConfig());
+      const loaded = loadZplConfig();
+      setCfg(boxp ? { ...loaded, dpi: 300 } : loaded);
       setTestStatus('');
       setSavedSuccess(false);
+
+      if (boxp) return;
 
       // Query installed Windows printers
       setLoadingPrinters(true);
@@ -44,7 +48,7 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave }) {
         .catch(() => {})
         .finally(() => setLoadingPrinters(false));
     }
-  }, [open]);
+  }, [open, boxp]);
 
   if (!open) return null;
 
@@ -158,18 +162,20 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave }) {
                 <label className="block text-[11.5px] font-medium text-slate-600 mb-1">
                   Printer DPI
                 </label>
-                <select
-                  value={cfg.dpi}
-                  onChange={(e) => {
-                    const dpi = Number(e.target.value);
-                    const printWidth = dpi === 203 ? 720 : 1033;
-                    setCfg((prev) => ({ ...prev, dpi, printWidth }));
-                  }}
-                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
-                >
-                  <option value={300}>300 DPI (11.8 dpmm) - Recommended</option>
-                  <option value={203}>203 DPI (8.0 dpmm)</option>
-                </select>
+                {boxp ? <input className="f-input" value="300 DPI" readOnly /> : (
+                  <select
+                    value={cfg.dpi}
+                    onChange={(e) => {
+                      const dpi = Number(e.target.value);
+                      const printWidth = dpi === 203 ? 720 : 1033;
+                      setCfg((prev) => ({ ...prev, dpi, printWidth }));
+                    }}
+                    className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
+                  >
+                    <option value={300}>300 DPI (11.8 dpmm) - Recommended</option>
+                    <option value={203}>203 DPI (8.0 dpmm)</option>
+                  </select>
+                )}
               </div>
               <div>
                 <label className="block text-[11.5px] font-medium text-slate-600 mb-1">
@@ -324,56 +330,58 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave }) {
           </div>
 
           {/* Section 3: Printer Model & Connection Method */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5">
-            <h4 className="font-semibold text-slate-800 mb-2.5">
-              3. Printer Model &amp; Communication Method
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11.5px] font-medium text-slate-600 mb-1">
-                  Target Windows Printer {loadingPrinters ? '(Detecting...)' : ''}
-                </label>
-                {installedPrinters.length > 0 ? (
+          {boxp ? <BoxpTransportSettings labelConfig={cfg} /> : (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5">
+              <h4 className="font-semibold text-slate-800 mb-2.5">
+                3. Printer Model &amp; Communication Method
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11.5px] font-medium text-slate-600 mb-1">
+                    Target Windows Printer {loadingPrinters ? '(Detecting...)' : ''}
+                  </label>
+                  {installedPrinters.length > 0 ? (
+                    <select
+                      value={cfg.printerModel}
+                      onChange={(e) => handleChange('printerModel', e.target.value)}
+                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-800"
+                    >
+                      {installedPrinters.map((p) => (
+                        <option key={p.Name} value={p.Name}>
+                          {p.Name} {p.PortName ? `(${p.PortName})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={cfg.printerModel}
+                      onChange={(e) => handleChange('printerModel', e.target.value)}
+                      placeholder="e.g. BOXP BP 4304e (300 dpi) - ZPL"
+                      className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
+                    />
+                  )}
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    Detected USB Printer: <span className="font-semibold text-brand">BOXP BP 4304e (300 dpi) - ZPL</span> on USB004
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11.5px] font-medium text-slate-600 mb-1">
+                    Default Print Method
+                  </label>
                   <select
-                    value={cfg.printerModel}
-                    onChange={(e) => handleChange('printerModel', e.target.value)}
-                    className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-800"
+                    value={cfg.connectionMode}
+                    onChange={(e) => handleChange('connectionMode', e.target.value)}
+                    className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
                   >
-                    {installedPrinters.map((p) => (
-                      <option key={p.Name} value={p.Name}>
-                        {p.Name} {p.PortName ? `(${p.PortName})` : ''}
-                      </option>
-                    ))}
+                    <option value="browser_print">Direct Print to USB Spooler (Recommended)</option>
+                    <option value="download_prn">Download .PRN File</option>
+                    <option value="visual_print">Visual 90×68 mm High-Res PDF Print</option>
                   </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={cfg.printerModel}
-                    onChange={(e) => handleChange('printerModel', e.target.value)}
-                    placeholder="e.g. BOXP BP 4304e (300 dpi) - ZPL"
-                    className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5"
-                  />
-                )}
-                <div className="mt-1 text-[11px] text-slate-500">
-                  Detected USB Printer: <span className="font-semibold text-brand">BOXP BP 4304e (300 dpi) - ZPL</span> on USB004
                 </div>
               </div>
-              <div>
-                <label className="block text-[11.5px] font-medium text-slate-600 mb-1">
-                  Default Print Method
-                </label>
-                <select
-                  value={cfg.connectionMode}
-                  onChange={(e) => handleChange('connectionMode', e.target.value)}
-                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
-                >
-                  <option value="browser_print">Direct Print to USB Spooler (Recommended)</option>
-                  <option value="download_prn">Download .PRN File</option>
-                  <option value="visual_print">Visual 90×68 mm High-Res PDF Print</option>
-                </select>
-              </div>
             </div>
-          </div>
+          )}
 
           {/* Section 4: Testing & Presets */}
           <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3.5">
@@ -417,13 +425,15 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave }) {
               >
                 Download Test PRN (2 Labels)
               </button>
-              <button
-                type="button"
-                onClick={() => handleDirectTestPrint(1)}
-                className="btn btn-sm border-brand text-brand bg-brand/5 hover:bg-brand hover:text-white"
-              >
-                Test Direct Print (Zebra USB)
-              </button>
+              {!boxp && (
+                <button
+                  type="button"
+                  onClick={() => handleDirectTestPrint(1)}
+                  className="btn btn-sm border-brand text-brand bg-brand/5 hover:bg-brand hover:text-white"
+                >
+                  Test Direct Print (Zebra USB)
+                </button>
+              )}
             </div>
 
             {testStatus && (

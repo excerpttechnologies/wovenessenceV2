@@ -4374,6 +4374,7 @@ import { useRouter } from "next/navigation";
 import { useScope } from "./ScopeContext";
 import GrcBarcodeLabelSheet, { Label, labelFor } from "./GrcBarcodeLabel";
 import TscLabelPanel from "./TscLabelPanel";
+import { sendBoxpRaw } from "@/lib/boxpRawPrint";
 import useBarcodeLabelFormat from "./useBarcodeLabelFormat";
 /* One geometry module for the sticker stock - the same one the label
    renderer lays a label out with and the GRC Barcode Print page prints
@@ -7242,8 +7243,13 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
   const [directPrinting, setDirectPrinting] = useState(false);
 
   const handleDirectZplPrint = async () => {
+    if (directPrinting) return;
     if (!selectedRows.length) {
       setZplNotice('No labels selected to print.');
+      return;
+    }
+    if (isBoxp && selectedRows.some((row) => !Number.isSafeInteger(row.copies) || row.copies < 1)) {
+      setZplNotice('Set a valid label count for every selected barcode.');
       return;
     }
     const targetModel = printerMode === 'boxb_4304e'
@@ -7251,16 +7257,17 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
       : (zplConfig.printerModel || 'BOXP BP 4304e (300 dpi) - ZPL');
 
     setDirectPrinting(true);
-    setZplNotice(`Sending ZPL commands directly to ${targetModel}...`);
+    setZplNotice(isBoxp ? 'Checking the local BOXP bridge and printer?' : `Sending ZPL commands directly to ${targetModel}...`);
     try {
       const zpl = generateBatchZpl90x68(selectedRows, zplConfig);
       const totalCount = selectedRows.reduce((sum, r) => {
         const isBatch = resolveLabelMode(r).mode === LABEL_MODE.BATCH;
         return sum + (isBatch ? (Number(r.copies) || batchAvailableQty(r) || 1) : (Number(r.copies) || 1));
       }, 0);
-      const res = await sendToZebraBrowserPrint(zpl, targetModel);
+      const res = isBoxp ? await sendBoxpRaw(zpl) : await sendToZebraBrowserPrint(zpl, targetModel);
       if (res && res.success) {
-        setZplNotice(`✅ Successfully sent ${totalCount} label(s) directly to ${res.printerName || targetModel} via Windows Spooler!`);
+        if (isBoxp) setZplNotice(res.message);
+        else setZplNotice(`✅ Successfully sent ${totalCount} label(s) directly to ${res.printerName || targetModel} via Windows Spooler!`);
       } else {
         const errMsg = res?.error || 'Printer is not connected or offline.';
         setZplNotice(`❌ Cannot print: ${errMsg}`);
@@ -8251,7 +8258,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
                   disabled={directPrinting}
                   onClick={handleDirectZplPrint}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs disabled:opacity-60"
-                  title="Print directly to connected BOXP BP 4304e printer via Windows Spooler RAW ZPL"
+                  title="Send RAW ZPL through this workstation?s BOXP print bridge"
                 >
                   <Icon name="printer" size={14} />
                   <span>{directPrinting ? 'Sending...' : 'Direct Print (RAW)'}</span>
@@ -8324,6 +8331,7 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false }) {
 
         {/* 90x68 ZPL Printer Configuration Modal */}
         <ZplPrinterConfigModal
+          boxp={isBoxp}
           open={showZplConfigModal}
           onClose={() => setShowZplConfigModal(false)}
           onSave={(newCfg) => {

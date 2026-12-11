@@ -104,6 +104,7 @@ import GrcZplLabelPreview from '@/components/GrcZplLabelPreview';
 import ZplPrinterConfigModal from '@/components/ZplPrinterConfigModal';
 import { PrintLabelPicker } from '@/components/GCRBarcodeGeneration';
 import TscLabelPanel from '@/components/TscLabelPanel';
+import { sendBoxpRaw } from '@/lib/boxpRawPrint';
 import {
   generateBatchZpl90x68,
   downloadPrnFile,
@@ -188,18 +189,24 @@ export default function GrcBarcodePrintPage() {
     setZplNotice(`Downloaded 90×68 mm .PRN file with ${totalLabels} label(s).`);
   };
 
-  const handleDirectZplPrint = async (event) => {
+  const handleDirectZplPrint = async () => {
+    if (directPrinting) return;
     if (!totalLabels) {
       setZplNotice('No labels available to print.');
       return;
     }
+    if (isBoxp && counted.some((row) => !Number.isSafeInteger(row.copies) || row.copies < 1)) {
+      setZplNotice('Set a valid label count for every barcode.');
+      return;
+    }
     setDirectPrinting(true);
-    setZplNotice('Connecting to BOXP BP 4304e (USB Spooler)...');
+    setZplNotice(isBoxp ? 'Checking the local BOXP bridge and printer?' : 'Connecting to the ZPL printer?');
     try {
       const zpl = generateBatchZpl90x68(counted, zplConfig);
-      const res = await sendToZebraBrowserPrint(zpl, zplConfig.printerModel || 'BOXP BP 4304e (300 dpi) - ZPL');
+      const res = isBoxp ? await sendBoxpRaw(zpl) : await sendToZebraBrowserPrint(zpl, zplConfig.printerModel || 'BOXP BP 4304e (300 dpi) - ZPL');
       if (res && res.success) {
-        setZplNotice(`✅ Successfully sent ${totalLabels} label(s) directly to ${res.printerName || 'BOXP BP 4304e'}!`);
+        if (isBoxp) setZplNotice(res.message);
+        else setZplNotice(`✅ Successfully sent ${totalLabels} label(s) directly to ${res.printerName || 'BOXP BP 4304e'}!`);
       } else {
         const errMsg = res?.error || 'Printer is not connected or offline.';
         setZplNotice(`❌ Cannot print: ${errMsg}`);
@@ -1095,6 +1102,7 @@ export default function GrcBarcodePrintPage() {
       />
 
       <ZplPrinterConfigModal
+        boxp={isBoxp}
         open={showZplConfigModal}
         onClose={() => setShowZplConfigModal(false)}
         onSave={(newCfg) => {
