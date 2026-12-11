@@ -1,0 +1,62 @@
+.pi-paper {
+  box-sizing: border-box;
+  width: 192mm;
+  margin: 0 auto;
+  background: white;
+  color: #212529;
+  font-family: Arial, sans-serif;
+  font-size: 10pt;
+  line-height: 1.45;
+  text-align: left;
+  text-transform: none;
+}
+
+.pi-title { margin-bottom: 3px; font-size: 12pt; font-weight: 700; text-align: center; }
+.pi-letterhead, .pi-parties, .pi-items, .pi-summary { border: 1px solid #d6dbe0; }
+.pi-letterhead { padding: 3px 14px 10px; text-align: center; }
+.pi-company { font-size: 20pt; line-height: 1.25; }
+.pi-parties {
+  display: grid;
+  grid-template-columns: 62% 38%;
+  align-items: center;
+  padding: 4px 22px 10px;
+  border-top: 0;
+}
+.pi-supplier { margin-bottom: 3px; font-size: 16pt; line-height: 1.3; }
+.pi-parties, .pi-company { overflow-wrap: anywhere; }
+.pi-items { padding: 9px 5px 4px; border-top: 0; }
+.pi-table { width: 100%; border-collapse: collapse; font-size: 9pt; table-layout: fixed; }
+.pi-table th, .pi-table td {
+  padding: 4px 3px;
+  border: 1px solid #393939;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.pi-table :is(th, td).pi-number { text-align: right; }
+.pi-summary {
+  display: grid;
+  grid-template-columns: 65% 35%;
+  align-items: start;
+  padding: 4px 5px 6px;
+}
+.pi-items + .pi-end .pi-summary { border-top: 0; }
+.pi-quantity { margin: 2px 0 7px; text-align: center; font-weight: 700; }
+.pi-money { padding: 2px 0 0 14px; }
+.pi-money-row { display: grid; grid-template-columns: 1fr 72px; column-gap: 8px; text-align: right; margin-bottom: 2px; }
+.pi-footer { padding-top: 2px; }
+.pi-authorization { text-align: right; }
+.pi-pdf-stage { position: fixed; top: 0; left: -200vw; width: 192mm; }
+
+@page purchase-invoice { size: A4 portrait; margin: 9mm; }
+@media print {
+  body.printing-purchase-invoice .pi-paper { page: purchase-invoice; width: 192mm; }
+  body.printing-purchase-invoice .pi-screen-padding { padding: 0 !important; }
+  body.printing-purchase-invoice.pi-printing-pages .pi-preview { display: none !important; }
+  .pi-print-root .pi-paper + .pi-paper { break-before: page; }
+  .pi-print-root .pi-parties,
+  .pi-print-root .pi-table tr, .pi-print-root .pi-money, .pi-print-root .pi-footer { break-inside: avoid; }
+  .pi-print-root .pi-items { break-inside: auto; }
+  .pi-print-root .pi-summary { break-inside: avoid; }
+  .pi-print-root .pi-table thead { display: table-header-group; }
+  .pi-print-root .pi-table tfoot { display: table-row-group; }
+}

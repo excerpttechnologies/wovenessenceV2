@@ -84,8 +84,30 @@ try {
         }
       }
       check(tscLabelRows([{ ...rows[0], copies: 2 }, { ...rows[1], copies: 0 }]).length === 2, 'Existing label copy counts');
-      const long = { ...rows[0], barcodeGenerated: 'G893*054107412896*1*11542', supplierCode: 'LONGSUPPLIERREFERENCE', qty: '123456.789', offerPrice: 1234567.89, itemName: 'LONG PRODUCT DESCRIPTION WITH EMBROIDERY AND PRINTED WOVEN BORDER DETAIL' };
-      check(renderTscPage([long, rows[1]], layout, 'standard').symbols.length === 2, 'Long text fields');
+      const long = { ...rows[1], barcodeGenerated: 'G893*054107412896*1*11542', encodedPurRate: 'G893 1234.56', purRate: 1234.56, qty: '123456.789', offerPrice: 1234567.89, itemName: 'LONG PRODUCT DESCRIPTION WITH EMBROIDERY AND PRINTED WOVEN BORDER DETAIL' };
+      const labels = [];
+      const fillText = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (value, x, y) {
+        labels.push({ value, x, y, font: this.font, align: this.textAlign });
+        fillText.apply(this, arguments);
+      };
+      try {
+        renderTscPage([rows[0], long], layout, 'standard');
+      } finally {
+        CanvasRenderingContext2D.prototype.fillText = fillText;
+      }
+      const field = (value) => labels.find((label) => label.value === value);
+      const barcodeNumber = field(rows[0].barcodeNo);
+      const reference = field(rows[0].barcodeGenerated);
+      const costCode = field('BJJJ');
+      const hasFont = (label, size) => label?.font.replace('bold ', '700 ') === '700 ' + size + 'px Arial, sans-serif';
+      check(hasFont(barcodeNumber, 23) && barcodeNumber.align === 'left', 'Larger left-aligned bold barcode number ' + JSON.stringify(barcodeNumber));
+      check(hasFont(reference, 22) && reference.align === 'right', 'Larger right-aligned bold reference ' + JSON.stringify(reference));
+      check(hasFont(costCode, 18) && costCode.align === 'left', 'Larger bold encoded cost code ' + JSON.stringify(costCode));
+      check(costCode.x === field('540710').x && costCode.y > field('540710').y, 'Cost code directly below the HSN');
+      check(field(long.barcodeGenerated)?.align === 'right', 'Long reference appears in full');
+      check(labels.filter(({ value }) => value === 'BJJJ').length === 1, 'The numeric cost row has no code');
+      check(!labels.some(({ value }) => value === 'G893' || value.includes('G893 ') || value.includes('1234.56')), 'Only encoded cost codes reach the raster');
 
       const append = document.body.append;
       let checkedPrint = false;
@@ -157,7 +179,7 @@ try {
   const active = await waitFor(async () => {
     const port = await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8');
     const tabs = await (await fetch(`http://127.0.0.1:${port.split('\n')[0].trim()}/json/list`)).json();
-    return tabs.find((tab) => tab.type === 'page');
+    return tabs.find((tab) => tab.type === 'page' && tab.url.startsWith('http://127.0.0.1:' + server.address().port + '/'));
   }).catch((error) => { throw spawnError || error; });
   socket = new WebSocket(active.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
@@ -176,12 +198,11 @@ try {
       socket.send(JSON.stringify({ id, method, params }));
     });
   }
-  const execution = await cdp('Runtime.evaluate', {
-    expression: '(async () => { while (!window.result) await new Promise(r => setTimeout(r, 50)); return await window.result; })()',
+  const result = await waitFor(async () => (await cdp('Runtime.evaluate', {
+    expression: 'window.result',
     awaitPromise: true,
     returnByValue: true,
-  });
-  const result = execution.result?.value;
+  })).result?.value);
   assert.ok(result && !result.error, result?.error || 'Chrome did not return the rendered output');
   const prn = Buffer.from(result.prn);
   const prefix = Buffer.from('SIZE 102 mm,40 mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 0\r\nREFERENCE 0,0\r\nOFFSET 0 mm\r\n');

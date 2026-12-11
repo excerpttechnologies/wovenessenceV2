@@ -35,13 +35,13 @@ export const REPORT = {
   exportAll: true,
   perPage: 15,
   countLabel: 'Total Suppliers',
-  filterLayout: 'rows',
+  filterLayout: 'grid',
   /* the report's own Location filter says All Locations -> do not apply the
      top-bar location on top of it */
   locationAll: true,
 
   filters: [
-    { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
+    { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: 'today' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
     { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },

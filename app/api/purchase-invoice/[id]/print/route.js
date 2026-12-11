@@ -1,11 +1,12 @@
 import dbConnect from '@/lib/db';
+import { isValidObjectId } from 'mongoose';
 import PurchaseInvoice from '@/models/PurchaseInvoice';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
 import { Supplier } from '@/lib/contacts';
 import PurchaseTerm from '@/models/PurchaseTerm';
 import { requireSession } from '@/lib/session';
-import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertDocumentLocationAccess, resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
 /* /api/purchase-invoice/<id>/print
 
@@ -21,12 +22,15 @@ export async function GET(req, { params }) {
   if (!session) return json({ error: 'Unauthorized' }, 401);
 
   const { id } = await params;
+  if (!isValidObjectId(id)) return json({ error: 'Invoice not found' }, 404);
   await dbConnect();
 
   const inv = await PurchaseInvoice.findById(id).lean();
   if (!inv) return json({ error: 'Not found' }, 404);
   const locDenied = await assertDocumentLocationAccess(session, inv);
   if (locDenied) return locDenied;
+  const scope = await resolveAuthorizedScope(session, { businessId: inv.businessId, locationId: inv.locationId });
+  if (!scope.ok) return scopeErrorResponse(scope);
 
   const [business, location, supplier, term] = await Promise.all([
     inv.businessId ? Business.findById(inv.businessId).lean() : null,
@@ -65,7 +69,7 @@ export async function GET(req, { params }) {
       gstin: supplier.gstNo || inv.vendorGstNo || '',
     },
     invoice: {
-      purchaseInvoiceNo: inv.purchaseInvoiceNo || '',
+      purchaseInvoiceNo: String(inv.purchaseInvoiceNo || '').trim(),
       purchaseDate: inv.purchaseDate || null,
       grcNumber: inv.grcNumber || '',
       grcDate: inv.grcDate || null,

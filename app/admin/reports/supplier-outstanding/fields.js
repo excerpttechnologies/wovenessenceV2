@@ -31,7 +31,7 @@ export const REPORT = {
 
   filters: [
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
-    { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
+    { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: 'today' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
     { k: 'supplierId', label: 'Supplier', type: 'ref', ref: 'supplier', multi: true, all: 'All Suppliers' },
     { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },

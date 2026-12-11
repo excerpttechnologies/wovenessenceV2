@@ -51,10 +51,10 @@ export const REPORT = {
 
   filters: [
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations', always: true },
-    { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
+    { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: 'today' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
     /* a parent group also covers its children (ProductGroup.parentId) */
-    { k: 'subGroupId', label: 'Item Group / Sub Group', type: 'ref', ref: 'product/group', multi: true, all: 'All Groups', always: true },
+    { k: 'subGroupId', label: 'Item Group', type: 'ref', ref: 'product/group', multi: true, all: 'All Groups', always: true },
     { k: 'itemSearch', label: 'Item Code / Name', type: 'text', placeholder: 'Code or name', always: true },
   ],
 

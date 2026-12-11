@@ -27,11 +27,10 @@ export const REPORT = {
   locationAll: true,
 
   filters: [
-    { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: '-1month' },
+    { k: 'fromDate', label: 'Date From', type: 'date', req: true, def: 'today' },
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
     { k: 'location', label: 'Business Location', type: 'ref', ref: 'companylocations', all: 'All Locations' },
-    { k: 'cityGroupId', label: 'City Group', type: 'ref', ref: 'citygroup', all: 'All City Groups' },
-    { k: 'city', label: 'City', type: 'city', dependsOn: 'cityGroupId', dependsParam: 'cityGroupId', placeholder: 'Type city', suggest: '/api/cities' },
+    { k: 'city', label: 'City', type: 'city', placeholder: 'Type city', suggest: '/api/cities' },
     { k: 'agentId', label: 'Agent', type: 'ref', ref: 'agent', multi: true, all: 'Type to search' },
     { k: 'supplierId', label: 'Supplier', type: 'ref', ref: 'supplier', req: true, all: 'Select Supplier' },
     /* only this supplier's bill numbers - /api/options ref 'grc-number' */
@@ -46,8 +45,7 @@ export const REPORT = {
       all: 'All Bills',
     },
     { k: 'groupId', label: 'Group', type: 'ref', ref: 'product/group-parent', all: 'All Groups' },
-    { k: 'subGroupId', label: 'Sub Group', type: 'ref', ref: 'product/group', dependsOn: 'groupId', dependsParam: 'parentId', waitPlaceholder: 'Select Group first', all: 'All Sub Groups' },
-    { k: 'itemId', label: 'Item Name', type: 'ref', ref: 'item', multi: true, optionsFrom: { groupId: 'subGroupId', parentGroupId: 'groupId' }, all: 'All Items' },
+    { k: 'itemId', label: 'Item Name', type: 'ref', ref: 'item', multi: true, optionsFrom: { parentGroupId: 'groupId' }, all: 'All Items' },
   ],
 
   tiles: [

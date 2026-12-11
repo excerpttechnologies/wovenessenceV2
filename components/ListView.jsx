@@ -3686,8 +3686,8 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
                                     || (m.action === 'delete' ? ACTION_TONE.trash : '')
                                     || ACTION_TONE[m.icon]
                                     || 'act-blue')}
-                                title={m.label}
-                                aria-label={m.label}
+                                title={m.title || m.label}
+                                aria-label={m.title || m.label}
                                 onClick={() => {
                                   if (m.action === 'delete') { remove(m.rowId); return; }
                                   /* `onClick` lets a screen handle the action

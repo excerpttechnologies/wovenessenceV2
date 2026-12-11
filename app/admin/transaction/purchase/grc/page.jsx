@@ -5,6 +5,8 @@ import { useToast } from '@/components/ToastContext';
 import GrcCancelModal from '@/components/GrcCancelModal';
 import GrcTransferBlockModal from '@/components/GrcTransferBlockModal';
 import { PrintLabelPicker } from '@/components/GCRBarcodeGeneration';
+import PurchaseInvoiceView from '@/components/PurchaseInvoiceView';
+import PurchaseInvoicePrintView from '@/components/PurchaseInvoicePrintView';
 
 /* Goods Receipt Challans - list. Columns declared here, not fetched from a registry. */
 
@@ -27,6 +29,7 @@ export default function TransactionPurchaseGrcListPage() {
      the picker sees exactly the records that page would print. */
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerRows, setPickerRows] = useState([]);
+  const [invoiceDialog, setInvoiceDialog] = useState(null);
 
   async function openBarcodePicker(row) {
     try {
@@ -157,6 +160,11 @@ export default function TransactionPurchaseGrcListPage() {
       { label: 'Edit', icon: 'pencil', to: (r) => '/admin/transaction/purchase/grc/' + r._id, need: 'update' },
       { label: 'Barcode Print', icon: 'barcode', onClick: openBarcodePicker },
       { label: 'GRC Print', icon: 'printer', to: (r) => '/admin/transaction/purchase/grc/print/' + r._id },
+      {
+        label: 'PI Print', title: 'Print Purchase Invoice', icon: 'printer', tone: 'act-blue',
+        show: (r) => Boolean(r.purchaseInvoiceId && r.purchaseInvoiceNo),
+        onClick: (r) => setInvoiceDialog({ id: r.purchaseInvoiceId, print: true }),
+      },
       /* DELETE button - only for latest GRC */
       { label: 'Delete', icon: 'trash', action: 'delete', need: 'delete', show: (r) => r.isLatest === true },
       /* CANCEL button - only for non-latest GRCs */
@@ -178,6 +186,18 @@ export default function TransactionPurchaseGrcListPage() {
         badge: (r) => r.purchaseInvoiceId ? { label: "verified", tone: "verified" } : null,
       },
       { k: "grcNumber", t: "GRC NO" },
+      {
+        k: "purchaseInvoiceNo", t: "PI NO",
+        render: (r) => r.purchaseInvoiceNo ? (
+          <button
+            type="button"
+            className="whitespace-nowrap text-brand underline underline-offset-2 hover:text-brand-hover"
+            onClick={() => setInvoiceDialog({ id: r.purchaseInvoiceId, print: false })}
+          >
+            {r.purchaseInvoiceNo}
+          </button>
+        ) : '—',
+      },
       { k: "grcDate", t: "GRC Date", f: "date" },
       { k: "logisticId", t: "Logistic No", f: "ref" },
       { k: "purchaseGroupId", t: "Purchase Group", f: "ref" },
@@ -195,6 +215,11 @@ export default function TransactionPurchaseGrcListPage() {
   return (
     <>
       <ListView cfg={CONFIG} reloadKey={reloadKey} />
+      {invoiceDialog && (invoiceDialog.print ? (
+        <PurchaseInvoicePrintView id={invoiceDialog.id} onClose={() => setInvoiceDialog(null)} />
+      ) : (
+        <PurchaseInvoiceView id={invoiceDialog.id} onClose={() => setInvoiceDialog(null)} />
+      ))}
       
       {/* GRC Cancellation Confirmation Modal */}
       <GrcCancelModal

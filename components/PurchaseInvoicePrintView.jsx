@@ -1,309 +1,241 @@
 'use client';
-import { useEffect, useState } from 'react';
+
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Icon from './Icon';
 import { amountInWords } from '@/lib/amountWords';
+import { downloadPurchaseInvoicePdf, printPurchaseInvoice } from '@/lib/purchaseInvoicePdf';
+import './purchaseInvoicePrint.css';
 
-/* Fixed print wrapper for proper CSS isolation */
-
-/* ==========================================================================
-   Print Purchase Invoice - the full-screen overlay the printer icon opens.
-
-   An overlay rather than its own route, matching the deployed screen: the
-   list stays underneath and closing returns you to the same page and scroll
-   position.
-
-   Everything outside .print-doc is dropped at print time by the rules in
-   globals.css, so the header bar and the Print button never reach paper.
-   ========================================================================== */
-
-const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
-const money = (v) => num(v).toFixed(2);
-/* Indian grouping, as the printed figures use (1,37,806.00) */
-const inr = (v) => num(v).toLocaleString('en-IN', {
-  minimumFractionDigits: 2, maximumFractionDigits: 2,
+const num = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
+const money = (value) => num(value).toFixed(2);
+const dateFormat = new Intl.DateTimeFormat('en-GB', {
+  day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Kolkata',
 });
+const date = (value) => value && !Number.isNaN(new Date(value).getTime())
+  ? dateFormat.format(new Date(value)).replaceAll('/', '-') : '—';
+const taxTypes = ['igst', 'cgst', 'sgst'];
 
-const d = (v) => {
-  if (!v) return '';
-  const x = new Date(v);
-  if (Number.isNaN(x.getTime())) return '';
-  const p = (n) => String(n).padStart(2, '0');
-  return p(x.getDate()) + '-' + p(x.getMonth() + 1) + '-' + x.getFullYear();
-};
-
-/* --------------------------------------------------------- HSN summary -- */
-/* One row per HSN. Percentages are derived from the stored amounts - the
-   line keeps igstAmount but not the rate it came from, and
-   amount / beforeTax is exact for every slab. */
 function hsnSummary(items) {
-  const map = new Map();
-  for (const r of items) {
-    const key = r.hsn || '-';
-    const cur = map.get(key) || {
-      hsn: key, taxable: 0, igst: 0, cgst: 0, sgst: 0,
-    };
-    cur.taxable += num(r.beforeTax);
-    cur.igst += num(r.igstAmount);
-    cur.cgst += num(r.cgstAmount);
-    cur.sgst += num(r.sgstAmount);
-    map.set(key, cur);
+  const groups = new Map();
+  const total = { taxable: 0, igst: 0, cgst: 0, sgst: 0 };
+  for (const item of items) {
+    const taxable = num(item.beforeTax);
+    const amounts = taxTypes.map((tax) => num(item[tax + 'Amount']));
+    const rates = taxTypes.map((tax, i) => {
+      if (item[tax + 'Pct'] != null && item[tax + 'Pct'] !== '') return num(item[tax + 'Pct']);
+      return taxable ? Math.round(amounts[i] / taxable * 10000) / 100 : 0;
+    });
+    const hsn = item.hsn || '—';
+    const key = JSON.stringify([hsn, rates]);
+    if (!groups.has(key)) groups.set(key, { key, hsn, rates, taxable: 0, igst: 0, cgst: 0, sgst: 0 });
+    const group = groups.get(key);
+    group.taxable += taxable;
+    total.taxable += taxable;
+    taxTypes.forEach((tax, i) => {
+      group[tax] += amounts[i];
+      total[tax] += amounts[i];
+    });
   }
-  const pct = (amt, base) => (base ? Math.round((amt / base) * 10000) / 100 : 0);
-  const rows = [...map.values()].map((r) => ({
-    ...r,
-    igstPct: pct(r.igst, r.taxable),
-    cgstPct: pct(r.cgst, r.taxable),
-    sgstPct: pct(r.sgst, r.taxable),
-  }));
-  const total = rows.reduce((a, r) => ({
-    taxable: a.taxable + r.taxable,
-    igst: a.igst + r.igst,
-    cgst: a.cgst + r.cgst,
-    sgst: a.sgst + r.sgst,
-  }), { taxable: 0, igst: 0, cgst: 0, sgst: 0 });
-  return { rows, total };
+  return { rows: [...groups.values()], total };
 }
 
-function Money({ label, value, strong }) {
+function Money({ label, value, strong = false }) {
   return (
-    <div className={'flex items-start justify-end gap-3 py-[1px] ' + (strong ? 'font-bold' : '')}>
-      <span className="text-right">{label}</span>
-      <span className="min-w-[92px] text-right">{value}</span>
+    <div className={'pi-money-row' + (strong ? ' font-bold' : '')}>
+      <span>{label}</span><span>{value}</span>
     </div>
+  );
+}
+
+function InvoiceDocument({ data, paperRef }) {
+  const { business: b, supplier: s, invoice, totals, items } = data;
+  const hsn = hsnSummary(items);
+  const headDiscount = totals.taxableValue * (totals.discountPercent / 100);
+  const subtotal = totals.taxableValue - headDiscount - totals.roundOffDiscount;
+  return (
+    <article className="pi-paper" ref={paperRef}>
+      <h2 className="pi-title">PURCHASE INVOICE</h2>
+      <header className="pi-letterhead">
+        <div className="pi-company">{b?.locationName || b?.printName || b?.name}</div>
+        {b?.addressLine1 && <div>{b.addressLine1}</div>}
+        {b?.addressLine2 && <div>{b.addressLine2}</div>}
+        <div>{[b?.city, b?.state].filter(Boolean).join(', ')}{b?.zipCode ? ' - ' + b.zipCode : ''}</div>
+        {b?.mobile && <div>Tel: {b.mobile}</div>}
+        {b?.gstin && <strong>GSTIN: {b.gstin}</strong>}
+      </header>
+
+      <section className="pi-parties">
+        <div>
+          <div className="pi-supplier">{s?.name}</div>
+          {s?.addressLine1 && <div>{s.addressLine1}</div>}
+          {s?.addressLine2 && <div>{s.addressLine2}</div>}
+          <div>{[s?.city, s?.state].filter(Boolean).join(', ')}</div>
+          {s?.zipCode && <div>PIN - {s.zipCode}</div>}
+          {s?.mobile && <div>Tel: {s.mobile}</div>}
+          {s?.gstin && <strong>GSTIN: {s.gstin}</strong>}
+        </div>
+        <div>
+          <div>Invoice No.: <b>{invoice.purchaseInvoiceNo}</b></div>
+          <div>Date: <b>{date(invoice.purchaseDate)}</b></div>
+          <div>GRC No: <b>{invoice.grcNumber || '—'}</b></div>
+          <div>Sup. Inv No: <b>{invoice.vendorDocNo || '—'}</b></div>
+          <div>Sup. Inv Date: <b>{date(invoice.vendorDocDate)}</b></div>
+        </div>
+      </section>
+
+      <section className="pi-items">
+        <table className="pi-table">
+          <colgroup>{[7.5, 12, 13, 11.5, 11, 5, 9, 10, 11.5, 9.5].map((width, index) =>
+            <col key={index} style={{ width: width + '%' }} />
+          )}</colgroup>
+          <thead>
+            <tr>{['Sl No.', 'Item Code', 'Item Name', 'Bill Sl No.', 'HSN', 'Qty', 'Rate', 'Discount', 'Final Rate', 'Amount']
+              .map((heading) => <th key={heading}>{heading}</th>)}</tr>
+          </thead>
+          <tbody>
+            {items.length === 0 && <tr><td colSpan={10}>This invoice has no line items.</td></tr>}
+            {items.map((line, index) => (
+              <tr key={index}>
+                <td>{index + 1}</td><td>{line.itemCode}</td><td>{line.itemName}</td>
+                <td>{line.billSlNo ?? index + 1}</td><td>{line.hsn}</td><td>{line.qty ?? '—'}</td>
+                <td className="pi-number">{money(line.purchaseRate)}</td>
+                <td className="pi-number">{money(line.discount)}</td>
+                <td className="pi-number">{money(line.finalRate)}</td>
+                <td className="pi-number">{money(line.beforeTax)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <div className="pi-end">
+        <section className="pi-summary">
+          <div>
+            <div className="pi-quantity">Total Qty: {totals.totalQuantity}</div>
+            <table className="pi-table pi-taxes">
+              <colgroup>{[15, 21, 11, 12, 12, 8, 11, 10].map((width, index) =>
+                <col key={index} style={{ width: width + '%' }} />
+              )}</colgroup>
+              <thead>
+                <tr>
+                  <th>HSN</th><th>Taxable<br />Amount</th>
+                  <th>IGST<br />%</th><th>Amt</th>
+                  <th>CGST<br />%</th><th>Amt</th>
+                  <th>SGST<br />%</th><th>Amt</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hsn.rows.map((row) => (
+                  <tr key={row.key}>
+                    <td>{row.hsn}</td><td className="pi-number">{money(row.taxable)}</td>
+                    {taxTypes.flatMap((tax, i) => [
+                      <td key={tax + '-rate'}>{row.rates[i] || ''}</td>,
+                      <td key={tax} className="pi-number">{row[tax] ? money(row[tax]) : ''}</td>,
+                    ])}
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="font-bold">
+                  <td>Total</td><td className="pi-number">{money(hsn.total.taxable)}</td>
+                  {taxTypes.flatMap((tax) => [
+                    <td key={tax + '-rate'} />,
+                    <td key={tax} className="pi-number">{hsn.total[tax] ? money(hsn.total[tax]) : ''}</td>,
+                  ])}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <div className="pi-money">
+            <Money label="Gross Total :" value={money(totals.taxableValue)} />
+            <Money label="Discount :" value={money(headDiscount)} />
+            <div className="h-3" />
+            <Money label="Sub Total :" value={money(subtotal)} />
+            {taxTypes.map((tax) => totals[tax + 'Total'] ? (
+              <Money key={tax} label={tax.toUpperCase() + ' :'} value={money(totals[tax + 'Total'])} />
+            ) : null)}
+            <Money label="Freight charges BEFORE GST :" value={(totals.freightBeforeGst >= 0 ? '+' : '') + money(totals.freightBeforeGst)} />
+            <Money label="Round Off :" value={money(totals.roundOff)} />
+            <Money label="Net Purchase Amount :" value={money(totals.netPurchaseAmt)} strong />
+          </div>
+        </section>
+        <footer className="pi-footer">
+          <div><b>Amt In Words:</b> {amountInWords(totals.netPurchaseAmt)}</div>
+          <div className="pi-authorization">For {b?.printName || b?.name}</div>
+        </footer>
+      </div>
+    </article>
   );
 }
 
 export default function PurchaseInvoicePrintView({ id, onClose }) {
+  const paper = useRef(null);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     if (!id) return;
-    fetch('/api/purchase-invoice/' + id + '/print')
-      .then(async (r) => {
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not load');
-        return r.json();
+    const channel = new AbortController();
+    fetch('/api/purchase-invoice/' + encodeURIComponent(id) + '/print', { signal: channel.signal, cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Could not load the invoice.');
+        return response.json();
       })
       .then(setData)
-      .catch((e) => setError(e.message));
+      .catch((failure) => { if (!channel.signal.aborted) setError(failure.message); });
+    return () => channel.abort();
   }, [id]);
 
   useEffect(() => {
-    const key = (e) => { if (e.key === 'Escape') onClose?.(); };
+    const key = (event) => { if (event.key === 'Escape') onClose?.(); };
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [onClose]);
 
-  // Add body class for print styling
   useEffect(() => {
     document.body.classList.add('printing-purchase-invoice');
-    return () => {
-      document.body.classList.remove('printing-purchase-invoice');
-    };
+    return () => document.body.classList.remove('printing-purchase-invoice');
   }, []);
 
-  const b = data?.business;
-  const s = data?.supplier;
-  const invoice = data?.invoice;
-  const totals = data?.totals;
-  const items = data?.items || [];
-  const hsn = hsnSummary(items);
+  async function output(download) {
+    if (!paper.current || downloading) return;
+    setError('');
+    setDownloading(true);
+    try {
+      await document.fonts.ready;
+      if (!paper.current) return;
+      if (download) await downloadPurchaseInvoicePdf(paper.current, data.invoice.purchaseInvoiceNo);
+      else printPurchaseInvoice(paper.current);
+    } catch (failure) {
+      setError(failure.message || 'Could not prepare the invoice.');
+    } finally {
+      setDownloading(false);
+    }
+  }
 
-  const headDiscount = totals ? totals.taxableValue * (totals.discountPercent / 100) : 0;
-  const subTotal = totals ? totals.taxableValue - headDiscount - totals.roundOffDiscount : 0;
-
-  return (
-    <div className="print-doc-wrapper fixed inset-0 z-50 overflow-auto bg-white">
-      <div className="no-print flex items-center border-b border-line px-5 py-3">
-        <span className="text-[15px] font-semibold">Print Purchase Invoice</span>
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="flex h-7 w-7 items-center justify-center rounded-full bg-[#e0342c] text-white"
-        >
-          <Icon name="x" size={14} />
-        </button>
+  return createPortal((
+    <div role="dialog" aria-modal="true" aria-label="Purchase Invoice preview"
+      className="pi-print-root pi-preview print-doc-wrapper fixed inset-0 z-[80] overflow-auto bg-white">
+      <div className="no-print sticky top-0 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-white px-5 py-3">
+        <span className="text-[15px] font-semibold">Purchase Invoice {data?.invoice.purchaseInvoiceNo}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn" onClick={() => output(false)} disabled={!data || downloading}>
+            <Icon name="printer" size={15} /> Print
+          </button>
+          <button type="button" className="btn" onClick={() => output(true)} disabled={!data || downloading}>
+            <Icon name="download" size={15} /> Download PDF
+          </button>
+          <button type="button" className="btn" onClick={onClose}>Close</button>
+        </div>
       </div>
-
-      <div className="px-5 py-4 pb-24">
-        {error && <div className="flash flash-err">{error}</div>}
+      <div className="pi-screen-padding px-5 py-4">
+        {error && <div role="alert" className="no-print flash flash-err">{error}</div>}
         {!data && !error && <div className="py-10 text-center"><span className="spin" /></div>}
-
-        {data && (
-          <div className="print-doc mx-auto max-w-[860px] text-[13px]">
-            <div className="mb-2 text-center text-[13px] font-bold">PURCHASE INVOICE</div>
-
-            <div className="border border-black">
-              {/* ---------------------------------------------- letterhead */}
-              <div className="border-b border-black px-4 py-3 text-center">
-                <div className="text-[24px] font-bold">
-                  {b?.locationName || b?.printName || b?.name || ''}
-                </div>
-                {b?.addressLine1 && <div>{b.addressLine1}</div>}
-                {b?.addressLine2 && <div>{b.addressLine2}</div>}
-                <div>
-                  {[b?.city, b?.state].filter(Boolean).join(', ')}
-                  {b?.zipCode ? ' - ' + b.zipCode : ''}
-                </div>
-                {b?.mobile && <div>Tel: {b.mobile}</div>}
-                {b?.gstin && <div className="font-bold">GSTIN: {b.gstin}</div>}
-              </div>
-
-              {/* ----------------------------------------- supplier + meta */}
-              <div className="grid grid-cols-1 gap-4 border-b border-black px-4 py-3 md:grid-cols-2">
-                <div>
-                  <div className="text-[19px] font-bold">{s?.name || ''}</div>
-                  {s?.addressLine1 && <div>{s.addressLine1}</div>}
-                  {s?.addressLine2 && <div>{s.addressLine2}</div>}
-                  <div>{[s?.city, s?.state].filter(Boolean).join(', ')}</div>
-                  {s?.zipCode && <div>PIN - {s.zipCode}</div>}
-                  {s?.mobile && <div>Tel: {s.mobile}</div>}
-                  {s?.gstin && <div className="font-bold">GSTIN: {s.gstin}</div>}
-                </div>
-                <div className="md:pl-6">
-                  <div><b>Invoice No.:</b> <b>{invoice.purchaseInvoiceNo}</b></div>
-                  <div><b>Date:</b> <b>{d(invoice.purchaseDate) || '-'}</b></div>
-                  <div><b>GRC No:</b> <b>{invoice.grcNumber}</b></div>
-                  <div><b>Sup. Inv No:</b> <b>{invoice.vendorDocNo}</b></div>
-                  <div><b>Sup. Inv Date:</b> <b>{d(invoice.vendorDocDate) || '-'}</b></div>
-                </div>
-              </div>
-
-              {/* --------------------------------------------------- lines */}
-              <div className="px-4 py-3">
-                <table className="prn-tbl">
-                  <thead>
-                    <tr>
-                      <th style={{ width: 52 }}>Sl No.</th>
-                      <th style={{ width: 90 }}>Item Code</th>
-                      <th>Item Name</th>
-                      <th style={{ width: 84 }}>Bill Sl No.</th>
-                      <th style={{ width: 92 }}>HSN</th>
-                      <th style={{ width: 52 }}>Qty</th>
-                      <th style={{ width: 74 }}>Rate</th>
-                      <th style={{ width: 84 }}>Discount</th>
-                      <th style={{ width: 86 }}>Final Rate</th>
-                      <th style={{ width: 96 }}>Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.length === 0 && (
-                      <tr>
-                        <td colSpan={10} className="py-6 text-center text-inkmuted">
-                          This invoice has no line items.
-                        </td>
-                      </tr>
-                    )}
-                    {items.map((r, i) => (
-                      <tr key={i}>
-                        <td className="text-center">{i + 1}</td>
-                        <td className="text-center">{r.itemCode ?? ''}</td>
-                        <td className="text-center">{r.itemName ?? ''}</td>
-                        <td className="text-center">{r.billSlNo ?? i + 1}</td>
-                        <td className="text-center">{r.hsn ?? ''}</td>
-                        <td className="text-center">{num(r.qty)}</td>
-                        <td className="text-right">{money(r.purchaseRate)}</td>
-                        <td className="text-right">{money(r.discount)}</td>
-                        <td className="text-right">{money(r.finalRate)}</td>
-                        <td className="text-right">{money(r.beforeTax)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-
-                {/* ------------------------------ qty + HSN summary | money */}
-                <div className="mt-3 grid grid-cols-1 gap-6 md:grid-cols-2">
-                  <div>
-                    <div className="mb-2 text-center font-bold">
-                      Total Qty: {num(totals.totalQuantity)}
-                    </div>
-                    <table className="prn-tbl">
-                      <thead>
-                        <tr>
-                          <th>HSN</th>
-                          <th>Taxable<br />Amount</th>
-                          <th>IGST<br />%</th>
-                          <th>Amt</th>
-                          <th>CGST<br />%</th>
-                          <th>Amt</th>
-                          <th>SGST<br />%</th>
-                          <th>Amt</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {hsn.rows.map((r) => (
-                          <tr key={r.hsn}>
-                            <td className="text-center">{r.hsn}</td>
-                            <td className="text-right">{money(r.taxable)}</td>
-                            <td className="text-center">{r.igst ? r.igstPct : ''}</td>
-                            <td className="text-right">{r.igst ? money(r.igst) : ''}</td>
-                            <td className="text-center">{r.cgst ? r.cgstPct : ''}</td>
-                            <td className="text-right">{r.cgst ? money(r.cgst) : ''}</td>
-                            <td className="text-center">{r.sgst ? r.sgstPct : ''}</td>
-                            <td className="text-right">{r.sgst ? money(r.sgst) : ''}</td>
-                          </tr>
-                        ))}
-                        <tr className="font-bold">
-                          <td className="text-center">Total</td>
-                          <td className="text-right">{money(hsn.total.taxable)}</td>
-                          <td />
-                          <td className="text-right">{hsn.total.igst ? money(hsn.total.igst) : ''}</td>
-                          <td />
-                          <td className="text-right">{hsn.total.cgst ? money(hsn.total.cgst) : ''}</td>
-                          <td />
-                          <td className="text-right">{hsn.total.sgst ? money(hsn.total.sgst) : ''}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="pt-1">
-                    <Money label="Gross Total :" value={inr(totals.taxableValue)} />
-                    <Money label="Discount :" value={inr(headDiscount)} />
-                    <div className="h-3" />
-                    <Money label="Sub Total :" value={inr(subTotal)} />
-                    {totals.igstTotal > 0 && <Money label="IGST :" value={inr(totals.igstTotal)} />}
-                    {totals.cgstTotal > 0 && <Money label="CGST :" value={inr(totals.cgstTotal)} />}
-                    {totals.sgstTotal > 0 && <Money label="SGST :" value={inr(totals.sgstTotal)} />}
-                    <Money
-                      label="Freight charges BEFORE GST :"
-                      value={'+' + inr(totals.freightBeforeGst)}
-                    />
-                    <Money label="Round Off :" value={inr(totals.roundOff)} />
-                    <Money
-                      label="Net Purchase Amount :"
-                      value={inr(totals.netPurchaseAmt)}
-                      strong
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* ------------------------------------------- words + footer */}
-            <div className="mt-2 flex items-start gap-4">
-              <div className="flex-1">
-                <b>Amt In Words:</b> {amountInWords(totals.netPurchaseAmt)}
-              </div>
-              <div className="whitespace-nowrap">
-                For {b?.printName || b?.name || ''}
-              </div>
-            </div>
-          </div>
-        )}
+        {data && <InvoiceDocument data={data} paperRef={paper} />}
       </div>
-
-      {data && (
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="no-print fixed bottom-5 left-5 flex items-center gap-2 rounded bg-brand px-4 py-2 text-[13px] text-white shadow-pop hover:bg-brand-hover"
-        >
-          <Icon name="printer" size={14} /> Print
-        </button>
-      )}
     </div>
-  );
+  ), document.body);
 }
