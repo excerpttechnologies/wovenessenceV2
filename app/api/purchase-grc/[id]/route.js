@@ -131,8 +131,13 @@ export async function POST(req, { params }) {
   const no = await grcDenied(session, id, [PERM.UPDATE]);
   if (no) return no;
 
+  /* Allow invoice generation even when stock sold/transferred - only block
+     if PI already exists or GRC is cancelled (finalized financial state). */
   const lock = await evaluateGrcLock(id);
-  if (lock.locked) return json({ error: lock.message, code: 'GRC_LOCKED', grcLock: lock }, 409);
+  const HARD_LOCK_REASONS = new Set(['PURCHASE_INVOICE', 'CANCELLED']);
+  if (lock.locked && (lock.reasons || []).some((reason) => HARD_LOCK_REASONS.has(reason))) {
+    return json({ error: lock.message, code: 'GRC_LOCKED', grcLock: lock }, 409);
+  }
   const grc = await Grc.findById(id);
   if (!grc) return json({ error: 'GRC not found' }, 404);
   if (grc.purchaseInvoiceId) return json({ ok: true, id: String(grc.purchaseInvoiceId), existing: true });

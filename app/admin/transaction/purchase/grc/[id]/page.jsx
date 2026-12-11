@@ -202,7 +202,7 @@ export default function EditTransactionPurchaseGrcPage() {
     if (grcLock.hasTransfers) used.push('stock transferred');
     else if (grcLock.hasMovedUnits && !grcLock.hasSales) used.push('stock moved/split/returned');
     const what = used.length ? used.join(' and ') : 'some stock';
-    return `PARTIAL EDIT RESTRICTION: ${what} from this GRC has already been used. Stock-affecting fields for that quantity are protected. Other GRC information remains editable.`;
+    return `PARTIAL EDIT RESTRICTION: ${what} from this GRC has already been used. Stock-affecting fields for that quantity are protected. Other GRC information remains editable. Generate Purchase Invoice is still available.`;
   })();
 
   if (!data.grcNumber && !status) return <div className="p-6 text-sm text-slate-500">Loading...</div>;
@@ -243,7 +243,7 @@ export default function EditTransactionPurchaseGrcPage() {
         <div className="card-body">
           {isLocked && (
             <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              <strong>Locked GRC Entry:</strong> {grcLock.message || 'This GRC is locked because it has already been billed or its stock has moved/sold.'}
+              <strong>Locked GRC Entry:</strong> {grcLock?.hasPurchaseInvoice ? grcLock.message : 'This GRC is cancelled and cannot be edited.'}
             </div>
           )}
           {isPartiallyLocked && (
@@ -397,7 +397,7 @@ export default function EditTransactionPurchaseGrcPage() {
           </table>
           {invoiceStatus && <div className="px-4 pt-3 text-sm text-cell">{invoiceStatus}</div>}
           <div className="flex flex-wrap justify-end gap-2 px-4 py-3">
-            <button type="button" className="btn bg-[#198754] text-white disabled:cursor-not-allowed disabled:opacity-50" onClick={(e) => { e.preventDefault(); generatePurchaseInvoice(); }} disabled={Boolean(invoiceId) || Boolean(grcLock?.isCancelled)}>Generate Purchase Invoice</button>
+            <button type="button" className="btn bg-[#198754] text-white disabled:cursor-not-allowed disabled:opacity-50" onClick={(e) => { e.preventDefault(); generatePurchaseInvoice(); }} disabled={Boolean(invoiceId) || isHardLocked}>Generate Purchase Invoice</button>
             <button type="button" className="btn" onClick={() => router.push(`/admin/transaction/purchase/grc/print/${id}`)}>Print GRC</button>
             <button type="button" className="btn bg-[#10bddd] text-white disabled:cursor-not-allowed disabled:opacity-50" onClick={(e) => { e.preventDefault(); submit(); }} disabled={saving || isLocked} title={isLocked ? grcLock.message : undefined}>{saving ? 'Saving...' : isLocked ? 'GRC Locked' : 'Submit GRC'}</button>
           </div>
