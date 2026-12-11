@@ -194,6 +194,9 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { ProfitSharePricingError } from '@/lib/profitSharePricing';
 import { computeProfitSharingChallanLine, resolveReceivingCustomer } from '@/lib/icProfitSharing';
+import CompanyLocation from '@/models/CompanyLocation';
+import { gstModeForLocations, resolveLineGst } from '@/lib/storeGst';
+import { GST_MODE } from '@/lib/storeSell';
 
 /* /api/ic-delivery-challan/item-lookup?code=<item code>&business=&location=&finYear=
    &stockPoint=&toBusiness=
@@ -283,6 +286,12 @@ export async function GET(req) {
     locationId: authScope.locationId || (sp.get('location') && isValidObjectId(sp.get('location')) ? sp.get('location') : null),
     finYear: sp.get('finYear') || '',
   };
+  const strictSource = sp.get('strictSource') === '1';
+  const stockPoint = sp.get('stockPoint');
+  const destination = sp.get('toLocation');
+  if (strictSource && (!scope.businessId || !scope.locationId)) {
+    return json({ error: 'Select a source company and location.' }, 422);
+  }
 
   /* rule 1 - the code must exist in the GRC item list.
 
@@ -307,7 +316,13 @@ export async function GET(req) {
      "first in-stock row at this branch". Every barcode scanned came back as
      the same row (PR0144SU), which is exactly what the challan kept showing. */
   const scoped = (clause) => ({
-    $and: [clause, { status: BARCODE_STATUS.IN_STOCK }, stockScope(scope)]
+    $and: [clause, { status: BARCODE_STATUS.IN_STOCK }, strictSource ? {
+      $expr: { $and: [
+        { $eq: [{ $toString: { $ifNull: ['$currentBusinessId', '$businessId'] } }, String(scope.businessId)] },
+        { $eq: [{ $toString: { $ifNull: ['$currentLocationId', '$locationId'] } }, String(scope.locationId)] },
+        ...(stockPoint ? [{ $in: [{ $toString: '$currentStockPointId' }, [null, stockPoint]] }] : []),
+      ] },
+    } : stockScope(scope)]
       .filter((c) => Object.keys(c).length),
   });
 
@@ -339,6 +354,7 @@ export async function GET(req) {
   if (!barcodeRow) {
     /* Say WHICH of the three things went wrong rather than one blanket
        message: never seen at all / not at this branch / already gone. */
+    if (strictSource) return json({ error: 'This barcode is unavailable at the source location and stock point.' }, 404);
     const anywhere = await BarcodeLabel.findOne({
       $or: [{ barcodeNo: rx }, { barcodeGenerated: rx }, { oldBarcode: rx }, { itemCode: rx }],
     }).lean();
@@ -427,15 +443,17 @@ export async function GET(req) {
   let fromBizDoc = null;
   let toBizDoc = null;
   if (toBusiness && isValidObjectId(toBusiness) && scope.businessId) {
-    const [from, to] = await Promise.all([
+    const [from, to, sourceSite, destinationSite] = await Promise.all([
       Business.findById(scope.businessId).select('gstin').lean(),
       Business.findById(toBusiness).select('gstin').lean(),
+      strictSource ? CompanyLocation.findOne({ _id: scope.locationId, businessId: scope.businessId }).select('gstin state').lean() : null,
+      isValidObjectId(destination) ? CompanyLocation.findOne({ _id: destination, businessId: toBusiness }).select('gstin state').lean() : null,
     ]);
-    fromBizDoc = from;
-    toBizDoc = to;
+    fromBizDoc = { state: sourceSite?.state, gstin: sourceSite?.gstin || from?.gstin };
+    toBizDoc = { state: destinationSite?.state, gstin: destinationSite?.gstin || to?.gstin };
     if (slab) {
       const stateOf = (g) => String(g || '').slice(0, 2);
-      if (from?.gstin && to?.gstin && stateOf(from.gstin) !== stateOf(to.gstin)) {
+      if (fromBizDoc.gstin && toBizDoc.gstin && stateOf(fromBizDoc.gstin) !== stateOf(toBizDoc.gstin)) {
         igstPct = slab.igst;
         cgstPct = 0;
         sgstPct = 0;
@@ -463,7 +481,7 @@ export async function GET(req) {
       profitShareFields = await computeProfitSharingChallanLine({
         barcodeRow,
         item,
-        qty: 1,
+        qty: strictSource ? Math.max(0, num(sp.get('qty'))) || 1 : 1,
         sharePct: customerPricing.validation.sharePct,
         fromBusiness: fromBizDoc,
         toBusiness: toBizDoc,
@@ -481,6 +499,16 @@ export async function GET(req) {
   const unitRate = profitShareFields
     ? profitShareFields.transferRate
     : (num(item && item.rsp) || num(barcodeRow.retailPrice));
+  const storeTax = strictSource && !profitShareFields ? await resolveLineGst({
+    businessId: scope.businessId,
+    documentMode: gstModeForLocations(fromBizDoc, toBizDoc),
+    line: { hsn: hsn?.code || barcodeRow.hsn, unitRate, qty: num(sp.get('qty')) || num(barcodeRow.qtyNum ?? barcodeRow.qty) || 1,
+      discountPct: Math.min(100, Math.max(0, num(sp.get('discountPct')))) },
+  }) : null;
+  if (storeTax) {
+    igstPct = storeTax.mode === GST_MODE.IGST ? storeTax.gstPct : 0;
+    cgstPct = sgstPct = storeTax.mode === GST_MODE.IGST ? 0 : storeTax.gstPct / 2;
+  }
 
   /* How much of THIS BARCODE the branch holds.
 
@@ -511,6 +539,7 @@ export async function GET(req) {
 
   const barcodeQty = Math.round((Number(held[0] && held[0].qty) || 0) * 100) / 100
     || Number(barcodeRow.qtyNum) || Number(barcodeRow.qty) || 0;
+  if (strictSource && barcodeQty <= 0) return json({ error: 'No available stock for this barcode.' }, 409);
 
   return json({
     item: {
@@ -547,6 +576,7 @@ export async function GET(req) {
       batchType: barcodeRow.batchType || '',
       qtyNum: Number(barcodeRow.qtyNum) || Number(barcodeRow.qty) || 0,
       unitRate,
+      ...(storeTax ? { gstPct: storeTax.gstPct, gstMode: storeTax.mode } : {}),
       discountPct: 0,
       roffDiscount: 0,
       igstPct: profitShareFields ? profitShareFields.igstPct : igstPct,

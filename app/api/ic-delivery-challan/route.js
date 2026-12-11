@@ -9,9 +9,14 @@ const IC_DC = { screen: SCREENS.IC_DELIVERY_CHALLAN, label: 'inter company deliv
 import { resolveRefLabels } from '@/lib/refLabels';
 import { validate, escapeRegex } from '@/lib/validate';
 import Business from '@/models/Business';
+import CompanyLocation from '@/models/CompanyLocation';
+import StockPoint from '@/models/StockPoint';
+import { isValidGstin, normalizeGstin } from '@/lib/gstin';
+import { GET as lookupChallanItem } from './item-lookup/route';
 import { reserveSequence } from '@/models/Counter';
 import { checkRoute } from '@/lib/icRouting';
 import { shipChallanStock, IcStockError } from '@/lib/icStock';
+import { withTransaction } from '@/lib/inventory';
 import { FIELDS, TOTAL_KEYS, computeTotals } from '@/app/admin/transaction/intercompanysell/deliverychallan/fields';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
@@ -89,7 +94,10 @@ function applyTotals(doc, body, preparedItems = null) {
     roundOffDiscountAmt: body.data?.roundOffDiscountAmt,
   });
 
-  doc.items = items;
+  doc.items = items.map((item, index) => {
+    const { igst, cgst, sgst, ...amounts } = t.calc[index];
+    return { ...item, ...amounts, igstAmount: igst, cgstAmount: cgst, sgstAmount: sgst };
+  });
   doc.discountPercent = Number(body.data?.discountPercent) || 0;
   doc.roundOffDiscountAmt = Number(body.data?.roundOffDiscountAmt) || 0;
   doc.taxableValue = t.taxableValue;
@@ -287,15 +295,55 @@ export async function POST(req) {
      See lib/icRouting.js. */
   const badRoute = await checkRoute(doc.businessId, doc.toBusinessId);
   if (badRoute) return json({ error: badRoute.error, code: badRoute.code }, 422);
+  if (!doc.businessId || !doc.locationId) return json({ error: 'Select a source company and location.' }, 422);
+
+  const [source, destination, point, destinationBusiness] = await Promise.all([
+    CompanyLocation.exists({ _id: doc.locationId, businessId: doc.businessId }),
+    CompanyLocation.findOne({ _id: doc.toLocationId, businessId: doc.toBusinessId }).select('gstin').lean(),
+    StockPoint.exists({ _id: doc.stockPointId, businessId: doc.businessId, locationId: doc.locationId }),
+    Business.findById(doc.toBusinessId).select('gstin').lean(),
+  ]);
+  if (!source || !destination || !point) return json({ error: 'Check the source stock point and destination location.' }, 422);
+  doc.customerGstn = normalizeGstin(destination.gstin || destinationBusiness?.gstin || '');
+  if (!isValidGstin(doc.customerGstn)) return json({ error: 'Set a valid GSTIN on the destination location or company.' }, 422);
+
+  const validatedItems = [];
+  const seen = new Set();
+  for (const line of body.data.items) {
+    const code = String(line?.barcodeNo || '').trim();
+    const qty = Number(line?.qty);
+    if (!code || !Number.isFinite(qty) || qty <= 0 || Math.round(qty * 100) / 100 !== qty) {
+      return json({ error: 'Every line needs a barcode and a positive quantity with up to two decimal places.' }, 422);
+    }
+    const url = new URL(req.url);
+    url.search = new URLSearchParams({
+      code, business: doc.businessId, location: doc.locationId, finYear: doc.finYear || '',
+      toBusiness: doc.toBusinessId, toLocation: doc.toLocationId, stockPoint: doc.stockPointId,
+      customerId: doc.customerId || '', strictSource: '1',
+      qty: String(qty),
+      discountPct: String(line.discountPct ?? 0),
+    }).toString();
+    const response = await lookupChallanItem(new Request(url));
+    const { item, error } = await response.json();
+    if (!response.ok) return json({ error }, response.status);
+    const key = item.barcodeNo.trim().toLowerCase();
+    if (seen.has(key) || qty > item.maxQty) return json({ error: 'Duplicate barcode or insufficient source stock: ' + item.barcodeNo }, 409);
+    seen.add(key);
+    validatedItems.push({
+      ...item, qty, remarks: String(line.remarks || '').slice(0, 200),
+      discountPct: item.priceMode === 'PROFIT_SHARING' ? 0 : Math.min(100, Math.max(0, Number(line.discountPct) || 0)),
+    });
+  }
 
   let preparedItems;
   try {
     preparedItems = await prepareIcChallanLines({
       doc,
-      bodyItems: body.data?.items,
+      bodyItems: validatedItems,
       fromBusinessId: doc.businessId,
       toBusinessId: doc.toBusinessId,
       customerId: body.data?.customerId || doc.customerId,
+      validatedPricing: true,
     });
   } catch (err) {
     if (err instanceof ProfitSharePricingError) {
@@ -303,7 +351,6 @@ export async function POST(req) {
     }
     throw err;
   }
-
   applyTotals(doc, body, preparedItems);
 
   /* DC/26-27/TF/1000 - see nextDcNo above */
@@ -311,27 +358,20 @@ export async function POST(req) {
     doc.dcNo = await nextDcNo({ businessId: doc.businessId, finYear: doc.finYear });
   }
 
-  const created = await IcDeliveryChallan.create(doc);
-
-  /* Take the goods out of this branch's stock.
-
-     After create, because the ledger rows reference the challan by id and
-     number. If the movement fails - a line asking for more than is held, or
-     another request taking the quantity first - the challan is REMOVED again
-     rather than left standing for stock that never left. */
-  let shipped = [];
+  let created;
   try {
-    shipped = await shipChallanStock({
-      challan: created,
-      lines: Array.isArray(created.items) ? created.items : [],
-      user: session,
+    created = await withTransaction(async (dbSession) => {
+      if (!dbSession) throw new IcStockError('A database transaction is required to dispatch this challan.', 503);
+      const [challan] = await IcDeliveryChallan.create([doc], { session: dbSession });
+      const shipped = await shipChallanStock({
+        challan, lines: challan.items, user: session, strictSource: true, dbSession,
+      });
+      await IcDeliveryChallan.collection.updateOne(
+        { _id: challan._id }, { $set: { items: shipped } }, { session: dbSession },
+      );
+      return challan;
     });
-    await IcDeliveryChallan.collection.updateOne(
-      { _id: created._id },
-      { $set: { items: shipped } }
-    );
   } catch (err) {
-    await IcDeliveryChallan.deleteOne({ _id: created._id });
     if (err instanceof IcStockError) return json({ error: err.message }, err.status);
     throw err;
   }

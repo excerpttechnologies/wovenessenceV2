@@ -35,6 +35,7 @@ const IcDeliveryChallanSchema = new mongoose.Schema(
     priceMode: { type: String, default: '' },
 
     customerGstn: { type: String, default: '' },
+    remarks: { type: String, default: '' },
     customerAddress: { type: String, default: '' },
 
     dcNo: { type: String, default: '', index: true },

@@ -283,6 +283,8 @@
    Location Name are handled by the form itself rather than by <Field>,
    because the location list depends on the business selected HERE - not on
    the business in the top bar, which is what a plain `ref` field would use. */
+import { computeStoreLine } from '@/lib/storeSell';
+
 export const FIELDS = [
   { k: 'toBusinessId', label: 'Business', type: 'ref', ref: 'business', req: true },
   { k: 'toLocationId', label: 'Location Name', type: 'ref', ref: 'companylocations', req: true },
@@ -292,6 +294,7 @@ export const FIELDS = [
 
   { k: 'dcDate', label: 'DC Date', type: 'date', req: true, def: 'today' },
   { k: 'stockPointId', label: 'Stock Point', type: 'ref', ref: 'stockpoint', req: true },
+  { k: 'remarks', label: 'Remarks', type: 'text' },
 
   /* `hidden` keeps a field OUT OF THE FORM but IN the spec, which matters
      because the API routes derive their accepted-field set from this same
@@ -364,6 +367,7 @@ export const money = (v) => r2(v).toFixed(2);
      GST        = Before Tax x each slab %
      Net Amount = Before Tax + IGST + CGST + SGST                            */
 export function computeLine(r) {
+  if (r.gstMode) return computeStoreLine(r, { mode: r.gstMode });
   const rate = num(r.unitRate);
   const qty = num(r.qty);
   const discount = r2(rate * (num(r.discountPct) / 100));

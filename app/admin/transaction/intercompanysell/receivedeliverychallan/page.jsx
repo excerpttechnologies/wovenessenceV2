@@ -401,6 +401,7 @@ export default function ReceiveDeliveryChallanPage() {
                   </td>
               </tr>
   );
+  };
 
   /* The table both sections use. `list` decides what is in it; awaiting
      rows carry their own flag, set where the list is built. */

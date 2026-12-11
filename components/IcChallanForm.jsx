@@ -564,7 +564,10 @@ export default function IcChallanForm({ cfg, id }) {
   const FIELDS = cfg.fields || DC_FIELDS;
   /* a screen may supply its own column list; `compactGrid` also switches the
      row renderer, since the two must agree on cell count */
-  const COLS = cfg.gridCols || GRID_COLS;
+  const billingGrid = Boolean(cfg.billingGrid);
+  const COLS = billingGrid
+    ? ['SL', 'Barcode', 'Item', 'HSN', 'UOM', 'Qty', 'Rate', 'Disc %', 'GST %', 'Taxable', 'IGST', 'CGST', 'SGST', 'Net', 'Narration', 'Image', 'Del']
+    : cfg.gridCols || GRID_COLS;
   const compact = Boolean(cfg.compactGrid);
   const docNoKey = cfg.docNoKey || 'dcNo';
   const docNoLabel = cfg.docNoLabel || 'DC No';
@@ -617,11 +620,58 @@ export default function IcChallanForm({ cfg, id }) {
   const [errors, setErrors] = useState({});
   const [flash, setFlash] = useState(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [sourceChange, setSourceChange] = useState(null);
+  const scanVersion = useRef(0);
+  const { registerSourceChangeGuard } = scope;
+  useEffect(() => {
+    if (!billingGrid) return;
+    return registerSourceChangeGuard((apply) => {
+      if (savingRef.current) return;
+      const change = () => {
+        scanVersion.current += 1;
+        rowsRef.current = [];
+        setRows([]);
+        setScan('');
+        setCodeHints([]);
+        setShowHints(false);
+        setHeadDiscountPct(0);
+        setHeadRoffDiscount(0);
+        setData((draft) => ({ ...draft, stockPointId: '' }));
+        apply();
+      };
+      if (rowsRef.current.length) setSourceChange(() => change);
+      else change();
+    });
+  }, [billingGrid, registerSourceChangeGuard]);
 
   const set = (k, v) => {
+    if (k === 'stockPointId' && v !== data.stockPointId && !clearDestinationPricing('source stock point')) return;
     setData((d) => ({ ...d, [k]: v }));
     setErrors((e) => (e[k] ? { ...e, [k]: undefined } : e));
   };
+  function clearDestinationPricing(field = 'destination') {
+    if (!billingGrid) return true;
+    if (rowsRef.current.length && !window.confirm('Changing the ' + field + ' will clear the items. Continue?')) return false;
+    scanVersion.current += 1;
+    rowsRef.current = [];
+    setRows([]);
+    return true;
+  }
+
+  useEffect(() => {
+    if (!billingGrid || !data.toBusinessId || !data.toLocationId) return;
+    const abort = new AbortController();
+    Promise.all([
+      fetch('/api/company-location/' + data.toLocationId + '?transferTarget=1', { signal: abort.signal }).then((r) => r.json()),
+      fetch('/api/business/' + data.toBusinessId, { signal: abort.signal }).then((r) => r.json()),
+    ]).then(([site, business]) => {
+      if (!abort.signal.aborted) setData((current) => ({
+        ...current, customerGstn: site.doc?.gstin || business.doc?.gstin || '',
+      }));
+    }).catch(() => {});
+    return () => abort.abort();
+  }, [billingGrid, data.toBusinessId, data.toLocationId]);
 
   /* ------------------------------------------------- destination business
 
@@ -714,7 +764,8 @@ export default function IcChallanForm({ cfg, id }) {
 
   /* GSTIN and address follow the chosen business */
   const pickBusiness = async (v) => {
-    setData((d) => ({ ...d, toBusinessId: v, toLocationId: '', customerId: '' }));
+    if (!clearDestinationPricing()) return;
+    setData((d) => ({ ...d, toBusinessId: v, toLocationId: '', customerId: '', customerGstn: '' }));
     setErrors((e) => ({ ...e, toBusinessId: undefined }));
     if (!v) {
       setCustomerPricing(null);
@@ -726,7 +777,7 @@ export default function IcChallanForm({ cfg, id }) {
       if (!doc) return;
       setData((d) => ({
         ...d,
-        customerGstn: doc.gstin || '',
+        customerGstn: billingGrid ? d.customerGstn : doc.gstin || '',
         customerAddress: [doc.addressLine1, doc.addressLine2, doc.city]
           .filter(Boolean).join(', '),
       }));
@@ -812,6 +863,33 @@ export default function IcChallanForm({ cfg, id }) {
 
   const dropRow = (i) => setRows((prev) => prev.filter((_, ri) => ri !== i));
 
+  async function refreshLineTax(row, change) {
+    if (!billingGrid || row.priceMode === 'PROFIT_SHARING' || !scope.locationReady) return;
+    const input = { ...row, ...change };
+    if (!(Number(input.qty) > 0)) return;
+    const version = scanVersion.current;
+    const query = new URLSearchParams({
+      code: row.barcodeNo, business: scope.business, location: scope.location, finYear: scope.finYear || '',
+      toBusiness: data.toBusinessId, toLocation: data.toLocationId, stockPoint: data.stockPointId,
+      customerId: data.customerId || '', qty: input.qty, discountPct: input.discountPct, strictSource: '1',
+    });
+    try {
+      const response = await fetch('/api/ic-delivery-challan/item-lookup?' + query, { cache: 'no-store' });
+      const result = await response.json();
+      if (version !== scanVersion.current) return;
+      if (!response.ok) throw new Error(result.error || 'Could not refresh GST.');
+      const { gstPct, gstMode, igstPct, cgstPct, sgstPct } = result.item;
+      setRows((previous) => previous.map((line) =>
+        line.barcodeNo === row.barcodeNo && Number(line.qty) === Number(input.qty)
+          && Number(line.discountPct) === Number(input.discountPct)
+          ? { ...line, gstPct, gstMode, igstPct, cgstPct, sgstPct }
+          : line
+      ));
+    } catch (error) {
+      if (version === scanVersion.current) setFlash({ type: 'err', msg: error.message });
+    }
+  }
+
   /* Scan / type an item code, Enter to add.
 
      One call to the challan's own item-lookup, which does everything the
@@ -821,6 +899,10 @@ export default function IcChallanForm({ cfg, id }) {
   const addScanned = useCallback(async (code) => {
     const term = String(code || '').trim();
     if (!term) return;
+    if (billingGrid && (!scope.locationReady || stockPointOptions.loading || !data.toLocationId)) {
+      setFlash({ type: 'err', msg: 'Wait for the source to load and select a destination location.' });
+      return;
+    }
     setFlash(null);
 
     /* Validate required fields before attempting lookup to provide clearer error messages */
@@ -857,6 +939,8 @@ export default function IcChallanForm({ cfg, id }) {
       location: scope.location || '',
       finYear: scope.finYear || '',
       toBusiness: data.toBusinessId || '',
+      toLocation: data.toLocationId || '',
+      ...(billingGrid ? { strictSource: '1' } : {}),
       customerId: data.customerId || '',
       stockPoint: data.stockPointId || '',
     });
@@ -864,11 +948,13 @@ export default function IcChallanForm({ cfg, id }) {
     try {
       /* no-store: this is a stock read, and a cached answer would put the
          previous barcode's figures on the new line */
+      const version = scanVersion.current;
       const r = await fetch(
         (cfg.lookupEndpoint || '/api/ic-delivery-challan/item-lookup') + '?' + qs,
         { cache: 'no-store' }
       );
       const d = await r.json();
+      if (version !== scanVersion.current) return;
 
       /* the lookup states WHY a code was refused - surface it rather than a
          generic "not found" */
@@ -892,16 +978,18 @@ export default function IcChallanForm({ cfg, id }) {
 
       /* the line opens at the FULL quantity the branch holds (the "(MAX)"
          figure), ready to ship everything - type over it to send less */
-      setRows((prev) => [...prev, {
+      const nextRow = {
         ...BLANK_ROW, ...it,
         availableQty: it.maxQty ?? null,
         qty: Number(it.maxQty) > 0 ? Number(it.maxQty) : 1,
-      }]);
+      };
+      rowsRef.current = [...rowsRef.current, nextRow];
+      setRows((prev) => [...prev, nextRow]);
       setScan('');
     } catch {
       setFlash({ type: 'err', msg: 'Item lookup failed' });
     }
-  }, [scope.business, scope.location, scope.finYear, data.toBusinessId, data.customerId, data.stockPointId, cfg.lookupEndpoint, isProfitSharing, activePricing]);
+  }, [scope.business, scope.location, scope.locationReady, scope.finYear, data.toBusinessId, data.toLocationId, data.customerId, data.stockPointId, cfg.lookupEndpoint, isProfitSharing, activePricing, billingGrid, stockPointOptions.loading]);
 
   /* Item-code suggestions.
 
@@ -946,10 +1034,12 @@ export default function IcChallanForm({ cfg, id }) {
 
   /* ------------------------------------------------------------- save ---- */
   async function submit() {
+    if (savingRef.current || (billingGrid && (!scope.locationReady || stockPointOptions.loading))) return;
     if (isProfitSharing && activePricing?.validation && !activePricing.validation.ok) {
       setFlash({ type: 'err', msg: activePricing.validation.error });
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setFlash(null);
     try {
@@ -968,6 +1058,7 @@ export default function IcChallanForm({ cfg, id }) {
           roffDiscount: num(r.roffDiscount),
           finalRate: c.finalRate, beforeTax: c.beforeTax,
           igstPct: num(r.igstPct), cgstPct: num(r.cgstPct), sgstPct: num(r.sgstPct),
+          ...(r.gstMode ? { gstMode: r.gstMode, gstPct: r.gstPct } : {}),
           igstAmount: c.igst, cgstAmount: c.cgst, sgstAmount: c.sgst,
           netAmount: c.netAmount,
           /* the line's free-text Remarks column */
@@ -1042,6 +1133,7 @@ export default function IcChallanForm({ cfg, id }) {
           : cfg.basePath + cfg.slugPath);
       }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -1067,6 +1159,18 @@ export default function IcChallanForm({ cfg, id }) {
       </div>
 
       <div className="card-body">
+        {sourceChange && (
+          <div className="fixed inset-0 z-[90] grid place-items-center bg-black/40 p-4">
+            <section role="alertdialog" aria-modal="true" aria-labelledby="ic-source-title" className="w-full max-w-md rounded-lg bg-white p-5 shadow-xl">
+              <h2 id="ic-source-title" className="text-lg font-semibold">Change Source Location?</h2>
+              <p className="mt-2 text-sm">This Delivery Challan already contains items from the current source location. Changing the company/location will clear the current Delivery Challan items. Do you want to continue?</p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" className="btn" onClick={() => setSourceChange(null)}>Cancel</button>
+                <button type="button" className="btn btn-primary" onClick={() => { sourceChange(); setSourceChange(null); }}>Change &amp; Clear Items</button>
+              </div>
+            </section>
+          </div>
+        )}
         {flash && <div className={'flash ' + (flash.type === 'err' ? 'flash-err' : 'flash-ok')}>{flash.msg}</div>}
 
         {/* ---------------------------------------------------- header --- */}
@@ -1091,7 +1195,7 @@ export default function IcChallanForm({ cfg, id }) {
             <select
               className="f-input"
               value={data.toLocationId || ''}
-              onChange={(e) => set('toLocationId', e.target.value)}
+              onChange={(e) => { if (clearDestinationPricing()) set('toLocationId', e.target.value); }}
               disabled={!data.toBusinessId}
             >
               <option value="">--Select--</option>
@@ -1119,7 +1223,7 @@ export default function IcChallanForm({ cfg, id }) {
                 className="f-input"
                 value={data.customerId || ''}
                 disabled={isEdit && savedSnapshotMeta?.priceMode === 'PROFIT_SHARING'}
-                onChange={(e) => set('customerId', e.target.value)}
+                onChange={(e) => { if (clearDestinationPricing()) set('customerId', e.target.value); }}
               >
                 <option value="">--Auto / Default--</option>
                 {customerOptions.map((c) => (
@@ -1258,6 +1362,7 @@ export default function IcChallanForm({ cfg, id }) {
                   <>
                     <td className="text-center">{i + 1}</td>
                     <td>{r.barcodeNo || ''}</td>
+                    {billingGrid && <><td>{r.itemName}</td><td>{r.hsn}</td><td>{r.uom}</td></>}
                     {/* Always editable. Locking it by uomType / batchType /
                         qtyNum was tried and every variant mis-classified real
                         labels - a PC label can still cover several units, and
@@ -1270,6 +1375,7 @@ export default function IcChallanForm({ cfg, id }) {
                         className={'f-input h-8 w-[86px] ' + (over ? 'border-danger' : '')}
                         value={r.qty ?? ''}
                         onWheel={(e) => e.currentTarget.blur()}
+                        onBlur={(e) => refreshLineTax(r, { qty: e.target.value })}
                         onChange={(e) => {
                           /* a negative quantity on a challan is meaningless -
                              it would flip the line's sign all the way through
@@ -1286,9 +1392,7 @@ export default function IcChallanForm({ cfg, id }) {
                         </div>
                       )}
                     </td>
-                    <td>{r.uom}</td>
-                    <td>{r.hsn}</td>
-                    <td>{r.itemName}</td>
+                    {!billingGrid && <><td>{r.uom}</td><td>{r.hsn}</td><td>{r.itemName}</td></>}
                     {/* The rate the line is priced at - the item's RSP, taken
                         from the barcode row when the Item master has none.
                         Read-only: the price comes from the master data, not
@@ -1296,6 +1400,11 @@ export default function IcChallanForm({ cfg, id }) {
                         the totals, so quantity remains the thing that moves
                         Net Value on this screen. */}
                     <td className="text-center">{money(r.unitRate)}</td>
+                    {billingGrid && <>
+                      <td><input aria-label="Discount percent" type="number" min="0" max="100" step="any" className="f-input h-8 w-20" disabled={r.priceMode === 'PROFIT_SHARING'} value={r.discountPct ?? 0} onBlur={(e) => refreshLineTax(r, { discountPct: e.target.value })} onChange={(e) => setCell(i, 'discountPct', Math.max(0, Math.min(100, num(e.target.value))))} /></td>
+                      <td>{r2(num(r.igstPct) + num(r.cgstPct) + num(r.sgstPct))}%</td>
+                      {[c.beforeTax, c.igst, c.cgst, c.sgst, c.netAmount].map((amount, column) => <td key={column} className="text-right">{money(amount)}</td>)}
+                    </>}
                     {/* REMARKS - anything extra the sender wants to note on this
                         line (user, 14-10-2026). Free text, saved with the line. */}
                     <td>
@@ -1504,7 +1613,16 @@ export default function IcChallanForm({ cfg, id }) {
                   <td className="py-2 pr-3 text-right" />
                 </tr>
 
-                {(totals.cgstTotal > 0 || totals.sgstTotal > 0) && (
+                {billingGrid && (totals.cgstTotal > 0 || totals.sgstTotal > 0) && [
+                  ['CGST', totals.cgstTotal], ['SGST', totals.sgstTotal],
+                ].map(([tax, amount]) => (
+                  <tr key={tax} className="border-b border-line">
+                    <td className="py-2 pr-3 text-right text-cell">{tax}</td>
+                    <td /><td /><td />
+                    <td className="py-2 pr-3 text-right">{money(amount)}</td>
+                  </tr>
+                ))}
+                {!billingGrid && (totals.cgstTotal > 0 || totals.sgstTotal > 0) && (
                   <tr className="border-b border-line">
                     <td className="py-2 pr-3 text-right text-cell" />
                     <td />

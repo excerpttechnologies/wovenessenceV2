@@ -6,14 +6,17 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { computeStoreLine, GST_MODE } from '@/lib/storeSell';
 
 import {
   extractBarcodePricingInputs,
   gstRateAtPrice,
   splitGstByBusinesses,
 } from '@/lib/icProfitSharing';
-import { buildReceiverBarcodeDoc } from '@/lib/icStock';
-import { BARCODE_STATUS } from '@/lib/barcodeLabel';
+import { buildReceiverBarcodeDoc, shipChallanStock } from '@/lib/icStock';
+import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
+import StockMovement from '@/models/StockMovement';
+import { Types } from 'mongoose';
 import {
   computeLine,
   computeTotals,
@@ -25,6 +28,51 @@ import {
 } from '@/lib/masterReportIcDc';
 import { computeProfitShareRate } from '@/lib/profitSharePricing';
 
+it('uses Inter Store split rounding for new standard Inter Company challan lines', () => {
+  for (const mode of Object.values(GST_MODE)) {
+    const row = { qty: 2.75, unitRate: 100.23, discountPct: 7.5, gstPct: 5, gstMode: mode };
+    assert.deepEqual(computeLine(row), computeStoreLine(row, { mode }));
+  }
+});
+
+it('dispatches only source stock and passes the transaction to deductions and ledger writes', async (t) => {
+  const id = () => new Types.ObjectId();
+  const businessId = id();
+  const locationId = id();
+  const stockPointId = id();
+  const challan = { _id: id(), businessId, locationId, stockPointId, toLocationId: id() };
+  const local = { _id: id(), barcodeNo: 'TEST-SOURCE', qtyNum: 2.75, currentBusinessId: businessId, currentLocationId: locationId, currentStockPointId: stockPointId };
+  const foreign = [
+    { ...local, _id: id(), currentBusinessId: id() },
+    { ...local, _id: id(), currentLocationId: id() },
+    { ...local, _id: id(), currentStockPointId: id() },
+  ];
+  const session = {};
+  let deductions = 0;
+  let movements = 0;
+  t.mock.method(BarcodeLabel, 'createIndexes', async () => []);
+  t.mock.method(BarcodeLabel.collection, 'find', () => ({ toArray: async () => [local, ...foreign] }));
+  t.mock.method(BarcodeLabel.collection, 'bulkWrite', async (ops, options) => {
+    deductions += ops.length;
+    assert.equal(options.session, session);
+    assert.equal(String(ops[0].updateOne.filter._id), String(local._id));
+    assert.equal(ops[0].updateOne.update.$inc.qtyNum, -2.5);
+    return { modifiedCount: ops.length };
+  });
+  t.mock.method(StockMovement, 'insertMany', async (docs, options) => {
+    assert.equal(options.session, session);
+    movements += docs.length;
+  });
+  const dispatch = (qty) => shipChallanStock({
+    challan, lines: [{ barcodeNo: local.barcodeNo, qty }], strictSource: true, dbSession: session,
+  });
+  await assert.rejects(dispatch(3));
+  assert.equal(deductions, 0);
+  const [shipped] = await dispatch(2.5);
+  assert.equal(deductions, 1);
+  assert.equal(movements, 1);
+  assert.deepEqual(shipped.stockMoves, [{ barcodeId: String(local._id), qty: 2.5 }]);
+});
 describe('Barcode pricing extraction & GST resolution', () => {
   it('extracts finalNet and offerPrice directly when present', () => {
     const out = extractBarcodePricingInputs({

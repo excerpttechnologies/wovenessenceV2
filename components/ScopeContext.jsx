@@ -231,17 +231,26 @@ export function ScopeProvider({ children }) {
     return () => { cancelled = true; };
   }, [business, user?.defaultLocationId, accessScopeKey]);
 
+  const sourceChangeGuard = useRef(null);
+  const registerSourceChangeGuard = useCallback((guard) => {
+    sourceChangeGuard.current = guard;
+    return () => { if (sourceChangeGuard.current === guard) sourceChangeGuard.current = null; };
+  }, []);
   const setBusiness = useCallback((next) => {
     if (isCompanyLocked) return;
     if (next && businesses.length > 0 && !businesses.some((b) => b.value === next)) return;
-    setBusinessState(next);
-  }, [isCompanyLocked, businesses]);
+    if (next === business) return;
+    if (sourceChangeGuard.current) sourceChangeGuard.current(() => setBusinessState(next));
+    else setBusinessState(next);
+  }, [isCompanyLocked, businesses, business]);
 
   const setLocation = useCallback((next) => {
     if (isLocationLocked) return;
     if (next && locationsFor === business && locations.length > 0 && !locations.some((l) => l.value === next)) return;
-    setLocationState(next);
-  }, [isLocationLocked, locationsFor, business, locations]);
+    if (next === location) return;
+    if (sourceChangeGuard.current) sourceChangeGuard.current(() => setLocationState(next));
+    else setLocationState(next);
+  }, [isLocationLocked, locationsFor, business, locations, location]);
 
   /* Re-read on every business change: permissions are stored per business,
      so the same role can be allowed more in one branch than another. */
@@ -338,7 +347,7 @@ export function ScopeProvider({ children }) {
     businesses, locations, business, location, finYear,
     businessReady, locationReady, permsReady,
     isRestricted, needsAssignment, isLocationLocked, isCompanyLocked,
-    setBusiness, setLocation, setFinYear,
+    setBusiness, setLocation, setFinYear, registerSourceChangeGuard,
     perms, can, canNavbar, canMasterStock, refreshPermissions, refreshScope: fetchMe,
     // appended to every list/save request
     query: () => new URLSearchParams({ business, location, finYear }).toString(),
