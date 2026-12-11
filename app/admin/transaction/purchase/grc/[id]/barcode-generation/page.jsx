@@ -62,6 +62,7 @@ export default function GrcBarcodeGenerationPage() {
           key={id}
           grcId={id}
           initialRows={data.rows}
+          grcLock={data.grcLock || null}
           latestEntryOnly
           initialLatestEntry={data.latestBarcodeEntry}
           supplierMarkup={data.grc.supplierMarkup}

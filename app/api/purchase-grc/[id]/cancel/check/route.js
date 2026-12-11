@@ -4,6 +4,7 @@ import Grc from '@/models/Grc';
 import { screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { requireSession } from '@/lib/session';
 import { checkGrcDependencies } from '@/lib/grcDependencies';
+import { evaluateGrcLock } from '@/lib/grcLock';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 
 /* /api/purchase-grc/<id>/cancel/check - CHECK if GRC can be cancelled
@@ -60,6 +61,16 @@ export async function POST(req, { params }) {
       transfers: transfers.slice(0, 20), // Return up to 20 for display
       code: 'HAS_TRANSFERS',
       canCancel: false
+    }, 422);
+  }
+
+  const lock = await evaluateGrcLock(id, { grc, checkTransfers: false });
+  if (lock.locked) {
+    return json({
+      error: lock.message,
+      code: lock.hasPurchaseInvoice ? 'HAS_PURCHASE_INVOICE' : 'GRC_LOCKED',
+      grcLock: lock,
+      canCancel: false,
     }, 422);
   }
 

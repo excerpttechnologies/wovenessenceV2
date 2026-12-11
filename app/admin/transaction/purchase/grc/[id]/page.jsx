@@ -61,6 +61,7 @@ export default function EditTransactionPurchaseGrcPage() {
   const [saving, setSaving] = useState(false);
   const [invoiceId, setInvoiceId] = useState(null);
   const [invoiceStatus, setInvoiceStatus] = useState('');
+  const [grcLock, setGrcLock] = useState(null);
 
   useEffect(() => {
     if (!id) return;
@@ -79,6 +80,7 @@ export default function EditTransactionPurchaseGrcPage() {
         }
         setRows(result.rows || []);
         setInvoiceId(result.grc.purchaseInvoiceId || null);
+        setGrcLock(result.grcLock || null);
       })
       .catch((error) => setStatus(error.message || 'Failed to load GRC'));
   }, [id]);
@@ -169,11 +171,21 @@ export default function EditTransactionPurchaseGrcPage() {
       if (!response.ok) { setInvoiceStatus(result.error || 'Could not generate invoice'); return; }
       setInvoiceId(result.id);
       setData((current) => ({ ...current, purchaseInvoiceId: result.id }));
+      setGrcLock((prev) => ({
+        ...(prev || {}),
+        locked: true,
+        hasPurchaseInvoice: true,
+        purchaseInvoiceNo: result.purchaseInvoiceNo || prev?.purchaseInvoiceNo || '',
+        reasons: [...new Set([...(prev?.reasons || []), 'PURCHASE_INVOICE'])],
+        message: prev?.message || `This GRC entry is locked because Purchase Invoice ${result.purchaseInvoiceNo || result.id} has been generated.`,
+      }));
       setInvoiceStatus(result.existing ? 'Purchase Invoice already generated' : 'Purchase Invoice generated');
     } catch {
       setInvoiceStatus('Could not generate invoice');
     }
   }
+
+  const isLocked = Boolean(grcLock?.locked);
 
   if (!data.grcNumber && !status) return <div className="p-6 text-sm text-slate-500">Loading...</div>;
 
@@ -181,9 +193,18 @@ export default function EditTransactionPurchaseGrcPage() {
     <div className="mx-auto max-w-full p-4 text-slate-800">
       <div className="card">
         <div className="card-head flex items-center justify-between gap-3">
-          <span className="card-title">Edit Goods Receipt Challan</span>
+          <div className="flex items-center gap-2">
+            <span className="card-title">Edit Goods Receipt Challan</span>
+            {isLocked && (
+              <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                Locked
+              </span>
+            )}
+          </div>
           <div className="flex gap-2">
-            <button type="button" onClick={openBarcode} className="btn btn-primary">Edit Barcode</button>
+            <button type="button" onClick={openBarcode} className="btn btn-primary">
+              {isLocked ? 'View Barcodes' : 'Edit Barcode'}
+            </button>
             {/* Close (21-10-2026): back to the GRC list without saving */}
             <button
               type="button"
@@ -197,21 +218,34 @@ export default function EditTransactionPurchaseGrcPage() {
           </div>
         </div>
         <div className="card-body">
+          {isLocked && (
+            <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              <strong>Locked GRC Entry:</strong> {grcLock.message || 'This GRC is locked because it has already been billed or its stock has moved/sold.'}
+            </div>
+          )}
           {status && <div className="mb-3 text-sm text-slate-600">{status}</div>}
-          <div className="form-grid-4">
-            {fields.map((field) => (
-              <Field
-                key={field.k}
-                f={field}
-                value={data[field.k]}
-                data={data}
-                onChange={set}
-                selectedOption={field.k === 'supplierId' ? supplierOption : undefined}
-              />
-            ))}
-          </div>
-          <button type="button" className="btn btn-primary mx-auto mt-4 flex w-full max-w-[390px] justify-center" onClick={submit} disabled={saving}>
-            {saving ? 'Saving...' : 'Update'}
+          <fieldset disabled={isLocked} className={isLocked ? 'opacity-80' : ''}>
+            <div className="form-grid-4">
+              {fields.map((field) => (
+                <Field
+                  key={field.k}
+                  f={isLocked ? { ...field, readOnly: true, disabled: true } : field}
+                  value={data[field.k]}
+                  data={data}
+                  onChange={set}
+                  selectedOption={field.k === 'supplierId' ? supplierOption : undefined}
+                />
+              ))}
+            </div>
+          </fieldset>
+          <button
+            type="button"
+            className="btn btn-primary mx-auto mt-4 flex w-full max-w-[390px] justify-center disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={submit}
+            disabled={saving || isLocked}
+            title={isLocked ? grcLock.message : undefined}
+          >
+            {saving ? 'Saving...' : isLocked ? 'Locked' : 'Update'}
           </button>
         </div>
       </div>
@@ -242,7 +276,7 @@ export default function EditTransactionPurchaseGrcPage() {
                     : 'No barcode items yet.'}
                 </td></tr>
               )}
-              {rows.map((row) => <tr key={row._id}><td>{cell(row.itemCode)}</td><td>{cell(row.batchUnique)}</td><td>{cell(row.billSlNo)}</td><td>{cell(row.supplierDescription)}</td><td>{cell(row.qty)}</td><td>{cell(row.uom)}</td><td>{cell(row.hsn)}</td><td>{cell(row.purRate)}</td><td>{cell(row.finalNet)}</td><td>{cell(row.gst)}</td><td>{cell(row.retailPrice)}</td><td>{cell(row.offerPrice)}</td><td>{/* the unit's own stored barcodeNo ("9A1163") - never barcodeGenerated */}{cell(row.barcodeNo)}</td>{SHOW_BARCODE_GENERATED && <td>{/* what its label encodes and prints */}{cell(encodedBarcodeValue(row))}</td>}<td><button type="button" className="text-brand-link underline" onClick={openBarcode}>Edit</button></td></tr>)}
+              {rows.map((row) => <tr key={row._id}><td>{cell(row.itemCode)}</td><td>{cell(row.batchUnique)}</td><td>{cell(row.billSlNo)}</td><td>{cell(row.supplierDescription)}</td><td><div>{cell(row.qty)}</div>{(Number(row.soldQty) > 0 || (row.currentStockQty != null && Number(row.currentStockQty) !== Number(row.qty))) && <div className="text-[11px] text-slate-500">Stock: {row.currentStockQty}{Number(row.soldQty) > 0 ? ` · Sold: ${row.soldQty}` : ''}</div>}</td><td>{cell(row.uom)}</td><td>{cell(row.hsn)}</td><td>{cell(row.purRate)}</td><td>{cell(row.finalNet)}</td><td>{cell(row.gst)}</td><td>{cell(row.retailPrice)}</td><td>{cell(row.offerPrice)}</td><td>{/* the unit's own stored barcodeNo ("9A1163") - never barcodeGenerated */}{cell(row.barcodeNo)}</td>{SHOW_BARCODE_GENERATED && <td>{/* what its label encodes and prints */}{cell(encodedBarcodeValue(row))}</td>}<td><button type="button" className="text-brand-link underline" onClick={openBarcode}>{isLocked ? 'View' : 'Edit'}</button></td></tr>)}
             </tbody></table>
           ) : (
             <table className="dt min-w-[900px]">
@@ -299,14 +333,14 @@ export default function EditTransactionPurchaseGrcPage() {
               <tr className="border-b border-line">
                 <td className="border-r border-line py-2 pr-3 text-right text-brand-link">Discount(%)</td>
                 <td className="border-r border-line" />
-                <td className="border-r border-line px-3 py-1"><input className="f-input h-8" type="number" value={data.discountPercent || ''} onChange={(e) => set('discountPercent', e.target.value)} onWheel={(e) => e.currentTarget.blur()} /></td>
+                <td className="border-r border-line px-3 py-1"><input className="f-input h-8 disabled:bg-slate-100" type="number" disabled={isLocked} readOnly={isLocked} value={data.discountPercent || ''} onChange={(e) => set('discountPercent', e.target.value)} onWheel={(e) => e.currentTarget.blur()} /></td>
                 <td className="border-r border-line text-center text-brand-link">-</td>
                 <td className="py-2 pr-3 text-right text-brand-link">{discountAmount.toFixed(2)}</td>
               </tr>
               <tr className="border-b border-line bg-[#f4f5f6]">
                 <td className="border-r border-line py-2 pr-3 text-right text-brand-link">Round Off Discount(Amt)</td>
                 <td className="border-r border-line" />
-                <td className="border-r border-line px-3 py-1"><input className="f-input h-8" type="number" value={data.roundOffDiscount || ''} onChange={(e) => set('roundOffDiscount', e.target.value)} onWheel={(e) => e.currentTarget.blur()} /></td>
+                <td className="border-r border-line px-3 py-1"><input className="f-input h-8 disabled:bg-slate-100" type="number" disabled={isLocked} readOnly={isLocked} value={data.roundOffDiscount || ''} onChange={(e) => set('roundOffDiscount', e.target.value)} onWheel={(e) => e.currentTarget.blur()} /></td>
                 <td className="border-r border-line text-center text-brand-link">-</td>
                 <td className="py-2 pr-3 text-right text-brand-link">{roundOffDiscount.toFixed(2)}</td>
               </tr>
@@ -319,7 +353,7 @@ export default function EditTransactionPurchaseGrcPage() {
               <tr className="border-b border-line bg-[#f4f5f6]">
                 <td className="border-r border-line py-2 pr-3 text-right text-brand-link">Freight charges BEFORE GST (Amt)</td>
                 <td className="border-r border-line" />
-                <td className="border-r border-line px-3 py-1"><input className="f-input h-8 text-center" type="number" value={data.freightAmount || 0} onChange={(e) => set('freightAmount', e.target.value)} onWheel={(e) => e.currentTarget.blur()} /></td>
+                <td className="border-r border-line px-3 py-1"><input className="f-input h-8 text-center disabled:bg-slate-100" type="number" disabled={isLocked} readOnly={isLocked} value={data.freightAmount || 0} onChange={(e) => set('freightAmount', e.target.value)} onWheel={(e) => e.currentTarget.blur()} /></td>
                 <td className="border-r border-line text-center text-brand-link">+</td>
                 <td className="py-2 pr-3 text-right text-brand-link">{freightBeforeGst.toFixed(2)}</td>
               </tr>
@@ -335,9 +369,9 @@ export default function EditTransactionPurchaseGrcPage() {
           </table>
           {invoiceStatus && <div className="px-4 pt-3 text-sm text-cell">{invoiceStatus}</div>}
           <div className="flex flex-wrap justify-end gap-2 px-4 py-3">
-            <button type="button" className="btn bg-[#198754] text-white" onClick={(e) => { e.preventDefault(); generatePurchaseInvoice(); }} disabled={Boolean(invoiceId)}>Generate Purchase Invoice</button>
+            <button type="button" className="btn bg-[#198754] text-white disabled:cursor-not-allowed disabled:opacity-50" onClick={(e) => { e.preventDefault(); generatePurchaseInvoice(); }} disabled={Boolean(invoiceId) || Boolean(grcLock?.isCancelled)}>Generate Purchase Invoice</button>
             <button type="button" className="btn" onClick={() => router.push(`/admin/transaction/purchase/grc/print/${id}`)}>Print GRC</button>
-            <button type="button" className="btn bg-[#10bddd] text-white" onClick={(e) => { e.preventDefault(); submit(); }} disabled={saving}>{saving ? 'Saving...' : 'Submit GRC'}</button>
+            <button type="button" className="btn bg-[#10bddd] text-white disabled:cursor-not-allowed disabled:opacity-50" onClick={(e) => { e.preventDefault(); submit(); }} disabled={saving || isLocked} title={isLocked ? grcLock.message : undefined}>{saving ? 'Saving...' : isLocked ? 'GRC Locked' : 'Submit GRC'}</button>
           </div>
         </div>
       </div>

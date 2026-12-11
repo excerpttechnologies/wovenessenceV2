@@ -62,6 +62,58 @@ const toNum = (input) => ({
   $convert: { input, to: 'double', onError: 0, onNull: 0 },
 });
 const UNIT_QTY = { $cond: [{ $gt: [toNum('$qtyNum'), 0] }, toNum('$qtyNum'), toNum('$qty')] };
+const NET_SOLD_QTY = {
+  $reduce: {
+    input: { $ifNull: ['$sales', []] },
+    initialValue: 0,
+    in: {
+      $add: [
+        '$$value',
+        { $max: [0, { $subtract: [toNum('$$this.qty'), toNum('$$this.returnedQty')] }] },
+      ],
+    },
+  },
+};
+const IS_GRC_ORIGIN = {
+  $and: [
+    { $eq: [{ $ifNull: ['$parentBarcodeId', null] }, null] },
+    { $eq: [{ $ifNull: ['$splitId', null] }, null] },
+  ],
+};
+const PURCHASE_UNIT_QTY = {
+  $cond: [
+    { $not: [IS_GRC_ORIGIN] },
+    0,
+    {
+      $let: {
+        vars: {
+          rec: { $cond: [{ $gt: [toNum('$receivedQtyNum'), 0] }, toNum('$receivedQtyNum'), toNum('$receivedQty')] },
+          sold: NET_SOLD_QTY,
+          splitOut: toNum('$totalSplitQty'),
+          inHand: { $cond: [{ $eq: ['$status', BARCODE_STATUS.SOLD] }, 0, UNIT_QTY] },
+        },
+        in: {
+          $cond: [
+            { $gt: ['$$rec', 0] },
+            '$$rec',
+            {
+              $cond: [
+                {
+                  $or: [
+                    { $gt: [{ $size: { $ifNull: ['$sales', []] } }, 0] },
+                    { $gt: ['$$splitOut', 0] },
+                  ],
+                },
+                { $add: ['$$inHand', '$$sold', '$$splitOut'] },
+                UNIT_QTY,
+              ],
+            },
+          ],
+        },
+      },
+    },
+  ],
+};
 const UNIT_COST = {
   $let: {
     vars: { fn: toNum('$finalNet'), pr: toNum('$purRate') },
@@ -282,9 +334,9 @@ async function barcodeStats(grcIds) {
     {
       $group: {
         _id: '$grcId',
-        barcodeQty: { $sum: UNIT_QTY },
+        barcodeQty: { $sum: PURCHASE_UNIT_QTY },
         voidQty: {
-          $sum: { $cond: [{ $eq: ['$status', BARCODE_STATUS.VOID] }, UNIT_QTY, 0] },
+          $sum: { $cond: [{ $eq: ['$status', BARCODE_STATUS.VOID] }, PURCHASE_UNIT_QTY, 0] },
         },
         closeQty: {
           $sum: { $cond: [{ $eq: ['$status', BARCODE_STATUS.IN_STOCK] }, UNIT_QTY, 0] },

@@ -1060,6 +1060,13 @@ import {
 } from '@/lib/itemMasterValidation';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { commitGrcBarcodeEntry } from '@/lib/grcBarcodeEntry';
+import { evaluateGrcLock } from '@/lib/grcLock';
+import {
+  buildGrcItemSnapshot,
+  hasUnitDownstreamActivity,
+  isGrcOriginUnit,
+  purchasedQtyOfUnit,
+} from '@/lib/grcPurchasedQty';
 
 /* /api/barcode-generation
 
@@ -1272,8 +1279,16 @@ export const POST = handler(async (req) => {
   await dbConnect();
 
   if (grcId && !isValidObjectId(grcId)) return json({ error: 'Invalid grcId', code: 'BAD_INPUT' }, 400);
-  const targetGrc = grcId ? await Grc.findById(grcId).select('businessId locationId').lean() : null;
+  const targetGrc = grcId
+    ? await Grc.findById(grcId).select('businessId locationId grcNumber purchaseInvoiceId accountingStatus').lean()
+    : null;
   if (grcId && !targetGrc) return json({ error: 'GRC not found', code: 'NOT_FOUND' }, 404);
+  if (targetGrc?.purchaseInvoiceId || targetGrc?.accountingStatus === 'reversed') {
+    const preLock = await evaluateGrcLock(grcId, { grc: targetGrc, checkTransfers: false });
+    if (preLock.locked) {
+      return json({ error: preLock.message, code: 'GRC_LOCKED', grcLock: preLock }, 409);
+    }
+  }
   const grcBusiness = String(targetGrc?.businessId || '');
   const grcLocation = String(targetGrc?.locationId || '');
   if ((grcBusiness && selectedBusiness && selectedBusiness !== 'all' && String(selectedBusiness) !== grcBusiness)
@@ -1488,7 +1503,7 @@ export const POST = handler(async (req) => {
             ' is both deleted and kept in this save. Nothing was saved. Reload the page and try again.',
             { status: 409, skipped: clash.map(rowBarcode) });
         }
-        const movedAway = deleting.filter(hasMoved);
+        const movedAway = deleting.filter((u) => hasMoved(u, current));
         if (movedAway.length) {
           throw new InventoryError('BARCODE_LOCKED',
             movedAway.length + ' barcode(s) marked for deletion have already moved (' +
@@ -1565,11 +1580,16 @@ export const POST = handler(async (req) => {
          the business under the same supplier code and GRC number. */
       const takenValues = new Set(current.map((u) => barcodeKey(composedValueOf(u))).filter(Boolean));
       matched.forEach(({ row, unit }) => {
-        const untouched = untouchedRow(unit);
+        const untouched = untouchedRow(unit, current);
         const set = editedFields(
           buildDoc({ ...untouched, ...row }, docScope),
           buildDoc(untouched, docScope),
         );
+        if ('qty' in set || 'qtyNum' in set) {
+          const nextQtyNum = Number(set.qtyNum ?? set.qty ?? unit.qtyNum ?? unit.qty) || 1;
+          set.receivedQty = String(set.qty ?? nextQtyNum);
+          set.receivedQtyNum = nextQtyNum;
+        }
         /* A barcode value carries the Bill Sl No. of the line it was received
            on. When that is corrected the value follows - new BILL SL NO, and
            the same SERIAL_NO when that is free on the new line, otherwise the
@@ -1594,7 +1614,7 @@ export const POST = handler(async (req) => {
           set.serialNo = String(serial || 1);
         }
         if (!Object.keys(set).length) return;
-        if (hasMoved(unit)) locked.push(unit);
+        if (hasMoved(unit, current)) locked.push(unit);
         else updates.push({ unit, set });
       });
 
@@ -1610,6 +1630,12 @@ export const POST = handler(async (req) => {
           locked.map(unitBarcode).slice(0, 8).join(', ') +
           '. Nothing was saved. Undo the changes to those rows, or raise a stock adjustment instead.',
           { status: 409, skipped: locked.map(unitBarcode) });
+      }
+      if (updates.length || fresh.length || deleting.length) {
+        const grcLock = await evaluateGrcLock(grcId, { grc: existing, barcodeRows: current });
+        if (grcLock.locked) {
+          throw new InventoryError('GRC_LOCKED', grcLock.message, { status: 409, grcLock });
+        }
       }
 
       if (deleting.length) {
@@ -1694,11 +1720,20 @@ export const POST = handler(async (req) => {
         });
       }
 
-      /* re-totalled from every row the GRC now holds, not just the ones sent */
+      /* re-totalled from every origin row the GRC holds (using immutable purchased qty) */
       const all = await BarcodeLabel.find({ grcId: String(grcId) }).session(dbSession || null).lean();
+      const originAll = all.filter(isGrcOriginUnit);
+      const grcRowsForTotals = (originAll.length ? originAll : all).map((u) => {
+        const pq = purchasedQtyOfUnit(u, all);
+        return { ...u, qty: String(pq), qtyNum: pq, receivedQty: String(pq), receivedQtyNum: pq };
+      });
       await Grc.findByIdAndUpdate(
         grcId,
-        { ...grcTotals(all), $max: { lastBarcodeSeq: highestSeq(all) } },
+        {
+          ...grcTotals(grcRowsForTotals),
+          grcItems: grcRowsForTotals.map((u) => buildGrcItemSnapshot(u, all)),
+          $max: { lastBarcodeSeq: highestSeq(all) },
+        },
         dbSession ? { session: dbSession } : {}
       );
       await raiseSerialFloors(existing._id, savedFloors, { base: floorsInit, session: dbSession });
@@ -1761,13 +1796,21 @@ export const POST = handler(async (req) => {
 
     /* the barcodes become stock at the receiving location, and the ledger
        gets each unit's opening entry */
+    const createdObjs = created.map((d) => d.toObject());
     await receiveIntoStock({
-      units: created.map((d) => d.toObject()),
+      units: createdObjs,
       businessId: business, locationId: location, stockPointId,
       grc, user: session, session: dbSession,
     });
 
-    await Grc.updateOne({ _id: grc._id }, { $max: { lastBarcodeSeq: highestSeq(created) } }, dbSession ? { session: dbSession } : {});
+    await Grc.updateOne(
+      { _id: grc._id },
+      {
+        $set: { grcItems: createdObjs.map((u) => buildGrcItemSnapshot(u, createdObjs)) },
+        $max: { lastBarcodeSeq: highestSeq(created) },
+      },
+      dbSession ? { session: dbSession } : {}
+    );
     await raiseSerialFloors(grc._id, floors, { base: 0, session: dbSession });
     const entry = await commitGrcBarcodeEntry(grc._id, created, dbSession);
 
@@ -1834,12 +1877,18 @@ export const DELETE = handler(async (req) => {
   if (body?.grcId) {
     /* Read before the delete so the journal can still name the document it
        is reversing (the row is gone by the time the transaction returns). */
-    const grcBefore = await Grc.findById(body.grcId).select('businessId grcNumber').lean();
+    const grcBefore = await Grc.findById(body.grcId).select('businessId grcNumber purchaseInvoiceId accountingStatus').lean();
+    if (grcBefore) {
+      const grcLock = await evaluateGrcLock(body.grcId, { grc: grcBefore });
+      if (grcLock.locked) {
+        return json({ error: grcLock.message, code: 'GRC_LOCKED', grcLock }, 409);
+      }
+    }
 
     const result = await withTransaction(async (dbSession) => {
       const units = await BarcodeLabel.find({ grcId: body.grcId }).session(dbSession || null).lean();
 
-      const moved = units.filter((u) => u.status && u.status !== BARCODE_STATUS.IN_STOCK);
+      const moved = units.filter((u) => hasMoved(u, units));
       if (moved.length) {
         throw new InventoryError('GRC_LOCKED',
           'This GRC cannot be deleted: ' + moved.length + ' of its barcodes have already moved ('
@@ -1874,7 +1923,13 @@ export const DELETE = handler(async (req) => {
       const unit = await BarcodeLabel.findById(body.id).session(dbSession || null).lean();
       if (!unit) return json({ ok: true });
 
-      if (unit.status && unit.status !== BARCODE_STATUS.IN_STOCK) {
+      if (unit.grcId && isValidObjectId(unit.grcId)) {
+        const grcLock = await evaluateGrcLock(unit.grcId, { checkTransfers: true });
+        if (grcLock.locked) {
+          throw new InventoryError('GRC_LOCKED', grcLock.message, { status: 409, grcLock });
+        }
+      }
+      if (hasMoved(unit)) {
         throw new InventoryError('BARCODE_LOCKED',
           'Barcode ' + (unit.barcodeNo || unit.barcodeGenerated) + ' has already moved (' + unit.status + ') and cannot be deleted.',
           { status: 409 });
@@ -1888,7 +1943,19 @@ export const DELETE = handler(async (req) => {
       /* the GRC it came off is re-totalled from the rows it still holds */
       if (unit.grcId && isValidObjectId(unit.grcId)) {
         const rest = await BarcodeLabel.find({ grcId: unit.grcId }).session(dbSession || null).lean();
-        await Grc.findByIdAndUpdate(unit.grcId, grcTotals(rest), dbSession ? { session: dbSession } : {});
+        const restOrigins = rest.filter(isGrcOriginUnit);
+        const restForTotals = (restOrigins.length ? restOrigins : rest).map((u) => {
+          const pq = purchasedQtyOfUnit(u, rest);
+          return { ...u, qty: String(pq), qtyNum: pq, receivedQty: String(pq), receivedQtyNum: pq };
+        });
+        await Grc.findByIdAndUpdate(
+          unit.grcId,
+          {
+            ...grcTotals(restForTotals),
+            grcItems: restForTotals.map((u) => buildGrcItemSnapshot(u, rest)),
+          },
+          dbSession ? { session: dbSession } : {}
+        );
       }
       return { ok: true, grcId: unit.grcId ? String(unit.grcId) : null };
     });
@@ -2180,6 +2247,8 @@ function buildDoc(r, { business, location, finYear, grcId, supplierId, grcNo, ba
     uomType,
     batchType,
     qtyNum: Number(r.qty) || 1,
+    receivedQty: String(r.qty ?? ''),
+    receivedQtyNum: Number(r.qty) || 1,
     batchNo: batchType === 'batch' ? String(r.batchNo || barcodeNo) : '',
     status: BARCODE_STATUS.IN_STOCK,
     currentLocationId: isValidObjectId(location) ? location : null,
@@ -2192,9 +2261,11 @@ function buildDoc(r, { business, location, finYear, grcId, supplierId, grcNo, ba
 }
 
 /* A stored unit as the screen holds it when it loads the GRC, with its price
-   in the form the POST handler normalises every submitted row to. */
-function untouchedRow(unit) {
-  const row = toGridRow(unit);
+   in the form the POST handler normalises every submitted row to, and its
+   purchased quantity (never live post-sale qty). */
+function untouchedRow(unit, allGrcRows = []) {
+  const purchased = purchasedQtyOfUnit(unit, allGrcRows);
+  const row = toGridRow({ ...unit, qty: String(purchased), qtyNum: purchased });
   const field = row.purRate ? 'purRate' : 'purchaseRate';
   row[field] = normalisePurchasePrice(row[field]);
   return row;
@@ -2235,14 +2306,10 @@ function savedRowOf(u) {
 /* The stored fields the stock reports add the ledger up by. */
 const LEDGER_FIELDS = ['itemCode', 'qtyNum'];
 
-/* A unit that has left the shelf it was received onto: sold, in transit,
-   returned or written off - or received at another branch, which leaves it
-   IN_STOCK but no longer here. */
-function hasMoved(unit) {
-  if (unit.status && unit.status !== BARCODE_STATUS.IN_STOCK) return true;
-  const at = String(unit.currentLocationId || '');
-  const from = String(unit.locationId || '');
-  return Boolean(at && from && at !== from);
+/* A unit that has left the shelf it was received onto: sold (full or partial),
+   in transit, returned, split/merged, or received at another branch. */
+function hasMoved(unit, allGrcRows = []) {
+  return hasUnitDownstreamActivity(unit, allGrcRows);
 }
 
 /* The GRC header's money, from barcode rows - stored (finalNet / purRate) or

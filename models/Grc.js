@@ -90,6 +90,9 @@ const GrcSchema = new mongoose.Schema(
 
       /* line items are free-form per document type */
       items: { type: mongoose.Schema.Types.Mixed, default: [] },
+      /* GRC's own immutable item lines stored in the grc collection separately
+         from live BarcodeLabel stock (which changes on POS sales/transfers). */
+      grcItems: { type: mongoose.Schema.Types.Mixed, default: [] },
       voucherRows: { type: mongoose.Schema.Types.Mixed, default: [] },
    },
    { timestamps: true }

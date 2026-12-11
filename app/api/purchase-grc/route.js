@@ -1,10 +1,12 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import Grc from '@/models/Grc';
+import PurchaseInvoice from '@/models/PurchaseInvoice';
 import Delivery from '@/models/Delivery';
 import { BarcodeLabel } from '@/lib/barcodeLabel';
 import { Supplier } from '@/lib/contacts';
 import { grcMoney, headerGstIsAmount } from '@/lib/grcMoney';
+import { isGrcOriginUnit, purchasedQtyOfUnit } from '@/lib/grcPurchasedQty';
 import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { validate, escapeRegex } from '@/lib/validate';
@@ -42,6 +44,34 @@ const FIELDS = (FORM.cards || []).flatMap((c) => {
 const json = (d, s = 200) => Response.json(d, { status: s });
 const PER_PAGE = 10;
 
+const invoiceScope = (doc) => ({
+  businessId: doc.businessId ?? null,
+  locationId: doc.locationId ?? null,
+  finYear: doc.finYear || '',
+});
+const invoiceScopeKey = (doc) => JSON.stringify(Object.values(invoiceScope(doc)));
+
+async function invoiceSearchClauses(filter, rx) {
+  const { businessId, locationId, finYear } = filter;
+  const invoices = await PurchaseInvoice.find({
+    ...(businessId ? { businessId } : {}),
+    ...(locationId ? { locationId } : {}),
+    ...(finYear ? { finYear } : {}),
+    purchaseInvoiceNo: rx,
+  }).select('businessId locationId finYear').lean();
+  const groups = new Map();
+  for (const invoice of invoices) {
+    const key = invoiceScopeKey(invoice);
+    if (!groups.has(key)) groups.set(key, {
+      ...invoiceScope(invoice),
+      finYear: invoice.finYear || { $in: ['', null] },
+      purchaseInvoiceId: { $in: [] },
+    });
+    groups.get(key).purchaseInvoiceId.$in.push(invoice._id);
+  }
+  return [...groups.values()];
+}
+
 /* Column-header sort on the money columns (19-10-2026): the same
    resolution the list response runs (grcMoney), over the filtered set. */
 const grcMoneySort = (pick) => ({
@@ -51,11 +81,12 @@ const grcMoneySort = (pick) => ({
     const byGrc = new Map();
     if (need.length) {
       const labelRows = await BarcodeLabel.find({ grcId: { $in: need } })
-        .select('grcId gst qty qtyNum finalNet purRate').lean();
-      labelRows.forEach((row) => {
+        .select('grcId gst qty qtyNum receivedQty receivedQtyNum sales totalSplitQty status parentBarcodeId splitId finalNet purRate').lean();
+      labelRows.filter(isGrcOriginUnit).forEach((row) => {
         const key = String(row.grcId);
+        const pq = purchasedQtyOfUnit(row, labelRows);
         if (!byGrc.has(key)) byGrc.set(key, []);
-        byGrc.get(key).push(row);
+        byGrc.get(key).push({ ...row, qty: String(pq), qtyNum: pq });
       });
     }
     return byGrc;
@@ -165,7 +196,7 @@ export async function GET(req) {
   const search = (sp.get('search') || '').trim();
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
-    filter.$or = [{ grcNumber: rx }];
+    filter.$or = [{ grcNumber: rx }, ...await invoiceSearchClauses(filter, rx)];
   }
 
   const total = await Grc.countDocuments(filter);
@@ -189,7 +220,15 @@ export async function GET(req) {
     .limit(perPage)
     .lean();
 
-  const labels = await resolveRefLabels(rows);
+  const invoiceIds = [...new Set(rows.map((r) => String(r.purchaseInvoiceId || '')).filter(isValidObjectId))];
+  const [labels, invoices] = await Promise.all([
+    resolveRefLabels(rows),
+    invoiceIds.length
+      ? PurchaseInvoice.find({ _id: { $in: invoiceIds } })
+        .select('purchaseInvoiceNo businessId locationId finYear').lean()
+      : [],
+  ]);
+  const invoicesById = new Map(invoices.map((invoice) => [String(invoice._id), invoice]));
 
   /* ---- the money the list shows: TAXABLE + GST = NET AMOUNT -------------
 
@@ -210,11 +249,12 @@ export async function GET(req) {
   const rowsByGrc = new Map();
   if (needRows.length) {
     const labelRows = await BarcodeLabel.find({ grcId: { $in: needRows } })
-      .select('grcId gst qty qtyNum finalNet purRate').lean();
-    labelRows.forEach((row) => {
+      .select('grcId gst qty qtyNum receivedQty receivedQtyNum sales totalSplitQty status parentBarcodeId splitId finalNet purRate').lean();
+    labelRows.filter(isGrcOriginUnit).forEach((row) => {
       const key = String(row.grcId);
+      const pq = purchasedQtyOfUnit(row, labelRows);
       if (!rowsByGrc.has(key)) rowsByGrc.set(key, []);
-      rowsByGrc.get(key).push(row);
+      rowsByGrc.get(key).push({ ...row, qty: String(pq), qtyNum: pq });
     });
   }
 
@@ -234,6 +274,7 @@ export async function GET(req) {
 
   const pricedRows = rows.map((r) => {
     const money = grcMoney(r, rowsByGrc.get(String(r._id)));
+    const invoice = invoicesById.get(String(r.purchaseInvoiceId));
     const scopeKey = `${r.businessId}:${r.locationId}:${r.finYear}`;
     const latest = latestByScope.get(scopeKey);
     const isLatest = latest ? String(latest._id) === String(r._id) : false;
@@ -242,6 +283,9 @@ export async function GET(req) {
       ...r,
       _id: String(r._id),
       supplierName: labels[String(r.supplierId)] || '',
+      purchaseInvoiceNo: invoice && invoiceScopeKey(invoice) === invoiceScopeKey(r)
+        ? String(invoice.purchaseInvoiceNo || '').trim()
+        : '',
       /* all three from the same resolution, so the columns add up */
       taxable: money.taxable,
       netAmount: money.netAmount,

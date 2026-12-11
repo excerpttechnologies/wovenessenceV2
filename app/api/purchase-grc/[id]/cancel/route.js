@@ -5,6 +5,7 @@ import { screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPer
 import { requireSession } from '@/lib/session';
 import { reverseGrcPosting } from '@/lib/accounting/posting';
 import { checkGrcDependencies } from '@/lib/grcDependencies';
+import { evaluateGrcLock } from '@/lib/grcLock';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 
 /* /api/purchase-grc/<id>/cancel - CANCEL a non-latest GRC */
@@ -76,6 +77,15 @@ export async function POST(req, { params }) {
       details: transferList + (transfers.length > 5 ? ` and ${transfers.length - 5} more` : ''),
       transfers: transfers.slice(0, 10),
       code: 'HAS_TRANSFERS'
+    }, 422);
+  }
+
+  const lock = await evaluateGrcLock(id, { grc, checkTransfers: false });
+  if (lock.locked) {
+    return json({
+      error: lock.message,
+      code: 'GRC_LOCKED',
+      grcLock: lock,
     }, 422);
   }
 

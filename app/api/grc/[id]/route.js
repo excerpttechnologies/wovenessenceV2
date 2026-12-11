@@ -56,6 +56,8 @@ import { priceSetupFieldDefs, buildSupplierPriceSetup } from '@/lib/supplierPric
 import { screenDenial, screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { assertDocumentLocationAccess, resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { readGrcBarcodeEntry } from '@/lib/grcBarcodeEntry';
+import { evaluateGrcLock } from '@/lib/grcLock';
+import { resolveGrcDisplayRows } from '@/lib/grcPurchasedQty';
 
 const json = (data, status = 200) => Response.json(data, { status });
 
@@ -109,7 +111,7 @@ export async function GET(req, { params }) {
     }
   }
 
-  const [rows, supplier, delivery, latestBarcodeEntry] = await Promise.all([
+  const [rawRows, supplier, delivery, latestBarcodeEntry] = await Promise.all([
     /* _id breaks ties: one Submit inserts its rows within the same few
        milliseconds, and MongoDB does not keep equal createdAt values in any
        particular order - the grid and the label sheet came back shuffled */
@@ -138,9 +140,12 @@ export async function GET(req, { params }) {
 
   const hasLrCopy = Array.isArray(grc.lrCopy) ? grc.lrCopy.length > 0 : Boolean(grc.lrCopy);
   const lrCopy = hasLrCopy ? grc.lrCopy : (delivery?.document || []);
+  const grcLock = await evaluateGrcLock(id, { grc, barcodeRows: rawRows });
+  const rows = resolveGrcDisplayRows(grc, rawRows);
 
   return json({
     ...(includeLatestBarcodeEntry ? { latestBarcodeEntry } : {}),
+    grcLock,
     grc: {
       ...grc,
       _id: String(grc._id),
@@ -194,12 +199,14 @@ export async function DELETE(_req, { params }) {
 
   /* Roles & Permissions (17-10-2026): GRC -> Delete (a missing GRC still
      answers ok, exactly as before) */
-  const existing = isValidObjectId(id) ? await Grc.findById(id).select('businessId locationId').lean() : null;
+  const existing = isValidObjectId(id) ? await Grc.findById(id).select('businessId locationId grcNumber purchaseInvoiceId accountingStatus').lean() : null;
   if (existing) {
     const locDenied = await assertDocumentLocationAccess(session, existing);
     if (locDenied) return locDenied;
     const denied = await screenDenial({ session, screen: SCREENS.GRC, label: 'GRC', action: PERM.DELETE, businessId: existing.businessId });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
+    const lock = await evaluateGrcLock(id, { grc: existing });
+    if (lock.locked) return json({ error: lock.message, code: 'GRC_LOCKED', grcLock: lock }, 409);
   }
 
   await Promise.all([
@@ -218,12 +225,14 @@ export async function PUT(req, { params }) {
   const body = await req.json();
   /* Roles & Permissions (17-10-2026): GRC -> Update */
   {
-    const existing = isValidObjectId(id) ? await Grc.findById(id).select('businessId locationId').lean() : null;
+    const existing = isValidObjectId(id) ? await Grc.findById(id).select('businessId locationId grcNumber purchaseInvoiceId accountingStatus').lean() : null;
     if (existing) {
       const locDenied = await assertDocumentLocationAccess(session, existing);
       if (locDenied) return locDenied;
       const denied = await screenDenial({ session, screen: SCREENS.GRC, label: 'GRC', action: PERM.UPDATE, businessId: existing.businessId });
       if (denied) return json({ error: denied.message, code: denied.code }, 403);
+      const lock = await evaluateGrcLock(id, { grc: existing });
+      if (lock.locked) return json({ error: lock.message, code: 'GRC_LOCKED', grcLock: lock }, 409);
     }
   }
   /* Header fields, plus the Voucher Section columns marked `header: true`

@@ -13,6 +13,8 @@ import { itemPriceErrors } from '@/lib/purchasePrice';
 import { trySyncGrcPosting, reverseGrcPosting } from '@/lib/accounting/posting';
 import { checkGrcDependencies, isLatestGrc } from '@/lib/grcDependencies';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { evaluateGrcLock } from '@/lib/grcLock';
+import { buildGrcItemSnapshot, isGrcOriginUnit, resolveGrcDisplayRows } from '@/lib/grcPurchasedQty';
 
 /* header fields AND the totals rows - the totals card holds real stored
    numbers (taxable value, round off, net value, the editable discounts).
@@ -83,6 +85,9 @@ export async function PUT(req, { params }) {
   const no = await grcDenied(session, id, [PERM.UPDATE]);
   if (no) return no;
 
+  const lock = await evaluateGrcLock(id);
+  if (lock.locked) return json({ error: lock.message, code: 'GRC_LOCKED', grcLock: lock }, 409);
+
   const { errors, doc, ok } = validate(FIELDS, body.data || {});
   if (!ok) return json({ errors }, 422);
 
@@ -124,11 +129,15 @@ export async function POST(req, { params }) {
   /* Generate Purchase Invoice - an action on the GRC: its Update */
   const no = await grcDenied(session, id, [PERM.UPDATE]);
   if (no) return no;
+
+  const lock = await evaluateGrcLock(id);
+  if (lock.locked) return json({ error: lock.message, code: 'GRC_LOCKED', grcLock: lock }, 409);
   const grc = await Grc.findById(id);
   if (!grc) return json({ error: 'GRC not found' }, 404);
   if (grc.purchaseInvoiceId) return json({ ok: true, id: String(grc.purchaseInvoiceId), existing: true });
 
-  const rows = await BarcodeLabel.find({ grcId: id }).sort({ createdAt: 1 }).lean();
+  const rawRows = await BarcodeLabel.find({ grcId: id }).sort({ createdAt: 1, _id: 1 }).lean();
+  const rows = resolveGrcDisplayRows(grc, rawRows);
   const items = rows.map((row, index) => ({
     itemCode: row.itemCode || '', itemName: row.supplierDescription || '',
     billSlNo: row.billSlNo || index + 1, hsn: row.hsn || '', qty: Number(row.qty) || 0,
@@ -152,6 +161,10 @@ export async function POST(req, { params }) {
     netPurchaseAmt: taxableValue + igstTotal, totalPayable: taxableValue + igstTotal, items,
   });
   grc.purchaseInvoiceId = invoice._id;
+  if ((!Array.isArray(grc.grcItems) || grc.grcItems.length === 0) && rawRows.length > 0) {
+    const origins = rawRows.filter(isGrcOriginUnit);
+    grc.grcItems = (origins.length ? origins : rawRows).map((u) => buildGrcItemSnapshot(u, rawRows));
+  }
   await grc.save();
 
   /* Billing the GRC is the point its value is final, so its journal is
@@ -205,6 +218,15 @@ export async function DELETE(req, { params }) {
       transfers: transfers.slice(0, 10),
       code: 'HAS_TRANSFERS'
     }, 422);
+  }
+
+  const lock = await evaluateGrcLock(id, { grc, checkTransfers: false });
+  if (lock.locked) {
+    return json({
+      error: lock.message,
+      code: lock.hasPurchaseInvoice ? 'HAS_PURCHASE_INVOICE' : 'GRC_LOCKED',
+      grcLock: lock,
+    }, 409);
   }
 
   /* Deleting a receipt takes its value out of the books by REVERSING the

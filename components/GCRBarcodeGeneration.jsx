@@ -8350,8 +8350,9 @@ export function PrintLabelPicker({ rows, open, onClose, autoPrint = false, title
 
 export default function GCRBarcodeGeneration({
   grcId = null, initialRows = NO_ROWS, supplierMarkup = {}, supplierPriceSetup = null, grcHeader = {}, onSaved = null,
-  latestEntryOnly = false, initialLatestEntry = null,
+  latestEntryOnly = false, initialLatestEntry = null, grcLock = null,
 }) {
+  const isGrcLocked = Boolean(grcLock?.locked);
   const router = useRouter();
   const scope = useScope();
 
@@ -8420,8 +8421,13 @@ export default function GCRBarcodeGeneration({
     /* toGridRow (lib/barcodeRowSync.js) is shared with the save route, which
        uses it to tell a row the operator edited from one left untouched. Each
        row keeps its database _id - that is how the save finds it again. */
-    setRows(initialRows.map(toGridRow));
-  }, [initialRows]);
+    setRows(initialRows.map((row, index) => {
+      const mapped = toGridRow(row, index);
+      return isGrcLocked
+        ? { ...mapped, grcLocked: grcLock?.message || 'This GRC entry is locked.' }
+        : mapped;
+    }));
+  }, [initialRows, isGrcLocked, grcLock?.message]);
 
   /* GST% FOR SAVED ROWS THAT CARRY NONE.
 
@@ -8821,6 +8827,11 @@ export default function GCRBarcodeGeneration({
   }
 
   async function saveRows(rowsToSave = validRows, printAfterSave = false, { printIds = null } = {}) {
+    if (isGrcLocked) {
+      setShowSaveConfirm(false);
+      setSaveError(grcLock?.message || 'This GRC entry is locked and cannot be modified.');
+      return false;
+    }
     /* one save at a time - see savingRef */
     if (savingRef.current) return false;
     savingRef.current = true;
@@ -9375,7 +9386,14 @@ export default function GCRBarcodeGeneration({
         ) : <div className="text-sm text-gray-500">Barcode labels are ready after submit</div>}
       </div>
 
-      <AddItemModal
+      {isGrcLocked && (
+        <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          <strong>Locked GRC Entry:</strong> {grcLock?.message || 'This GRC is locked because a Purchase Invoice has been generated or its stock has moved/sold. You can still view and print labels.'}
+        </div>
+      )}
+
+      {!isGrcLocked && (
+        <AddItemModal
         open={showAddItem}
         barcodeFormat={barcodeFormat}
         /* scopes the Old Barcode lookup to the selected company, so a code
@@ -9418,6 +9436,7 @@ export default function GCRBarcodeGeneration({
           return saveRows(nextRows, false);
         }}
       />
+      )}
 
       <div className="mt-4 rounded-lg border border-gray-300 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-gray-300 px-4 py-3">
@@ -9432,7 +9451,7 @@ export default function GCRBarcodeGeneration({
           </div>
           <div className="flex items-center gap-2 text-sm font-medium text-gray-700">
             <input ref={importInputRef} type="file" accept=".xlsx,.xls,.csv,.html" onChange={importRowsFromExcel} className="hidden" />
-            <button type="button" onClick={() => importInputRef.current?.click()} className="flex items-center gap-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-50" title="Import edited Excel template">
+            <button type="button" onClick={() => importInputRef.current?.click()} disabled={isGrcLocked} className="flex items-center gap-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50" title={isGrcLocked ? (grcLock?.message || 'GRC is locked') : 'Import edited Excel template'}>
               <Icon name="file" size={14} /> Import Excel
             </button>
             <button type="button" onClick={exportRowsToExcel} disabled={validRows.length === 0} className="flex items-center gap-1 rounded border border-gray-300 bg-white px-2 py-1 text-xs text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50" title="Export all item fields to Excel">
@@ -9442,7 +9461,7 @@ export default function GCRBarcodeGeneration({
               <Icon name="file" size={14} /> {fullExporting ? "Building..." : "Full Data Export"}
             </button>
             <span className="rounded border border-gray-300 bg-gray-50 px-2 py-1">Pc(s) {totals.pcs}</span>
-            {validRows.some((r) => r._importStatus === 'CHANGED') && (
+            {!isGrcLocked && validRows.some((r) => r._importStatus === 'CHANGED') && (
               <button
                 type="button"
                 onClick={() => {
@@ -9458,7 +9477,7 @@ export default function GCRBarcodeGeneration({
                 {saving ? "Saving..." : `Generate For Changes (${validRows.filter((r) => r._importStatus === 'CHANGED').length})`}
               </button>
             )}
-            <button type="button" onClick={() => setShowSaveConfirm(true)} disabled={saving} className="flex items-center gap-1 rounded bg-green-600 px-3 py-1 text-xs font-semibold text-white shadow hover:bg-green-700 disabled:opacity-60">Submit</button>
+            <button type="button" onClick={() => setShowSaveConfirm(true)} disabled={saving || isGrcLocked} title={isGrcLocked ? (grcLock?.message || 'GRC is locked') : undefined} className="flex items-center gap-1 rounded bg-green-600 px-3 py-1 text-xs font-semibold text-white shadow hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50">{isGrcLocked ? 'Locked' : 'Submit'}</button>
           </div>
         </div>
 
