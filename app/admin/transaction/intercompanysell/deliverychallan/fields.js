@@ -289,17 +289,9 @@ export const FIELDS = [
   { k: 'toBusinessId', label: 'Business', type: 'ref', ref: 'business', req: true },
   { k: 'toLocationId', label: 'Location Name', type: 'ref', ref: 'companylocations', req: true },
   { k: 'customerId', label: 'Customer', type: 'ref', ref: 'customer', hidden: true },
-  { k: 'customerWaybill', label: 'Customer Waybill', type: 'file' },
   { k: 'customerGstn', label: 'Customer GSTN', type: 'text', readOnly: true },
-
   { k: 'dcDate', label: 'DC Date', type: 'date', req: true, def: 'today' },
-
-  { k: 'customerAddress', label: 'Customer Address', type: 'text', readOnly: true },
-  { k: 'salesPersonId', label: 'Sales Person', type: 'ref', ref: 'salesperson' },
-  { k: 'salesTerm', label: 'Sales Term', type: 'ref', ref: 'sales/master/term' },
-  { k: 'agentId', label: 'Agent', type: 'ref', ref: 'agent' },
   { k: 'stockPointId', label: 'Stock Point', type: 'ref', ref: 'stockpoint', req: true },
-  { k: 'logisticId', label: 'Logistic Details', type: 'ref', ref: 'logistic' },
   { k: 'remarks', label: 'Remarks', type: 'text' },
 ];
 

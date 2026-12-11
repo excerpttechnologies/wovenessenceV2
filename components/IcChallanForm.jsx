@@ -522,9 +522,7 @@ import Icon from './Icon';
 import Field from './Field';
 import MultiSelect from './MultiSelect';
 import { useScope } from './ScopeContext';
-import { useOptions, refreshOptions } from './useOptions';
-import ModalForm from './ModalForm';
-import { FIELDS as LOGISTICS_FIELDS } from '@/app/admin/logistic/fields';
+import { useOptions } from './useOptions';
 import ProductImage from './ProductImage';
 import {
   FIELDS as DC_FIELDS, GRID_COLS, INFO, BLANK_ROW,
@@ -606,6 +604,7 @@ export default function IcChallanForm({ cfg, id }) {
   const isIcDc = cfg.endpoint === '/api/ic-delivery-challan';
   const manualDestination = Boolean(cfg.manualDestination);
   const sameBusiness = manualDestination && Boolean(data.toBusinessId) && data.toBusinessId === scope.business;
+  const needsDestinationGstn = !isEdit || !data.customerGstn;
 
   const [scan, setScan] = useState('');
   /* type-ahead over the codes this branch actually holds - fed by
@@ -625,7 +624,6 @@ export default function IcChallanForm({ cfg, id }) {
   const [errors, setErrors] = useState({});
   const [flash, setFlash] = useState(null);
   const [saving, setSaving] = useState(false);
-  const [showLogistics, setShowLogistics] = useState(false);
   const savingRef = useRef(false);
   const [sourceChange, setSourceChange] = useState(null);
   const scanVersion = useRef(0);
@@ -666,7 +664,7 @@ export default function IcChallanForm({ cfg, id }) {
   }
 
   useEffect(() => {
-    if (!billingGrid || !data.toBusinessId || !data.toLocationId) return;
+    if (!isIcDc || !needsDestinationGstn || !data.toBusinessId || !data.toLocationId) return;
     const { toBusinessId, toLocationId } = data;
     const abort = new AbortController();
     Promise.all([
@@ -675,15 +673,15 @@ export default function IcChallanForm({ cfg, id }) {
     ]).then(([site, business]) => {
       if (abort.signal.aborted) return;
       if (String(site.doc?.businessId || '') !== toBusinessId) throw new Error('Could not load the selected destination location.');
-      setData((current) => current.toBusinessId !== toBusinessId || current.toLocationId !== toLocationId ? current : ({
+      setData((current) => current.toBusinessId !== toBusinessId || current.toLocationId !== toLocationId
+        || (isEdit && current.customerGstn) ? current : ({
         ...current, customerGstn: site.doc.gstin || business.doc?.gstin || '',
-        customerAddress: ['addressLine1', 'addressLine2', 'city', 'state', 'zipCode'].map((key) => site.doc?.[key] || business.doc?.[key]).filter(Boolean).join(', '),
       }));
     }).catch(() => {
       if (!abort.signal.aborted) setErrors((e) => ({ ...e, customerGstn: 'Could not load the selected destination location.' }));
     });
     return () => abort.abort();
-  }, [billingGrid, data.toBusinessId, data.toLocationId]);
+  }, [isIcDc, isEdit, needsDestinationGstn, data.toBusinessId, data.toLocationId]);
 
   /* ------------------------------------------------- destination business
 
@@ -774,13 +772,16 @@ export default function IcChallanForm({ cfg, id }) {
       setCustomerPricing(null);
       setCustomerOptions([]);
     }
-    setData((d) => ({ ...d, toBusinessId: v, toLocationId: '', customerId: '', customerGstn: '', customerAddress: '' }));
+    setData((d) => ({
+      ...d, toBusinessId: v, toLocationId: '', customerId: '', customerGstn: '',
+      ...(!isIcDc ? { customerAddress: '' } : {}),
+    }));
     setErrors((e) => ({ ...e, toBusinessId: undefined, toLocationId: undefined, customerGstn: undefined }));
     if (!v) {
       setCustomerPricing(null);
       return;
     }
-    if (billingGrid) return;
+    if (isIcDc) return;
     try {
       const r = await fetch('/api/business/' + v);
       const { doc } = await r.json();
@@ -1169,6 +1170,7 @@ export default function IcChallanForm({ cfg, id }) {
     <div className="card">
       <div className="card-head">
         <span className="card-title">{cfg.addTitle}</span>
+        {isIcDc && isEdit && docNo && <span className="text-sm text-inkmuted">{docNoLabel} {docNo}</span>}
         <span className="flex-1" />
         {/* Close (21-10-2026): back to the screen's list without saving */}
         <button
@@ -1227,7 +1229,7 @@ export default function IcChallanForm({ cfg, id }) {
                 if (!clearDestinationPricing()) return;
                 const toLocationId = e.target.value;
                 set('toLocationId', toLocationId);
-                if (billingGrid) setData((d) => ({ ...d, customerGstn: '', customerAddress: '' }));
+                if (isIcDc) setData((d) => ({ ...d, customerGstn: '' }));
                 setErrors((e) => ({ ...e, customerGstn: undefined }));
               }}
               disabled={!data.toBusinessId}
@@ -1239,7 +1241,7 @@ export default function IcChallanForm({ cfg, id }) {
           </div>
 
           {/* issued by the server on save, so it only exists on the edit screen */}
-          {isEdit && (
+          {isEdit && !isIcDc && (
             <div>
               <label className="f-label">{docNoLabel}<span className="f-req">*</span></label>
               <input className="f-input bg-[#eff2f7] text-inkmuted" value={docNo} readOnly />
@@ -1247,43 +1249,31 @@ export default function IcChallanForm({ cfg, id }) {
           )}
 
           {rest.map((f) => (
-            <div key={f.k}>
+            <div key={f.k} className={isIcDc && f.k === 'remarks' ? 'xl:col-span-3' : undefined}>
               <Field f={f} value={data[f.k]} error={errors[f.k]} onChange={set} />
-              {isIcDc && f.k === 'logisticId' && (
-                <button type="button" className="btn mt-1" onClick={() => setShowLogistics(true)}>+ Add New</button>
-              )}
             </div>
           ))}
-          {showLogistics && <ModalForm
-            cfg={{ title: 'Logistics', addTitle: 'Add Logistic', endpoint: '/api/logistic', scope: ['business', 'location'], fields: LOGISTICS_FIELDS, modalWide: true }}
-            slug="logistic" onClose={() => setShowLogistics(false)}
-            onSaved={({ id }) => {
-              if (id) set('logisticId', id);
-              refreshOptions('logistic');
-              setShowLogistics(false);
-            }}
-          />}
-
-          {isIcDc && customerOptions.length > 0 && (
-            <div>
-              <label className="f-label">Customer (Price Setup)</label>
-              <select
-                className="f-input"
-                value={data.customerId || ''}
-                disabled={isEdit && savedSnapshotMeta?.priceMode === 'PROFIT_SHARING'}
-                onChange={(e) => { if (clearDestinationPricing()) set('customerId', e.target.value); }}
-              >
-                <option value="">--Auto / Default--</option>
-                {customerOptions.map((c) => (
-                  <option key={c._id} value={c._id}>
-                    {c.name}{c.priceList ? ` (${c.priceList})` : ''}
-                  </option>
-                ))}
-              </select>
-              {errors.customerId && <div className="f-err">{errors.customerId}</div>}
-            </div>
-          )}
         </div>
+
+        {isIcDc && customerOptions.length > 0 && (
+          <div className="mt-3 max-w-md">
+            <label className="f-label">Customer (Price Setup)</label>
+            <select
+              className="f-input"
+              value={data.customerId || ''}
+              disabled={isEdit && savedSnapshotMeta?.priceMode === 'PROFIT_SHARING'}
+              onChange={(e) => { if (clearDestinationPricing()) set('customerId', e.target.value); }}
+            >
+              <option value="">--Auto / Default--</option>
+              {customerOptions.map((c) => (
+                <option key={c._id} value={c._id}>
+                  {c.name}{c.priceList ? ` (${c.priceList})` : ''}
+                </option>
+              ))}
+            </select>
+            {errors.customerId && <div className="f-err">{errors.customerId}</div>}
+          </div>
+        )}
 
         {/* Read-only Customer Pricing Information when ON Profit Sharing */}
         {isIcDc && isProfitSharing && activePricing && (

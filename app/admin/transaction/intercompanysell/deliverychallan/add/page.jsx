@@ -18,6 +18,7 @@ export default function AddIcDeliveryChallanPage() {
         docType: 'Inter Company Delivery Challan',
         showInfo: true,
         billingGrid: true,
+        manualDestination: true,
         /* Submit lands on the print preview; Print is pressed there */
         afterSaveHref: (savedId) =>
           '/admin/transaction/intercompanysell/deliverychallan/print/' + savedId,

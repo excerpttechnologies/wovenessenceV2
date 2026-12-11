@@ -26,9 +26,11 @@ it('uses the receiving customer price list and rejects unavailable configured ra
 import { buildReceiverBarcodeDoc, shipChallanStock } from '@/lib/icStock';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { challanSourceFilter } from '@/lib/icBarcodeLookup';
+import { validate } from '@/lib/validate';
 import StockMovement from '@/models/StockMovement';
 import { Types } from 'mongoose';
 import {
+  FIELDS,
   computeLine,
   computeTotals,
 } from '@/app/admin/transaction/intercompanysell/deliverychallan/fields';
@@ -38,6 +40,23 @@ import {
   computeIcDcReportTotals,
 } from '@/lib/masterReportIcDc';
 import { computeProfitShareRate } from '@/lib/profitSharePricing';
+
+it('validates the cleaned challan header without overwriting historical fields on edit', () => {
+  const history = {
+    customerWaybill: ['/uploads/waybill.pdf'], customerAddress: 'Saved address',
+    salesPersonId: 'sales-person', agentId: 'agent', salesTerm: 'After Tax', logisticId: 'logistic',
+  };
+  const header = {
+    toBusinessId: 'destination', toLocationId: 'destination-store', customerGstn: '29ABCDE1234F1Z5',
+    dcDate: '2026-12-11', stockPointId: 'source-point', remarks: 'Updated remarks',
+  };
+  const create = validate(FIELDS, header);
+  const edit = validate(FIELDS, { ...history, ...header });
+  assert.equal(create.ok, true);
+  assert.deepEqual(edit, create);
+  assert.equal(edit.doc.remarks, header.remarks);
+  for (const field of Object.keys(history)) assert.equal(Object.hasOwn(edit.doc, field), false);
+});
 
 it('uses Inter Store split rounding for new standard Inter Company challan lines', () => {
   for (const mode of Object.values(GST_MODE)) {
