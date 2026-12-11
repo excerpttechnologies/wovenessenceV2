@@ -66,7 +66,29 @@ const SHARED = {
   scope: ['business', 'location', 'finYear'],
   addTitle: 'Inter Company Delivery Challan',
   /* view + edit + print, matching the deployed row actions */
-  actionIcons: ['view', 'edit', 'print'],
+  actionIcons: (r) => (
+    r.receivedAt || r.icSalesInvoiceId || r.deletedAt
+      ? ['view', 'print']
+      : ['view', 'edit', 'delete', 'print']
+  ),
+  actionTitles: {
+    edit: 'Edit Delivery Challan',
+    delete: 'Delete Delivery Challan',
+  },
+  deleteDialog: {
+    title: 'Delete Delivery Challan',
+    confirmLabel: 'Confirm Delete',
+    successMessage: 'Delivery Challan deleted successfully',
+    message: (r) => {
+      const items = Array.isArray(r.items) ? r.items.length : 0;
+      const labels = r._labels || {};
+      const sourceBusiness = labels[String(r.businessId)] || '-';
+      const sourceLocation = labels[String(r.locationId)] || '-';
+      const destinationBusiness = labels[String(r.toBusinessId)] || '-';
+      const destinationLocation = labels[String(r.toLocationId)] || '-';
+      return `Are you sure you want to delete this Delivery Challan? Associated eligible stock movements will be reversed.\n\nDC Number: ${r.dcNo || '-'}\nDC Date: ${r.dcDate ? new Date(r.dcDate).toISOString().slice(0, 10) : '-'}\nSource: ${sourceBusiness} / ${sourceLocation}\nDestination: ${destinationBusiness} / ${destinationLocation}\nTotal Items: ${items}\nTotal Quantity: ${Number(r.totalQty) || 0}\nCurrent Status: ${r.receivedAt ? 'Received' : 'Pending'}`;
+    },
+  },
   nowrapHead: true,
   /* the print icon opens the challan's own print page - see
      components/IcChallanPrintView.jsx for why it cannot print the list */

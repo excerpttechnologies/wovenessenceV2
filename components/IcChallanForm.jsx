@@ -1033,9 +1033,14 @@ export default function IcChallanForm({ cfg, id }) {
          Submit ends on the page they print from. The id comes back from a
          create; an edit already has it. */
       const savedId = d.id || id;
-      router.push(cfg.afterSaveHref && savedId
-        ? cfg.afterSaveHref(savedId)
-        : cfg.basePath + cfg.slugPath);
+      if (isEdit) {
+        window.alert('Delivery Challan updated successfully.');
+        router.push(cfg.basePath + cfg.slugPath);
+      } else {
+        router.push(cfg.afterSaveHref && savedId
+          ? cfg.afterSaveHref(savedId)
+          : cfg.basePath + cfg.slugPath);
+      }
     } finally {
       setSaving(false);
     }
@@ -1546,7 +1551,7 @@ export default function IcChallanForm({ cfg, id }) {
           onClick={submit}
           disabled={saving}
         >
-          {saving ? <span className="spin" /> : <Icon name="save" size={14} />} Submit
+          {saving ? <span className="spin" /> : <Icon name="save" size={14} />} {isEdit ? 'Update' : 'Submit'}
         </button>
       </div>
 

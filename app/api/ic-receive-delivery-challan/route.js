@@ -140,6 +140,7 @@ export async function GET(req) {
 
   if (view === 'incoming') {
     filter.receivedAt = sp.get('received') === 'yes' ? { $ne: null } : { $eq: null };
+    filter.deletedAt = null;
     if (scope.locationFilter) {
       filter.toLocationId = scope.locationFilter;
     } else if (location && isValidObjectId(location)) {
@@ -223,9 +224,10 @@ async function handlePost(req) {
   if (!scope.ok) return scopeErrorResponse(scope);
 
   const challan = await IcDeliveryChallan.findById(id)
-    .select('businessId locationId toBusinessId toLocationId finYear receivedAt dcNo items returns returnRequests')
+    .select('businessId locationId toBusinessId toLocationId finYear receivedAt deletedAt dcNo items returns returnRequests')
     .lean();
   if (!challan) return json({ error: 'Challan not found.' }, 404);
+  if (challan.deletedAt) return json({ error: 'This Delivery Challan has been deleted or cancelled.' }, 409);
 
   const locDenied = await assertDocumentLocationAccess(session, challan, {
     locationKeys: ['locationId', 'toLocationId'],

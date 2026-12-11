@@ -10,6 +10,7 @@ import { FIELDS, computeTotals } from '@/app/admin/transaction/intercompanysell/
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { ProfitSharePricingError } from '@/lib/profitSharePricing';
 import { prepareIcChallanLines } from '@/lib/icProfitSharing';
+import { adjustChallanStock, restoreChallanStock, IcStockError } from '@/lib/icStock';
 
 /* /api/ic-delivery-challan/<id> - read one, update, delete. */
 
@@ -45,6 +46,7 @@ export async function GET(req, { params }) {
 
   const doc = await IcDeliveryChallan.findById(id).lean();
   if (!doc) return json({ doc: null }, 404);
+  if (doc.deletedAt) return json({ doc: null, error: 'This Delivery Challan is deleted or cancelled.' }, 404);
 
   const locDenied = await assertDocumentLocationAccess(session, doc, {
     locationKeys: ['locationId', 'toLocationId'],
@@ -73,7 +75,7 @@ export async function PUT(req, { params }) {
      the invoice's own lines were copied from these. Release it by deleting
      the invoice, then edit. */
   const existing = await IcDeliveryChallan.findById(id)
-    .select('icSalesInvoiceId businessId locationId toBusinessId customerId customerName contactTypeName priceList profitSharingPercent priceMode items')
+    .select('dcNo dcDate totalQty editHistory icSalesInvoiceId receivedAt deletedAt returns returnRequests businessId locationId finYear toBusinessId toLocationId customerId customerName contactTypeName priceList profitSharingPercent priceMode items')
     .lean();
   if (!existing) return json({ error: 'Not found' }, 404);
 
@@ -85,9 +87,26 @@ export async function PUT(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  if (existing.deletedAt) {
+    return json({ error: 'This Delivery Challan is already deleted or cancelled.' }, 409);
+  }
+
   if (existing.icSalesInvoiceId) {
     return json(
-      { error: 'This challan is already on an inter company sales invoice and cannot be edited.' },
+      { error: 'This Delivery Challan cannot be edited or deleted because it is linked to a Consignment Receive or Sales Invoice record.' },
+      409
+    );
+  }
+  if (existing.receivedAt) {
+    return json(
+      { error: 'This Delivery Challan cannot be edited or deleted because it is linked to a Consignment Receive or Sales Invoice record.' },
+      409
+    );
+  }
+  if ((Array.isArray(existing.returns) && existing.returns.length)
+    || (Array.isArray(existing.returnRequests) && existing.returnRequests.some((r) => r?.status === 'approved' || r?.status === 'pending'))) {
+    return json(
+      { error: 'This Delivery Challan cannot be edited or deleted because it is linked to a Consignment Receive or Sales Invoice record.' },
       409
     );
   }
@@ -117,10 +136,35 @@ export async function PUT(req, { params }) {
   /* never overwrite the document number on edit */
   delete doc.dcNo;
 
+  let adjustedItems;
+  try {
+    adjustedItems = await adjustChallanStock({
+      challan: existing,
+      updatedItems: preparedItems,
+      user: session,
+    });
+  } catch (err) {
+    if (err instanceof IcStockError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+
+  doc.items = adjustedItems;
+  doc.editHistory = [
+    ...(Array.isArray(existing.editHistory) ? existing.editHistory : []),
+    {
+      editedAt: new Date(),
+      editedBy: session?.name || session?.email || '',
+      previousItems: existing.items || [],
+      updatedItems: adjustedItems,
+      previousQty: Number(existing.totalQty) || 0,
+      updatedQty: Number(doc.totalQty) || 0,
+    },
+  ];
+
   const updated = await IcDeliveryChallan.findByIdAndUpdate(id, doc, { new: true, runValidators: true });
   if (!updated) return json({ error: 'Not found' }, 404);
 
-  return json({ ok: true, id });
+  return json({ ok: true, id, message: 'Delivery Challan updated successfully.' });
 }
 
 export async function DELETE(req, { params }) {
@@ -131,7 +175,7 @@ export async function DELETE(req, { params }) {
   await dbConnect();
 
   const existing = await IcDeliveryChallan.findById(id)
-    .select('icSalesInvoiceId businessId locationId toBusinessId customerId customerName contactTypeName priceList profitSharingPercent priceMode items')
+    .select('dcNo dcDate icSalesInvoiceId receivedAt deletedAt returns returnRequests businessId locationId finYear toBusinessId toLocationId customerId customerName contactTypeName priceList profitSharingPercent priceMode items totalQty')
     .lean();
   if (!existing) return json({ ok: true });
 
@@ -145,11 +189,56 @@ export async function DELETE(req, { params }) {
 
   if (existing.icSalesInvoiceId) {
     return json(
-      { error: 'This challan is on an inter company sales invoice. Delete the invoice first.' },
+      { error: 'This Delivery Challan cannot be edited or deleted because it is linked to a Consignment Receive or Sales Invoice record.' },
       409
     );
   }
+  if (existing.receivedAt
+    || (Array.isArray(existing.returns) && existing.returns.length)
+    || (Array.isArray(existing.returnRequests) && existing.returnRequests.some((r) => r?.status === 'approved' || r?.status === 'pending'))) {
+    return json(
+      { error: 'This Delivery Challan cannot be edited or deleted because it is linked to a Consignment Receive or Sales Invoice record.' },
+      409
+    );
+  }
+  if (existing.deletedAt) {
+    return json({ ok: true, message: 'Delivery Challan deleted successfully' });
+  }
 
-  await IcDeliveryChallan.findByIdAndDelete(id);
-  return json({ ok: true });
+  let reason = '';
+  try {
+    const body = await req.json();
+    reason = String(body?.reason || '').trim();
+  } catch {
+    reason = '';
+  }
+  const cancelled = await IcDeliveryChallan.findOneAndUpdate(
+    {
+      _id: id,
+      deletedAt: null,
+      $or: [{ receivedAt: null }, { receivedAt: { $exists: false } }],
+      icSalesInvoiceId: null,
+    },
+    {
+      $set: {
+        deletedAt: new Date(),
+        deletedBy: session?.name || session?.email || '',
+        deleteReason: reason,
+      },
+    },
+    { new: true }
+  ).lean();
+  if (!cancelled) return json({ ok: true, message: 'Delivery Challan deleted successfully' });
+
+  try {
+    await restoreChallanStock({ challan: cancelled, user: session });
+  } catch (err) {
+    await IcDeliveryChallan.findByIdAndUpdate(id, {
+      $set: { deletedAt: null, deletedBy: '', deleteReason: '' },
+    });
+    if (err instanceof IcStockError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+
+  return json({ ok: true, message: 'Delivery Challan deleted successfully' });
 }

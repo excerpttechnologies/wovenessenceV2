@@ -3305,7 +3305,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
         ? idOrRow
         : (state.rows || []).find((r) => String(r._id) === String(idOrRow)) || { _id: idOrRow };
     setDeleteError("");
-    setPendingDelete(row);
+    setPendingDelete({ ...row, _labels: state.labels || {} });
   }
 
   async function confirmDelete() {
@@ -3324,6 +3324,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
         return;
       }
       setPendingDelete(null);
+      if (cfg.deleteDialog?.successMessage) window.alert(cfg.deleteDialog.successMessage);
       load();
     } catch (e) {
       setDeleteError(e.message || "Could not reach the server.");
@@ -3736,7 +3737,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
                                   <button
                                     key={a}
                                     className="act-btn act-amber"
-                                    title="Edit"
+                                    title={cfg.actionTitles?.edit || "Edit"}
                                     onClick={() => {
                                       if (cfg.formMode === "modal") {
                                         setEditRow(row);
@@ -3772,7 +3773,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
                                 <button
                                   key={a}
                                   className="act-btn act-red"
-                                  title="Delete"
+                                  title={cfg.actionTitles?.delete || "Delete"}
                                   onClick={() => remove(row._id)}
                                 >
                                   <Icon name="trash" size={12} />
@@ -3952,6 +3953,15 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
       <ConfirmDialog
         open={Boolean(pendingDelete)}
         recordName={pendingDelete ? rowLabel(pendingDelete) : ""}
+        title={cfg.deleteDialog?.title || "Delete this record?"}
+        message={
+          pendingDelete
+            ? (typeof cfg.deleteDialog?.message === "function"
+              ? cfg.deleteDialog.message(pendingDelete)
+              : cfg.deleteDialog?.message)
+            : undefined
+        }
+        confirmLabel={cfg.deleteDialog?.confirmLabel || "Delete"}
         busy={deleting}
         error={deleteError}
         onCancel={() => { setPendingDelete(null); setDeleteError(""); }}

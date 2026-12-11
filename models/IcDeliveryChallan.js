@@ -92,6 +92,14 @@ const IcDeliveryChallanSchema = new mongoose.Schema(
        "unconverted" filter reads the same way. */
     icSalesInvoiceId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
 
+    /* Edit/cancel audit and soft-cancellation. Posted DC stock movements stay
+       append-only; delete/cancel is reversible history rather than a blind
+       document deletion. */
+    editHistory: { type: mongoose.Schema.Types.Mixed, default: [] },
+    deletedAt: { type: Date, default: null, index: true },
+    deletedBy: { type: String, default: '' },
+    deleteReason: { type: String, default: '' },
+
     /* line items are free-form per document type */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
   },
