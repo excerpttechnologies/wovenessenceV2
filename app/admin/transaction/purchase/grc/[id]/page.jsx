@@ -185,7 +185,25 @@ export default function EditTransactionPurchaseGrcPage() {
     }
   }
 
-  const isLocked = Boolean(grcLock?.locked);
+  /* Partial lock (12-2026): stock that already sold/transferred/moved locks
+     only the stock-sensitive controls (Stock Point, and the barcode rows
+     themselves on the barcode screen). A Purchase Invoice or a cancelled GRC
+     is a finalized financial document, so those stay fully locked. */
+  const HARD_LOCK_REASONS = new Set(['PURCHASE_INVOICE', 'CANCELLED']);
+  const lockReasons = grcLock?.reasons || [];
+  const isHardLocked = Boolean(grcLock?.locked) && lockReasons.some((reason) => HARD_LOCK_REASONS.has(reason));
+  const isPartiallyLocked = Boolean(grcLock?.locked) && !isHardLocked;
+  const isLocked = isHardLocked;
+
+  const partialLockMessage = (() => {
+    if (!isPartiallyLocked) return '';
+    const used = [];
+    if (grcLock.hasSales) used.push(grcLock.soldQty > 0 ? `${grcLock.soldQty} QTY sold` : 'sold stock');
+    if (grcLock.hasTransfers) used.push('stock transferred');
+    else if (grcLock.hasMovedUnits && !grcLock.hasSales) used.push('stock moved/split/returned');
+    const what = used.length ? used.join(' and ') : 'some stock';
+    return `PARTIAL EDIT RESTRICTION: ${what} from this GRC has already been used. Stock-affecting fields for that quantity are protected. Other GRC information remains editable.`;
+  })();
 
   if (!data.grcNumber && !status) return <div className="p-6 text-sm text-slate-500">Loading...</div>;
 
@@ -198,6 +216,11 @@ export default function EditTransactionPurchaseGrcPage() {
             {isLocked && (
               <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
                 Locked
+              </span>
+            )}
+            {isPartiallyLocked && (
+              <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                Partial
               </span>
             )}
           </div>
@@ -223,13 +246,22 @@ export default function EditTransactionPurchaseGrcPage() {
               <strong>Locked GRC Entry:</strong> {grcLock.message || 'This GRC is locked because it has already been billed or its stock has moved/sold.'}
             </div>
           )}
+          {isPartiallyLocked && (
+            <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              {partialLockMessage}
+            </div>
+          )}
           {status && <div className="mb-3 text-sm text-slate-600">{status}</div>}
           <fieldset disabled={isLocked} className={isLocked ? 'opacity-80' : ''}>
             <div className="form-grid-4">
               {fields.map((field) => (
                 <Field
                   key={field.k}
-                  f={isLocked ? { ...field, readOnly: true, disabled: true } : field}
+                  f={isLocked
+                    ? { ...field, readOnly: true, disabled: true }
+                    : isPartiallyLocked && field.k === 'stockPointId'
+                      ? { ...field, readOnly: true, disabled: true }
+                      : field}
                   value={data[field.k]}
                   data={data}
                   onChange={set}
