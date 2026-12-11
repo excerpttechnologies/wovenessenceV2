@@ -1292,11 +1292,17 @@ export default function IcChallanForm({ cfg, id }) {
           </div>
         )}
 
+        {billingGrid && (
+          <p className="mt-4 border-t border-line pt-3 text-sm text-inkmuted">
+            <span className="text-danger">*</span> Required fields
+          </p>
+        )}
+        <section aria-label="Challan items" className={billingGrid ? 'mt-5 rounded-lg border border-line bg-white p-4' : undefined}>
         {/* ------------------------------------------------------ info --- */}
         {cfg.showInfo !== false && (
-          <div className="info-box mt-4">
-            <div className="mb-1.5 flex items-center gap-1.5 font-bold underline">
-              <Icon name="eye" size={14} /> Info
+          <div className={billingGrid ? 'info-box rounded-lg' : 'info-box mt-4'}>
+            <div className="mb-1.5 flex items-center gap-1.5 font-bold">
+              <Icon name="eye" size={14} /> {billingGrid ? 'Guidelines & Rules' : 'Info'}
             </div>
             <ol className="list-decimal pl-5">
               {(cfg.info || INFO).map((t, i) => <li key={i} dangerouslySetInnerHTML={{ __html: t }} />)}
@@ -1305,16 +1311,18 @@ export default function IcChallanForm({ cfg, id }) {
         )}
 
         {/* ------------------------------------------------------ scan --- */}
-        <div className="kbd-hint">
-          {/* <Icon name="eye" size={13} /> Shortcut: Press <span className="kbd">Enter</span> /
-          <span className="kbd">F9</span> / <span className="kbd">Tab</span>
-          to add item &amp; and <b>box must be in focus</b>. */}
-        </div>
+        {billingGrid && (
+          <div className="kbd-hint flex-wrap">
+            Press <kbd className="kbd">Enter</kbd> / <kbd className="kbd">F9</kbd> / <kbd className="kbd">Tab</kbd>
+            to add an item while the Item Code field is focused.
+          </div>
+        )}
         <div className="relative mb-3 max-w-[760px]">
           <div className="flex">
             <input
               className="f-input rounded-r-none"
               placeholder={billingGrid ? 'Enter Item Code' : 'Enter barcode number'}
+              aria-label={billingGrid ? 'Item Code' : 'Barcode number'}
               value={scan}
               autoComplete="off"
               onChange={(e) => { setScan(e.target.value); setShowHints(true); }}
@@ -1329,7 +1337,7 @@ export default function IcChallanForm({ cfg, id }) {
                 }
               }}
             />
-            <button type="button" className="btn btn-dark rounded-l-none" onClick={() => addScanned(scan)}>
+            <button type="button" aria-label="Add item" className={'btn btn-dark rounded-l-none' + (billingGrid ? ' w-24' : '')} onClick={() => addScanned(scan)}>
               <Icon name="search" size={14} />
             </button>
           </div>
@@ -1545,6 +1553,8 @@ export default function IcChallanForm({ cfg, id }) {
             </tbody>
           </table>
         </div>
+
+        </section>
 
         {/* Per-line Profit Sharing Calculation Breakdown (read-only) */}
         {isIcDc && isProfitSharing && rows.some((r) => r.priceMode === 'PROFIT_SHARING') && (
