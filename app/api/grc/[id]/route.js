@@ -228,10 +228,8 @@ export async function PUT(req, { params }) {
      longer rejects the whole update - this endpoint only writes header
      fields, none of which touch quantities or barcode rows. A Purchase
      Invoice or a cancelled (reversed) GRC is a finalized financial document
-     and stays fully locked; for the rest, only the stock-sensitive Stock
-     Point is protected below. */
+     and stays fully locked; for the rest, all header fields are editable. */
   const HARD_LOCK_REASONS = new Set(['PURCHASE_INVOICE', 'CANCELLED']);
-  let stockLocked = false;
   {
     const existing = isValidObjectId(id) ? await Grc.findById(id).select('businessId locationId grcNumber purchaseInvoiceId accountingStatus').lean() : null;
     if (existing) {
@@ -243,7 +241,6 @@ export async function PUT(req, { params }) {
       if (lock.locked && (lock.reasons || []).some((reason) => HARD_LOCK_REASONS.has(reason))) {
         return json({ error: lock.message, code: 'GRC_LOCKED', grcLock: lock }, 409);
       }
-      stockLocked = Boolean(lock.locked);
     }
   }
   /* Header fields, plus the Voucher Section columns marked `header: true`
@@ -267,20 +264,7 @@ export async function PUT(req, { params }) {
      one document. The whole amount goes on the first row and the rest are
      zeroed, which keeps sum(voucherRows.roundOff) === header roundOff, the
      invariant the Add screen's own submit() maintains. */
-  const current = await Grc.findById(id).select('voucherRows stockPointId').lean();
-
-  /* Stock Point is the one header field that decides where the received
-     stock sits. Once any of it has moved downstream, repointing it would
-     make the ledger history claim the stock came from somewhere it never
-     did - reject only that change, everything else still saves. */
-  if (stockLocked && doc.stockPointId != null
-    && String(doc.stockPointId || '') !== String(current?.stockPointId || '')) {
-    return json({
-      error: 'Stock Point cannot be changed on a GRC whose stock has already been sold or moved.',
-      code: 'STOCK_POINT_LOCKED',
-    }, 422);
-  }
-
+  const current = await Grc.findById(id).select('voucherRows').lean();
   if (Array.isArray(current?.voucherRows) && current.voucherRows.length) {
     doc.voucherRows = current.voucherRows.map((row, index) => ({
       ...row,

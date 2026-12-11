@@ -185,10 +185,10 @@ export default function EditTransactionPurchaseGrcPage() {
     }
   }
 
-  /* Partial lock (12-2026): stock that already sold/transferred/moved locks
-     only the stock-sensitive controls (Stock Point, and the barcode rows
-     themselves on the barcode screen). A Purchase Invoice or a cancelled GRC
-     is a finalized financial document, so those stay fully locked. */
+  /* Partial lock (12-2026): stock that already sold/transferred/moved is
+     protected at the barcode row level (barcode-generation screen), not
+     on the header form. A Purchase Invoice or a cancelled GRC is a
+     finalized financial document, so those stay fully locked. */
   const HARD_LOCK_REASONS = new Set(['PURCHASE_INVOICE', 'CANCELLED']);
   const lockReasons = grcLock?.reasons || [];
   const isHardLocked = Boolean(grcLock?.locked) && lockReasons.some((reason) => HARD_LOCK_REASONS.has(reason));
@@ -257,11 +257,7 @@ export default function EditTransactionPurchaseGrcPage() {
               {fields.map((field) => (
                 <Field
                   key={field.k}
-                  f={isLocked
-                    ? { ...field, readOnly: true, disabled: true }
-                    : isPartiallyLocked && field.k === 'stockPointId'
-                      ? { ...field, readOnly: true, disabled: true }
-                      : field}
+                  f={isLocked ? { ...field, readOnly: true, disabled: true } : field}
                   value={data[field.k]}
                   data={data}
                   onChange={set}
