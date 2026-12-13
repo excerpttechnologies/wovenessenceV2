@@ -1,5 +1,6 @@
 'use client';
 import ListView from '@/components/ListView';
+import StoreTradeDocument from '@/components/StoreTradeDocument';
 
 /* Inter Store Sell > Sales Invoice - list.
 
@@ -18,6 +19,7 @@ const CONFIG = {
   sortable: true,
   nowrapHead: true,
   actionIcons: ['view', 'print'],
+  viewModalRender: (row, _labels, close) => <StoreTradeDocument kind="invoice" id={row._id} onClose={close} />,
   printHref: (r) => '/admin/transaction/interstoresell/salesinvoice/print/' + r._id,
   summaryCards: [
     { k: 'count', label: 'Total Invoices' },

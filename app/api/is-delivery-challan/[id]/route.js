@@ -1,3 +1,4 @@
+import { storeDisplayLines, storeDocumentParties } from '@/lib/storeDocumentView';
 import { resolveLineGst } from '@/lib/storeGst';
 import StoreInvoiceDraft from '@/models/StoreInvoiceDraft';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
@@ -38,12 +39,28 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  if (new URL(req.url).searchParams.get('invoicePreview') === '1' && doc.postingStage === 'invoice') {
+  const query = new URL(req.url).searchParams;
+  if (query.get('invoicePreview') === '1') {
     const sourceDenied = await assertDocumentLocationAccess(session, doc, { locationKeys: ['locationId'] });
     if (sourceDenied) return sourceDenied;
-    if (['cancelled', 'invoiced'].includes(doc.status)) return json({ error: 'This DC is no longer eligible.' }, 409);
-    doc.draft = await StoreInvoiceDraft.findById(String(session.id) + '/' + String(doc._id)).lean();
-    doc.items = await Promise.all(doc.items.map(async line => ({ ...line, gstPct: (await resolveLineGst({ businessId: doc.businessId, documentMode: doc.gstMode, line: { ...line, qty: line.qty - (line.billedQty || 0) } })).gstPct })));
+    if (doc.status === 'cancelled' || doc.status === 'invoiced' || (doc.postingStage !== 'invoice' && !doc.receivedAt)) {
+      return json({ error: 'This DC is no longer eligible.' }, 409);
+    }
+    doc.items = await storeDisplayLines(doc);
+    if (doc.postingStage === 'invoice') {
+      doc.draft = await StoreInvoiceDraft.findById(String(session.id) + '/' + String(doc._id)).lean();
+      doc.items = await Promise.all(doc.items.map(async line => ({
+        ...line,
+        gstPct: (await resolveLineGst({
+          businessId: doc.businessId, documentMode: doc.gstMode,
+          line: { ...line, qty: line.qty - (line.billedQty || 0) },
+        })).gstPct,
+      })));
+    }
+  }
+  if (query.get('documentView') === '1') {
+    const [items, parties] = await Promise.all([storeDisplayLines(doc, { challan: true }), storeDocumentParties(doc, { challan: true })]);
+    return json({ doc: { ...doc, items }, parties });
   }
   return json({ doc: { ...doc, _id: String(doc._id) } });
 }

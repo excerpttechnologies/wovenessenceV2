@@ -9,6 +9,7 @@ import StoreDebitNote from '@/models/StoreDebitNote';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
 import { withTransaction } from '@/lib/inventory';
 import { reverseStoreInvoiceLine } from '@/lib/storeStock';
+import { storeDisplayLines, storeDocumentParties, storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
 import { r2 } from '@/lib/storeSell';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 
@@ -43,6 +44,13 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  if (new URL(req.url).searchParams.get('documentView') === '1') {
+    const [items, parties, acknowledgement] = await Promise.all([
+      storeDisplayLines(doc), storeDocumentParties(doc), storeInvoiceAcknowledgement(doc.einvoice),
+    ]);
+    const { einvoice, ...invoice } = doc;
+    return json({ doc: { ...invoice, items }, parties, acknowledgement });
+  }
   return json({ doc: { ...doc, _id: String(doc._id) } });
 }
 

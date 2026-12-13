@@ -1,0 +1,44 @@
+.sheet {
+  color: #111827;
+  background: white;
+  font-size: 13px;
+}
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 24px;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.table th, .table td {
+  border: 1px solid #b9c0cb;
+  padding: 6px 7px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.table th { background: #f0f3f8; font-weight: 700; }
+.table .number { text-align: right; }
+.table td.number { white-space: nowrap; }
+.scrollTable {
+  overflow-x: auto;
+}
+.printCopy { display: none; }
+@media (max-width: 620px) {
+  .details { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+  .printCopy .sheet { font-size: 10px; color: black; }
+  .printCopy .table { table-layout: auto; font-size: 10px; }
+  .printCopy .table th, .printCopy .table td {
+    border-color: #606060;
+    padding: 3px 4px;
+  }
+  .printCopy .table td.number { white-space: normal; }
+  .printCopy .table thead { display: table-header-group; }
+  .printCopy .table tr { break-inside: avoid; }
+  .printCopy .scrollTable { overflow: visible; break-inside: auto; }
+  .printCopy .details { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); break-inside: avoid; }
+}

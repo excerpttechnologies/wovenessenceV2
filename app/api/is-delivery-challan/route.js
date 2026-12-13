@@ -10,6 +10,7 @@ import CompanyLocation from '@/models/CompanyLocation';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { gstModeForLocations } from '@/lib/storeGst';
+import { gstSlabLabel, storeLineMetadata } from '@/lib/storeDocumentView';
 import { applyStoreTotals, GST_MODE } from '@/lib/storeSell';
 import { destinationStores, isDestinationStore, businessOfLocation } from '@/lib/storeLocations';
 import { listStoreDocs } from '@/lib/storeDocList';
@@ -37,7 +38,10 @@ export async function GET(req) {
         $or: [{ postingStage: 'invoice' }, { receivedAt: { $ne: null } }] };
       if (query.get('finYear')) filter.finYear = query.get('finYear');
       const rows = await StoreDeliveryChallan.find(filter).sort({ dcDate: -1, _id: -1 }).lean();
-      return json({ rows: rows.filter(r => r.items.some(l => l.qty > (l.billedQty || 0))) });
+      const source = await CompanyLocation.findById(scope.locationId).select('name').lean();
+      return json({ rows: rows
+        .filter(row => (row.items || []).some(line => line.qty > (line.billedQty || 0)))
+        .map(row => ({ ...row, sourceLocationName: source?.name || '' })) });
     }
     return json(await destinationStores(scope.businessId, { excludeLocationId: scope.locationId }));
   }
@@ -145,7 +149,7 @@ export async function POST(req) {
 
     const rows = await BarcodeLabel.find({
       ...sourceFilter, $or: [{ barcodeNo }, { barcodeGenerated: barcodeNo }], status: BARCODE_STATUS.IN_STOCK, qtyNum: { $gt: 0 },
-    }).lean();
+    }).sort({ createdAt: 1, _id: 1 }).lean();
     const row = rows[0];
     const available = rows.reduce((sum, r) => sum + r.qtyNum, 0);
     if (!Number.isFinite(qty) || !row || qty > Math.round(available * 100) / 100 || seen.has(row.barcodeNo || barcodeNo)) {
@@ -153,42 +157,38 @@ export async function POST(req) {
       continue;
     }
     seen.add(row.barcodeNo || barcodeNo);
-    const hsn = String(raw.hsn || row?.hsn || row?.hsnCode || '').trim();
+    const hsn = String(row.hsn || row.hsnCode || raw.hsn || '').trim();
     const unitRate = Number(raw.unitRate) || 0;
 
     /* A despatch at zero value produces a document - and an invoice - worth
        nothing, which is what the Inter Store challans raised before the
        barcode lookup read the right price field were. The browser is not
        trusted to have filled it, so an unset/negative rate is refused here. */
-    if (!(unitRate > 0)) {
+    if (!Number.isFinite(unitRate) || unitRate <= 0) {
       errors['items.' + i] = 'Barcode ' + barcodeNo
-        + ' has no sale price - set its RSP / WSP or type a rate on the line.';
+        + ' needs an Inter Store billing rate.';
       continue;
     }
-    built.push({
+    const line = {
+      ...await storeLineMetadata(row),
       lineId: randomUUID(),
       barcodeNo: row.barcodeNo || barcodeNo,
-      itemId: row.itemId || null,
-      barcodeId: row ? String(row._id) : '',
-      itemCode: raw.itemCode || row?.itemCode || '',
-      itemName: raw.itemName || row?.printDescription || row?.supplierDescription || '',
+      barcodeId: String(row._id),
       hsn,
-      uom: raw.uom || row?.uom || row?.uomType || '',
+      uom: row.uom || row.uomType || raw.uom || '',
       qty,
       unitRate,
       discountPct: Number(raw.discountPct) || 0,
       roffDiscount: Number(raw.roffDiscount) || 0,
-      /* looked up, never taken from the request */
       gstPct: 0,
-      /* line narration and the item photo, as entered / looked up */
       remarks: String(raw.remarks || '').trim(),
-      image: String(raw.image || row?.imageUrl || ''),
       /* running adjustments, read by the invoice, debit note and return */
       billedQty: 0,
       returnedQty: 0,
       debitedQty: 0,
       stockMoves: [],
-    });
+    };
+    built.push({ ...line, gstSlab: await gstSlabLabel(body.business, line) });
   }
 
   if (Object.keys(errors).length) return json({ errors }, 422);

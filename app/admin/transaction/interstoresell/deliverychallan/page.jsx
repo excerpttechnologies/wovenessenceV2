@@ -1,5 +1,6 @@
 'use client';
 import ListView from '@/components/ListView';
+import StoreTradeDocument from '@/components/StoreTradeDocument';
 import { useScope } from '@/components/ScopeContext';
 import StoreReceivePanel from '@/components/StoreReceivePanel';
 
@@ -15,11 +16,11 @@ const CONFIG = {
   nowrapHead: true,
   actionIcons: r => ['view', ...(r.status === 'cancelled' || r.salesInvoiceId ? [] : ['edit']), 'print', ...(r.receivedAt || r.salesInvoiceId || r.status === 'cancelled' ? [] : ['delete'])],
   actionTitles: { delete: 'Cancel DC' },
+  viewModalRender: (row, _labels, close) => <StoreTradeDocument kind="challan" id={row._id} onClose={close} />,
   printHref: (r) => '/admin/transaction/interstoresell/deliverychallan/print/' + r._id,
   summaryCards: [
     { k: 'count', label: 'Total DC No' },
     { k: 'totalQty', label: 'Total Qty', f: 'amount' },
-    { k: 'netValue', label: 'Total Value', f: 'amount' },
   ],
   filters: [
     { k: 'toLocationId', label: 'Destination Store', type: 'ref', ref: 'companylocations', placeholder: 'Select Store' },
@@ -52,8 +53,6 @@ const CONFIG = {
     { k: 'toLocationId', t: 'To Store', f: 'ref' },
     { k: 'stockPointId', t: 'Stock Point', f: 'ref' },
     { k: 'totalQty', t: 'Total Qty', f: 'amount' },
-    { k: 'taxableValue', t: 'Taxable Value', f: 'amount' },
-    { k: 'netValue', t: 'Total Value', f: 'amount' },
     {
       k: 'status',
       t: 'Status',

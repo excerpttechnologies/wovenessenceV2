@@ -3,6 +3,8 @@ import mongoose from 'mongoose';
 import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { applyStoreTotals } from '../lib/storeSell.js';
 import { setTimeout as delay } from 'node:timers/promises';
 const uri = process.env.CHALLAN_TEST_URI;
 if (!/^mongodb:\/\/127\.0\.0\.1:\d+\/challan_test\?replicaSet=/.test(uri || '')) throw new Error('Local challan_test replica required.');
@@ -14,6 +16,8 @@ registerHooks({ resolve(spec, ctx, next) {
   if (spec === '@/lib/session') return { shortCircuit: true, url: 'data:text/javascript,export async function requireSession(){return globalThis.challanTestUser}' };
   return next(spec, ctx);
 } });
+const { storeInvoiceAcknowledgement } = await import('../lib/storeDocumentView.js');
+const barcodeLookup = await import('../app/api/is-delivery-challan/item-lookup/route.js');
 const dc = await import('../app/api/is-delivery-challan/route.js');
 const detail = await import('../app/api/is-delivery-challan/[id]/route.js');
 const si = await import('../app/api/is-sales-invoice/route.js');
@@ -43,15 +47,26 @@ try {
   await db.collection('companylocation').insertMany([[src,biz],[dst,biz],[third,other]].map(([l,b]) => ({_id:l,businessId:b,name:l.equals(src)?'Source Shop':l.equals(dst)?'Destination Shop':'Consignment Shop'})));
   await db.collection('stockpoint').insertMany([[sp,src,biz],[dp,dst,biz],[cp,third,other]].map(([p,l,b])=>({_id:p,businessId:b,locationId:l,status:'Active',stockPoint:'Point '+String(l)})));
   await db.collection('barcodeLabel').insertMany(codes.map((code,i)=>({barcodeNo:code,itemCode:'ITEM'+i,businessId:String(biz),locationId:String(src),
-    currentLocationId:src,currentBusinessId:biz,currentStockPointId:sp,status:'IN_STOCK',qtyNum:10,qty:'10',retailPrice:100,hsn:'1234',uomType:i?'MTR':'PCS'})));
+    currentLocationId:src,currentBusinessId:biz,currentStockPointId:sp,status:'IN_STOCK',qtyNum:10,qty:'10',retailPrice:175,wspPrice:100,hsn:'1234',uomType:i?'MTR':'PCS'})));
   const tax = id();
-  await db.collection('tax').insertOne({ _id: tax, businessId: biz, status: 'Active', cgst: 2.5, sgst: 2.5, igst: 5 });
+  await db.collection('tax').insertOne({ _id: tax, businessId: biz, status: 'Active', taxName: 'GST 5%', cgst: 2.5, sgst: 2.5, igst: 5 });
   await db.collection('hsn').insertOne({ businessId: biz, code: '1234', status: 'Active', taxSlabs: [{ gstTaxNameId: tax }] });
+  const lookup = await call(barcodeLookup.GET, null, null, '?' + new URLSearchParams({
+    ...scope, barcode: codes[0], stockPoint: String(sp),
+  }));
+  assert.equal(lookup.found.rsp, 175);
+  assert.equal(lookup.found.unitRate, 100);
+  assert.equal(await storeInvoiceAcknowledgement({ status: 'GENERATED', mode: 'mock', irn: 'test' }), null);
   const items = codes.map((barcodeNo,i)=>({barcodeNo,itemCode:'ITEM'+i,qty:i?2.75:2,unitRate:100}));
   const payload = {...scope,data:{stockPointId:sp,toStockPointId:dp,toLocationId:dst,dcDate:now,items}};
   const {id:dcId}=await call(dc.POST,payload);
   const read = async () => (await call(detail.GET,null,dcId)).doc;
   const doc = await read();
+  const printDC = await call(detail.GET,null,dcId,'?documentView=1');
+  assert.equal(printDC.parties.source.name, 'Source Shop');
+  assert.equal(printDC.doc.items[0].rsp, 175);
+  assert.equal(printDC.doc.items[0].gstSlab, 'GST 5%');
+  assert.equal(printDC.doc.items[0].gstPct, 0);
   assert.equal(doc.status,'pending_invoice');assert.equal(doc.cgstTotal+doc.sgstTotal+doc.igstTotal,0);
   await call(detail.PUT,{...scope,data:{remarks:'Edited',quantities:{[doc.items[0].lineId]:3}}},dcId,'','PUT');
   assert.equal((await read()).items[0].qty,3);
@@ -77,6 +92,13 @@ try {
   const postedId = new mongoose.Types.ObjectId(posted.value.id);
   const persisted = await db.collection('storesalesinvoice').findOne({ _id: postedId });
   assert.equal(persisted.cgstTotal+persisted.sgstTotal,23.75);
+  assert.equal(persisted.items[0].rsp,175);
+  assert.equal(persisted.items[0].unitRate,100);
+  assert.equal(String(persisted.items[0].toStockPointId),String(dp));
+  assert.equal(persisted.items[0].challanLineId,doc.items[0].lineId);
+  const invoiceView = await call(reversal.GET,null,posted.value.id,'?documentView=1');
+  assert.equal(invoiceView.acknowledgement,null);
+  assert.equal(invoiceView.parties.destination.name,'Destination Shop');
   assert.equal(await db.collection('stockmovement').countDocuments({ refId: postedId }),4);
   assert.equal(await db.collection('stockmovement').countDocuments({ refId: new mongoose.Types.ObjectId(dcId) }),0);
   assert.equal(await balance(dst,codes[1]),2.75);assert.equal(await balance(src,codes[1]),7.25);
@@ -116,6 +138,11 @@ try {
 async function browserWorkflow() {
   const require = createRequire(import.meta.url);
   const { chromium } = require(process.env.CHALLAN_BROWSER_MODULE);
+  const extraBarcode = 'SECOND-' + src;
+  await db.collection('barcodeLabel').insertOne({ barcodeNo: extraBarcode, itemCode: 'ITEM0',
+    businessId: String(biz), locationId: String(src), currentLocationId: src, currentBusinessId: biz,
+    currentStockPointId: sp, status: 'IN_STOCK', qtyNum: 3, qty: '3', retailPrice: 325, wspPrice: 100, hsn: '1234', uomType: 'PCS',
+  });
   const port = process.env.CHALLAN_BROWSER_PORT || '4411';
   const origin = 'http://127.0.0.1:' + port;
   process.env.AUTH_SECRET = crypto.randomUUID();
@@ -147,12 +174,25 @@ async function browserWorkflow() {
     await page.getByPlaceholder('Enter a barcode or item code').fill(codes[0]);
     await page.getByRole('button',{ name:'Add Item' }).click();
     await page.getByText(codes[0],{exact:true}).waitFor();
+    await page.getByPlaceholder('Enter a barcode or item code').fill(extraBarcode);
+    await page.getByRole('button',{ name:'Add Item' }).click();
+    await page.getByText(extraBarcode,{exact:true}).waitFor();
     const saved = page.waitForResponse(r => r.url().endsWith('/api/is-delivery-challan') && r.request().method() === 'POST');
     await page.getByRole('button', {name:'Save',exact:true}).click();
     const response = await saved;
     assert.ok(response.ok(),await response.text());
     const created = await response.json();
     await page.waitForURL(base+'deliverychallan');
+    const dcListRow = page.getByRole('row').filter({ hasText: created.dcNo });
+    await dcListRow.getByTitle('View', { exact: true }).click();
+    const dcView = page.getByRole('region', { name: 'View Interstore Delivery Challan' });
+    const dcTable = dcView.getByRole('table', {name:'Delivery Challan items'});
+    await dcTable.waitFor();
+    assert.deepEqual(await dcTable.getByRole('columnheader').allTextContents(),
+      ['Sl No', 'Item Code', 'Image', 'Item Name', 'HSN', 'GST Slab', 'UOM', 'Quantity', 'RSP']);
+    assert.equal(await dcTable.locator('tbody tr').count(),2);
+    assert.match(await dcTable.getByText(extraBarcode,{exact:true}).locator('..').innerText(),/325\.00/);
+    await dcView.getByRole('button',{name:'Close',exact:true}).click();
     const sourceBeforeInvoice = await balance(src,codes[0]);
     const destinationBeforeInvoice = await balance(dst,codes[0]);
     await page.goto(base+'deliverychallan/print/'+created.id,{ timeout:120000 });
@@ -162,7 +202,10 @@ async function browserWorkflow() {
     assert.equal(await balance(dst,codes[0]),destinationBeforeInvoice);
     await page.goto(base+'salesinvoice/add',{timeout:120000});
     await page.getByRole('button',{name:'Import DC',exact:true}).click();
-    await page.getByRole('dialog').getByRole('button',{name:'Import',exact:true}).click();
+    const picker = page.getByRole('dialog');
+    await picker.getByPlaceholder('DC, barcode or item code').fill(extraBarcode);
+    await picker.getByRole('checkbox',{name:'Select '+created.dcNo}).check();
+    await picker.getByRole('button',{name:'Import',exact:true}).click();
     await page.getByText(created.dcNo,{exact:true}).and(page.locator('strong')).waitFor();
     await page.getByRole('button',{name:'Save draft'}).click();
     await page.getByText('Draft saved.',{exact:false}).waitFor();
@@ -172,6 +215,36 @@ async function browserWorkflow() {
     const posted = await posting;
     assert.ok(posted.ok(),await posted.text());
     assert.ok(await balance(dst,codes[0]) > destinationBeforeInvoice);
+    const { id: invoiceId } = await posted.json();
+    await page.waitForURL(base+'salesinvoice');
+    const invoiceList = page.getByRole('table').getByRole('row').filter({ hasText: created.dcNo });
+    await invoiceList.getByTitle('View', { exact: true }).click();
+    const invoiceView = page.getByRole('region',{ name:'View Interstore Sales Invoice' });
+    const taxTable = invoiceView.getByRole('table',{name:'Tax Invoice items'});
+    await taxTable.waitFor();
+    assert.equal(await taxTable.locator('tbody tr').count(),1);
+    assert.equal(await taxTable.getByText('ITEM0',{exact:true}).count(),1);
+    assert.equal(await taxTable.getByText(extraBarcode,{exact:true}).count(),0);
+    await invoiceView.getByRole('button',{name:'View Barcode Details'}).click();
+    await invoiceView.locator('summary').filter({hasText:'ITEM0'}).click();
+    await invoiceView.getByText(extraBarcode,{exact:false}).waitFor();
+    await invoiceView.getByRole('button',{name:'Close',exact:true}).click();
+    await page.goto(base+'salesinvoice/print/'+invoiceId,{timeout:120000});
+    await page.getByRole('table',{name:'Tax Invoice items'}).waitFor();
+    await page.getByRole('button',{name:'Print',exact:true}).click();
+    await page.locator('html[data-printed="true"]').waitFor();
+
+    if (process.env.CHALLAN_TEST_PDF_DIR) {
+      const issuedInvoice = await db.collection('storesalesinvoice').findOne({ _id: new mongoose.Types.ObjectId(invoiceId) });
+      const manyItems = Array.from({length:120}, (_, i) => ({ ...issuedInvoice.items[0], qty: 1, itemCode: 'LONG-ROW-'+(i+1), barcodeNo: 'PRIVATE-BARCODE-'+i }));
+      const totals = applyStoreTotals(manyItems, {mode: issuedInvoice.gstMode});
+      const inserted = await db.collection('storesalesinvoice').insertOne({
+        ...issuedInvoice, ...totals, _id:id(), postingKey:crypto.randomUUID(), invoiceNo:'TEST-LONG-INVOICE',
+      });
+      await page.goto(base+'salesinvoice/print/'+inserted.insertedId,{timeout:120000});
+      await page.getByRole('table',{name:'Tax Invoice items'}).getByText('LONG-ROW-120',{exact:true}).waitFor();
+      await page.pdf({path:path.join(process.env.CHALLAN_TEST_PDF_DIR,'interstore-long-invoice-test.pdf'),preferCSSPageSize:true});
+    }
     const consignment = await page.goto(origin+'/admin/transaction/intercompanysell/deliverychallan/add',{timeout:120000});
     assert.ok(consignment.ok());
     await page.getByText('Consignment Given',{exact:true}).last().waitFor();

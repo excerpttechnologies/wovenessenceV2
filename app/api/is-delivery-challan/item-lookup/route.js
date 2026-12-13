@@ -1,3 +1,4 @@
+import { storeLineMetadata } from '@/lib/storeDocumentView';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
@@ -10,17 +11,9 @@ import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess
 const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delivery challans' };
 const json = (d, s = 200) => Response.json(d, { status: s });
 
-/* The price on the BARCODE row. retailPrice is the RSP - lib/itemsSheet.js
-   writes one column under both names - and it is what the Inter Company
-   lookup uses too (`item.rsp || barcodeRow.retailPrice`). Reading `rsp` /
-   `rate` / `saleRate` here returned 0 on every scan, because those live on
-   the Item master and this query only reads barcode rows: every Inter Store
-   challan was raised at zero value. The rest are fallbacks, in the order the
-   other documents fall back. */
-const rateOf = (row) => Number(
-  row?.retailPrice || row?.rsp || row?.offerPrice || row?.wspPrice
-  || row?.dpPrice || row?.purRate || 0
-) || 0;
+// RSP is a document reference. Use an existing selling price or require a billing rate.
+const rateOf = (row) => [row.offerPrice, row.wspPrice, row.wsp, row.dpPrice, row.dp]
+  .map(Number).find(rate => Number.isFinite(rate) && rate > 0) || 0;
 
 export async function GET(req) {
   const session = await requireSession();
@@ -55,9 +48,9 @@ export async function GET(req) {
   if (!location || !business) return json({ error: 'Select the source company and location.' }, 422);
   const filter = { ...challanSourceFilter({ businessId: business, locationId: location, stockPoint: sp.get('stockPoint') }),
     status: BARCODE_STATUS.IN_STOCK, qtyNum: { $gt: 0 } };
-  let rows = await BarcodeLabel.find({ ...filter, $or: [{ barcodeNo: rx }, { barcodeGenerated: rx }] }).sort({ createdAt: 1 }).lean();
+  let rows = await BarcodeLabel.find({ ...filter, $or: [{ barcodeNo: rx }, { barcodeGenerated: rx }] }).sort({ createdAt: 1, _id: 1 }).lean();
   if (!rows.length) {
-    rows = await BarcodeLabel.find({ ...filter, itemCode: rx }).sort({ createdAt: 1 }).lean();
+    rows = await BarcodeLabel.find({ ...filter, itemCode: rx }).sort({ createdAt: 1, _id: 1 }).lean();
     const codes = [...new Set(rows.map(r => r.barcodeNo || r.barcodeGenerated))];
     if (codes.length > 1) return json({ error: 'Choose a barcode: ' + codes.join(', '), choices: codes }, 409);
   }
@@ -76,14 +69,11 @@ export async function GET(req) {
     found: {
       barcodeNo: first.barcodeNo || first.barcodeGenerated || barcode,
       barcodeId: String(first._id),
-      itemCode: first.itemCode || '',
-      itemName: first.printDescription || first.supplierDescription || '',
+      ...await storeLineMetadata(first),
       hsn,
       uom: first.uom || first.uomType || '',
       availableQty,
       unitRate,
-      /* the staff photo on the barcode row, shown as the line thumbnail */
-      image: String(first.imageUrl || ''),
       gstPct: 0,
     },
   });

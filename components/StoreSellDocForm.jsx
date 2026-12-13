@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Icon from './Icon';
 import ProductImage from './ProductImage';
+import StoreChallanImport from './StoreChallanImport';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
 import { computeStoreLine, computeStoreTotals, GST_MODE, num, r2 } from '@/lib/storeSell';
@@ -52,12 +53,7 @@ export default function StoreSellDocForm({ kind }) {
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState(null);
   const postingKey = useRef(null);
-  const picker = useRef(null);
   const importRequest = useRef(0);
-  const [search, setSearch] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [importStatus, setImportStatus] = useState('');
   const sourceVersion = useRef(0);
   const { registerSourceChangeGuard } = scope;
 
@@ -631,39 +627,19 @@ export default function StoreSellDocForm({ kind }) {
                 {kind === 'invoice' ? 'Delivery Challan' : 'Sales Invoice'}
                 <span className="f-req">*</span>
               </label>
-              {kind === 'invoice' ? <>
-                <button type="button" className="btn btn-outline" disabled={loadingUpstream || busy} onClick={() => picker.current.showModal()}>Import DC</button>
-                {upstreamDoc && <strong className="ml-3">{upstreamDoc.dcNo}</strong>}
-                <dialog ref={picker} aria-label="Import Delivery Challan" className="m-auto w-full max-w-4xl rounded-lg border border-line p-5 backdrop:bg-black/40">
-                  <div className="flex items-center justify-between"><h2>Import Delivery Challan</h2><button type="button" onClick={() => picker.current.close()}>Close</button></div>
-                  <div className="my-3 grid gap-2 md:grid-cols-4">
-                    <input className="f-input" aria-label="Search DC, barcode or item code" placeholder="DC, barcode or item code" value={search} onChange={e => setSearch(e.target.value)} />
-                    <label>From<input className="f-input" type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} /></label>
-                    <label>To<input className="f-input" type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} /></label>
-                    <label>Status<select className="f-input" value={importStatus} onChange={e => setImportStatus(e.target.value)}><option value="">All eligible</option><option value="pending">Pending</option><option value="partial">Partially invoiced</option></select></label>
-                  </div>
-                  <table className="w-full"><thead><tr>{['DC Number','Date','Destination','DC Qty','Invoiced','Pending',''].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>
-                    {upstream.filter(row => {
-                      const date = String(row.dcDate || '').slice(0,10);
-                      const billed = row.items.some(l => l.billedQty > 0);
-                      return (!importStatus || (importStatus === 'partial') === billed) && (!dateFrom || date >= dateFrom) && (!dateTo || date <= dateTo)
-                        && [row.dcNo, ...row.items.flatMap(l => [l.barcodeNo,l.itemCode])].some(v => String(v || '').toLowerCase().includes(search.trim().toLowerCase()));
-                    }).map(row => { const billed = row.items.reduce((sum,l) => sum + num(l.billedQty),0); return <tr key={row._id}>
-                      <td>{row.dcNo}</td><td>{fmtDate(row.dcDate)}</td><td>{row.toLocationName}</td><td>{row.totalQty}</td><td>{qtyText(billed)}</td><td>{qtyText(row.totalQty-billed)}</td>
-                      <td><button type="button" className="btn btn-primary" onClick={() => { picker.current.close(); pickUpstream(row._id); }}>Import</button></td></tr>; })}
-                  </tbody></table>
-                  {!upstream.length && <p>No eligible challans for this store.</p>}
-                </dialog>
-              </> : (              <select
+              {kind === 'invoice' ? (
+                <StoreChallanImport rows={upstream} disabled={loadingUpstream || busy}
+                  importedNumber={upstreamDoc?.dcNo} onImport={pickUpstream} />
+              ) : (
+              <select
                 className="f-input"
                 value={upstreamId}
-                disabled={loadingUpstream || (kind === 'invoice' && !header.toLocationId)}
+                disabled={loadingUpstream}
                 onChange={(e) => pickUpstream(e.target.value)}
               >
                 <option value="">
                   {loadingUpstream ? 'Loading...'
                     : upstream.length ? 'Select...'
-                    : kind === 'invoice' && header.toLocationId ? 'No invoiceable challan for this store'
                     : 'No eligible documents'}
                 </option>
                 {upstream.map((row) => (
@@ -677,7 +653,7 @@ export default function StoreSellDocForm({ kind }) {
                     {money(row.netValue)}
                   </option>
                 ))}
-              </select> )}
+              </select>)}
             </div>
 
             {upstreamDoc && (
@@ -720,7 +696,7 @@ export default function StoreSellDocForm({ kind }) {
                 <th style={{ width: 90 }}>HSN</th>
                 <th style={{ width: 60 }}>UOM</th>
                 <th className="!text-right" style={{ width: 90 }}>Qty</th>
-                <th className="!text-right" style={{ width: 90 }}>Rate</th>
+                <th className="!text-right" style={{ width: 105 }}>{kind === 'challan' ? 'Billing Rate' : 'Rate'}</th>
                 <th className="!text-right" style={{ width: 80 }}>Disc %</th>
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>GST %</th>}
                 <th className="!text-right" style={{ width: 100 }}>Taxable</th>
@@ -768,6 +744,7 @@ export default function StoreSellDocForm({ kind }) {
                       {kind === 'challan' ? (
                         <input
                           className="f-input !w-[85px] !text-right"
+                          aria-label={'Billing rate for ' + l.barcodeNo}
                           type="number"
                           min="0"
                           value={l.unitRate}

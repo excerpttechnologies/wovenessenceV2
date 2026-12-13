@@ -11,6 +11,7 @@ import CompanyLocation from '@/models/CompanyLocation';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { listStoreDocs } from '@/lib/storeDocList';
+import { storeDisplayLines } from '@/lib/storeDocumentView';
 import { resolveLineGst } from '@/lib/storeGst';
 import { withTransaction } from '@/lib/inventory';
 import { postStoreInvoiceLine } from '@/lib/storeStock';
@@ -151,7 +152,7 @@ export async function POST(req) {
   const claims = [];
 
   for (const challan of challans) {
-    for (const item of (challan.items || [])) {
+    for (const item of await storeDisplayLines(challan)) {
       const already = r2(item.billedQty);
       const remaining = r2((Number(item.qty) || 0) - already);
       if (remaining <= 0) continue;
@@ -179,6 +180,10 @@ export async function POST(req) {
         challanLineId: String(item.lineId),
         challanId: String(challan._id),
         dcNo: challan.dcNo || '',
+        stockPointId: challan.stockPointId || null,
+        toStockPointId: challan.toStockPointId || null,
+        locationId: challan.locationId,
+        toLocationId: challan.toLocationId,
         qty: ask,
         billedQty: 0,
         returnedQty: 0,
