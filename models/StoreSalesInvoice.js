@@ -39,6 +39,8 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
     customerAddress: { type: String, default: '' },
 
     invoiceNo: { type: String, default: '', index: true },
+    postingKey: { type: String },
+    toBusinessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business' },
     invoiceDate: { type: Date, default: null },
 
     /* traceability back to the challans this invoice bills */
@@ -67,6 +69,8 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
 );
 
 StoreSalesInvoiceSchema.index({ businessId: 1, invoiceDate: 1 });
+
+StoreSalesInvoiceSchema.index({ businessId: 1, locationId: 1, postingKey: 1 }, { unique: true, partialFilterExpression: { postingKey: { $type: 'string' } } });
 
 export default mongoose.models.storeSalesInvoice ||
   mongoose.model('storeSalesInvoice', StoreSalesInvoiceSchema, 'storesalesinvoice');

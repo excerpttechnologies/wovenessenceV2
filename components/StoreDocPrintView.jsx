@@ -85,6 +85,7 @@ export default function StoreDocPrintView({ kind, id }) {
   if (!doc) return <div className="card p-6">Nothing to print.</div>;
 
   const isChallan = kind === 'challan';
+  const showTax = !isChallan || doc.postingStage !== 'invoice';
 
   return (
     <div className="card">
@@ -124,9 +125,11 @@ export default function StoreDocPrintView({ kind, id }) {
               <th className="!text-right">Qty</th>
               <th className="!text-right">Rate</th>
               <th className="!text-right">Taxable</th>
+              {showTax && <>
               <th className="!text-right">IGST</th>
               <th className="!text-right">CGST</th>
               <th className="!text-right">SGST</th>
+              </>}
               <th className="!text-right">Net</th>
             </tr>
           </thead>
@@ -141,9 +144,11 @@ export default function StoreDocPrintView({ kind, id }) {
                 <td className="!text-right">{qty(l.qty)}</td>
                 <td className="!text-right">{money(l.unitRate)}</td>
                 <td className="!text-right">{money(l.beforeTax)}</td>
+                {showTax && <>
                 <td className="!text-right">{money(l.igst)}</td>
                 <td className="!text-right">{money(l.cgst)}</td>
                 <td className="!text-right">{money(l.sgst)}</td>
+                </>}
                 <td className="!text-right font-semibold">{money(l.netAmount)}</td>
               </tr>
             ))}
@@ -153,9 +158,11 @@ export default function StoreDocPrintView({ kind, id }) {
         <div className="mt-4 flex justify-end">
           <div className="min-w-[280px] text-[13px]">
             <div className="flex justify-between gap-6"><span>Taxable Value</span><span>{money(doc.taxableValue)}</span></div>
+            {showTax && <>
             <div className="flex justify-between gap-6"><span>IGST</span><span>{money(doc.igstTotal)}</span></div>
             <div className="flex justify-between gap-6"><span>CGST</span><span>{money(doc.cgstTotal)}</span></div>
             <div className="flex justify-between gap-6"><span>SGST</span><span>{money(doc.sgstTotal)}</span></div>
+            </>}
             <div className="flex justify-between gap-6"><span>Round Off</span><span>{money(doc.roundOff)}</span></div>
             <div className="mt-1 flex justify-between gap-6 border-t border-line pt-1 text-[15px] font-bold">
               <span>Total</span><span>{money(doc.netValue)}</span>
@@ -165,7 +172,7 @@ export default function StoreDocPrintView({ kind, id }) {
 
         {isChallan && (
           <div className="mt-3 text-[12px] text-inkmuted">
-            This is a delivery challan, not a tax invoice. GST is shown for the value of the goods moved.
+            {showTax ? 'Delivery challan for goods dispatched.' : 'Delivery challan. GST is calculated on the Sales Invoice.'}
           </div>
         )}
 

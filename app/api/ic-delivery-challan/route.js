@@ -11,17 +11,14 @@ import { validate, escapeRegex } from '@/lib/validate';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
 import StockPoint from '@/models/StockPoint';
-import { isValidGstin, normalizeGstin } from '@/lib/gstin';
 import { GET as lookupChallanItem } from './item-lookup/route';
 import { reserveSequence } from '@/models/Counter';
 import { checkRoute } from '@/lib/icRouting';
 import { shipChallanStock, IcStockError } from '@/lib/icStock';
 import { withTransaction } from '@/lib/inventory';
-import { FIELDS, TOTAL_KEYS, computeTotals } from '@/app/admin/transaction/intercompanysell/deliverychallan/fields';
+import { FIELDS } from '@/app/admin/transaction/intercompanysell/deliverychallan/fields';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
-import { ProfitSharePricingError } from '@/lib/profitSharePricing';
-import { prepareIcChallanLines } from '@/lib/icProfitSharing';
 
 /* /api/ic-delivery-challan - list + create. */
 
@@ -167,7 +164,10 @@ export async function GET(req) {
      $eq: null matches missing AND null - passing '' here would be cast
      against an ObjectId path and throw. */
   const unconverted = sp.get('unconverted');
-  if (unconverted) filter[unconverted] = { $eq: null };
+  if (unconverted) {
+    filter[unconverted] = { $eq: null };
+    filter.transactionType = { $ne: 'consignment' };
+  }
 
   const search = (sp.get('search') || '').trim();
   if (search) {
@@ -279,7 +279,7 @@ export async function POST(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const { errors, doc, ok } = validate(FIELDS, body.data || {});
+  const { errors, doc, ok } = validate(FIELDS.filter(f => f.k !== 'customerId' && f.k !== 'customerGstn'), body.data || {});
   if (!ok) return json({ errors }, 422);
 
   if (!Array.isArray(body.data?.items) || body.data.items.length === 0) {
@@ -297,17 +297,17 @@ export async function POST(req) {
   if (badRoute) return json({ error: badRoute.error, code: badRoute.code }, 422);
   if (!doc.businessId || !doc.locationId) return json({ error: 'Select a source company and location.' }, 422);
 
-  const [source, destination, point, destinationBusiness] = await Promise.all([
+  const [source, destination, point] = await Promise.all([
     CompanyLocation.exists({ _id: doc.locationId, businessId: doc.businessId }),
     CompanyLocation.findOne({ _id: doc.toLocationId, businessId: doc.toBusinessId }).select('gstin addressLine1 addressLine2 city state zipCode').lean(),
     StockPoint.exists({ _id: doc.stockPointId, businessId: doc.businessId, locationId: doc.locationId }),
-    Business.findById(doc.toBusinessId).select('gstin addressLine1 addressLine2 city state zipCode').lean(),
   ]);
   if (!source || !destination || !point) return json({ error: 'Check the source stock point and destination location.' }, 422);
-  doc.customerGstn = normalizeGstin(destination.gstin || destinationBusiness?.gstin || '');
-  doc.customerAddress = ['addressLine1', 'addressLine2', 'city', 'state', 'zipCode']
-    .map((key) => destination[key] || destinationBusiness?.[key]).filter(Boolean).join(', ');
-  if (!isValidGstin(doc.customerGstn)) return json({ error: 'Set a valid GSTIN on the destination location or company.' }, 422);
+  if (!isValidObjectId(body.data.toStockPointId) || !await StockPoint.exists({
+    _id: body.data.toStockPointId, businessId: doc.toBusinessId, locationId: doc.toLocationId,
+  })) return json({ error: 'Select a stock point at the destination location.' }, 422);
+  doc.toStockPointId = body.data.toStockPointId;
+  doc.transactionType = 'consignment';
 
   const validatedItems = [];
   const seen = new Set();
@@ -321,10 +321,7 @@ export async function POST(req) {
     url.search = new URLSearchParams({
       code, business: doc.businessId, location: doc.locationId, finYear: doc.finYear || '',
       toBusiness: doc.toBusinessId, toLocation: doc.toLocationId, stockPoint: doc.stockPointId,
-      customerId: doc.customerId || '', strictSource: '1',
-      qty: String(qty),
-      discountPct: String(line.discountPct ?? 0),
-      roffDiscount: String(Math.max(0, Number(line.roffDiscount) || 0)),
+      strictSource: '1', purpose: 'consignment',
     }).toString();
     const response = await lookupChallanItem(new Request(url));
     const { item, error } = await response.json();
@@ -335,34 +332,13 @@ export async function POST(req) {
     const key = item.barcodeNo.trim().toLowerCase();
     if (seen.has(key) || qty > item.maxQty) return json({ error: 'Duplicate barcode or insufficient source stock: ' + item.barcodeNo }, 409);
     seen.add(key);
-    validatedItems.push({
-      ...item, qty, remarks: String(line.remarks || '').slice(0, 200),
-      discountPct: item.priceMode === 'PROFIT_SHARING' ? 0 : Math.min(100, Math.max(0, Number(line.discountPct) || 0)),
-      roffDiscount: item.priceMode === 'PROFIT_SHARING' ? 0 : Math.max(0, Number(line.roffDiscount) || 0),
-    });
-    const priced = validatedItems.at(-1);
-    if (priced.roffDiscount > priced.unitRate * (1 - priced.discountPct / 100)) {
-      return json({ error: 'Round-off discount exceeds the discounted rate for ' + item.barcodeNo }, 422);
-    }
+    validatedItems.push({ ...item, qty, remarks: String(line.remarks || '').slice(0, 200) });
   }
 
-  let preparedItems;
-  try {
-    preparedItems = await prepareIcChallanLines({
-      doc,
-      bodyItems: validatedItems,
-      fromBusinessId: doc.businessId,
-      toBusinessId: doc.toBusinessId,
-      customerId: body.data?.customerId || doc.customerId,
-      validatedPricing: true,
-    });
-  } catch (err) {
-    if (err instanceof ProfitSharePricingError) {
-      return json({ error: err.message, code: err.code }, err.status);
-    }
-    throw err;
-  }
-  applyTotals(doc, body, preparedItems);
+  doc.items = validatedItems.map(({ barcodeNo, itemCode, itemId, itemName, hsn, uom, qty, image, remarks }) => ({
+    barcodeNo, itemCode, itemId, itemName, hsn, uom, qty, image, remarks,
+  }));
+  doc.totalQty = Math.round(doc.items.reduce((sum, l) => sum + l.qty, 0) * 100) / 100;
 
   /* DC/26-27/TF/1000 - see nextDcNo above */
   if (!doc.dcNo) {

@@ -31,6 +31,8 @@ export const MODULE = 'interStoreSell';
    invoiced    (or partly) billed on an Inter Store Sales Invoice
    cancelled   withdrawn before dispatch; stock never moved */
 export const DC_STATUS = {
+  PENDING: 'pending_invoice',
+  PARTIAL: 'partially_invoiced',
   DISPATCHED: 'dispatched',
   RECEIVED: 'received',
   INVOICED: 'invoiced',
@@ -75,6 +77,8 @@ const StoreDeliveryChallanSchema = new mongoose.Schema(
     netValue: { type: Number, default: 0 },
 
     status: { type: String, default: DC_STATUS.DISPATCHED, index: true },
+    postingStage: { type: String },
+    toStockPointId: { type: mongoose.Schema.Types.ObjectId, ref: 'stockPoint', default: null },
     dispatchedAt: { type: Date, default: null },
     receivedAt: { type: Date, default: null, index: true },
     receivedBy: { type: String, default: '' },

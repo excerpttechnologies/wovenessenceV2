@@ -142,7 +142,7 @@ export default function IcChallanPrintView({ id }) {
       {(() => {
         const challan = (
       <div className="ic-dc-doc mx-auto max-w-[980px] bg-white text-[13px]">
-        <div className="mb-1 text-center text-[15px] font-bold">Delivery Challan</div>
+        <div className="mb-1 text-center text-[15px] font-bold">{doc.transactionType === 'consignment' ? 'Consignment Delivery Challan' : 'Delivery Challan'}</div>
 
         <div className="border border-black">
           {/* ------------------------------------------------ letterhead */}

@@ -2,12 +2,18 @@ import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import StockPoint from '@/models/StockPoint';
+import StoreInvoiceReversal from '@/models/StoreInvoiceReversal';
+import StoreInvoiceDraft from '@/models/StoreInvoiceDraft';
 import StoreSalesInvoice, { MODULE } from '@/models/StoreSalesInvoice';
 import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import CompanyLocation from '@/models/CompanyLocation';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { listStoreDocs } from '@/lib/storeDocList';
+import { resolveLineGst } from '@/lib/storeGst';
+import { withTransaction } from '@/lib/inventory';
+import { postStoreInvoiceLine } from '@/lib/storeStock';
 import { businessOfLocation } from '@/lib/storeLocations';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
@@ -66,12 +72,13 @@ export async function POST(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const data = body.data || {};
+  if ((data.intent && !['draft','post'].includes(data.intent)) || data.status) return json({ error: 'Invalid invoice action.' }, 422);
   const challanIds = (Array.isArray(data.deliveryChallanIds) ? data.deliveryChallanIds : []).filter(isValidObjectId);
 
   if (!isValidObjectId(body.business)) return json({ error: 'Select a business in the top bar first.' }, 422);
   if (!isValidObjectId(body.location)) return json({ error: 'Select the selling store.' }, 422);
   if (!challanIds.length) return json({ error: 'Select at least one Delivery Challan to invoice.' }, 422);
-  if (!data.invoiceDate) return json({ error: 'Invoice Date is required.' }, 422);
+  if (!data.invoiceDate || !Number.isFinite(new Date(data.invoiceDate).valueOf())) return json({ error: 'Invoice Date is required.' }, 422);
 
   /* the selling store must belong to the business named in the top bar */
   const sellerBranch = await businessOfLocation(body.location);
@@ -106,14 +113,30 @@ export async function POST(req) {
     }
   }
 
-  const notReceived = challans.find((c) => !c.receivedAt);
-  if (notReceived) {
-    return json(
-      { error: 'Challan ' + (notReceived.dcNo || '') + ' has not been received by the destination store yet.' },
-      422
-    );
+  const posting = challans[0].postingStage === 'invoice';
+  if (challans.some(c => String(c.toLocationId) !== String(challans[0].toLocationId)
+    || (c.postingStage === 'invoice') !== posting || c.status === DC_STATUS.CANCELLED
+    || (!posting && !c.receivedAt))) return json({ error: 'Select eligible challans for one destination.' }, 422);
+  if (posting && (typeof data.postingKey !== 'string' || !/^[a-zA-Z0-9-]{16,80}$/.test(data.postingKey))) {
+    return json({ error: 'Re-import the challan before posting.' }, 422);
   }
-
+  const keyScope = { businessId: body.business, locationId: body.location, postingKey: data.postingKey };
+  function retryResponse(existing) {
+    const sameLines = data.lines.length === existing.items.length && data.lines.every(line =>
+      existing.items.some(saved => saved.challanId === line.challanId && saved.challanLineId === line.lineId && saved.qty === line.qty));
+    if (!sameLines) return json({ error: 'This posting key was used for another invoice.' }, 409);
+    return json({ ok: true, id: String(existing._id), invoiceNo: existing.invoiceNo });
+  }
+  if (posting) {
+    if (!Array.isArray(data.lines) || !data.lines.length || data.lines.some(l => !l || !Number.isFinite(l.qty) || l.qty <= 0 || l.qty !== r2(l.qty))) {
+      return json({ error: 'Select valid invoice quantities.' }, 422);
+    }
+    if (data.intent !== 'draft') {
+      if (await StoreInvoiceReversal.exists(keyScope)) return json({ error: 'This invoice was reversed. Re-import the DC to create a new invoice.' }, 409);
+      const existing = await StoreSalesInvoice.findOne(keyScope).lean();
+      if (existing) return retryResponse(existing);
+    }
+  }
   /* an optional [ { challanId, lineId, qty } ] allows a partial bill; without
      it every unbilled quantity is billed */
   const wanted = new Map();
@@ -147,8 +170,11 @@ export async function POST(req) {
         );
       }
 
+      const tax = posting ? await resolveLineGst({ businessId: body.business, documentMode: mode, line: { ...item, qty: ask } }) : null;
       lines.push({
+
         ...item,
+        ...(tax ? { gstPct: tax.gstPct } : {}),
         lineId: String(item.lineId),
         challanLineId: String(item.lineId),
         challanId: String(challan._id),
@@ -160,7 +186,7 @@ export async function POST(req) {
         stockMoves: undefined,
       });
 
-      claims.push({ challanId: String(challan._id), lineId: String(item.lineId), qty: ask, before: already });
+      claims.push({ challanId: String(challan._id), lineId: String(item.lineId), qty: ask, before: already, originalQty: item.qty });
     }
   }
 
@@ -172,6 +198,14 @@ export async function POST(req) {
 
   const totals = applyStoreTotals(lines, { mode });
 
+  const draftId = String(session.id) + '/' + String(challans[0]._id);
+  if (data.intent === 'draft') {
+    if (!posting || challans.length !== 1 || lines.length !== data.lines.length) return json({ error: 'Select one eligible DC.' }, 422);
+    await StoreInvoiceDraft.updateOne({ _id: draftId }, { $set: {
+      invoiceDate: data.invoiceDate, remarks: String(data.remarks || ''), lines: lines.map(l => ({ lineId: l.lineId, qty: l.qty })),
+    } }, { upsert: true });
+    return json({ ok: true, draft: true });
+  }
   const invoice = {
     module: MODULE,
     businessId: body.business,
@@ -202,6 +236,47 @@ export async function POST(req) {
     scope: { businessId: body.business, locationId: body.location, finYear: body.finYear || '' },
     pad: 4,
   });
+
+  if (posting) {
+    if (lines.length !== data.lines.length) return json({ error: 'Some selected DC lines are no longer eligible.' }, 409);
+    invoice._id = new Types.ObjectId();
+    invoice.postingKey = data.postingKey;
+    if (!destination?.businessId) return json({ error: 'Destination business is unavailable.' }, 422);
+    invoice.toBusinessId = destination.businessId;
+    try {
+      await withTransaction(async (dbSession) => {
+        if (!dbSession) throw new Error('Invoice posting requires database transactions.');
+        if (await StoreInvoiceReversal.exists(keyScope).session(dbSession)) throw new Error('This invoice was reversed. Re-import the DC.');
+        for (const challan of challans) {
+          const sourcePoint = await StockPoint.exists({ _id: challan.stockPointId, businessId: challan.businessId, locationId: challan.locationId }).session(dbSession);
+          const destinationPoint = await StockPoint.exists({ _id: challan.toStockPointId, businessId: destination.businessId, locationId: challan.toLocationId }).session(dbSession);
+          if (!sourcePoint || !destinationPoint) throw new Error('Check the source and destination stock points on the challan.');
+        }
+        for (const claim of claims) {
+          const challan = challans.find(c => String(c._id) === claim.challanId);
+          const updated = await StoreDeliveryChallan.findOneAndUpdate({
+            _id: claim.challanId, stockPointId: challan.stockPointId, toStockPointId: challan.toStockPointId, postingStage: 'invoice', status: { $in: [DC_STATUS.PENDING, DC_STATUS.PARTIAL] },
+            items: { $elemMatch: { lineId: claim.lineId, billedQty: claim.before, qty: claim.originalQty } },
+          }, { $inc: { 'items.$.billedQty': claim.qty }, $set: { salesInvoiceId: invoice._id } },
+          { new: true, session: dbSession }).lean();
+          if (!updated) throw new Error('The challan changed. Re-import it before posting.');
+          const status = updated.items.every(l => r2(l.qty - l.billedQty) === 0) ? DC_STATUS.INVOICED : DC_STATUS.PARTIAL;
+          await StoreDeliveryChallan.updateOne({ _id: updated._id }, { $set: { status } }, { session: dbSession });
+        }
+        for (const line of invoice.items) {
+          const challan = challans.find(c => String(c._id) === String(line.challanId));
+          line.stockMoves = await postStoreInvoiceLine({ invoice, challan, line, user: session, session: dbSession });
+        }
+        await StoreSalesInvoice.create([invoice], { session: dbSession });
+        await StoreInvoiceDraft.deleteOne({ _id: draftId }, { session: dbSession });
+      });
+    } catch (err) {
+      const existing = await StoreSalesInvoice.findOne(keyScope).lean();
+      if (existing) return retryResponse(existing);
+      return json({ error: err.message || 'Invoice posting failed.' }, 409);
+    }
+    return json({ ok: true, id: String(invoice._id), invoiceNo: invoice.invoiceNo });
+  }
 
   const created = await StoreSalesInvoice.create(invoice);
 

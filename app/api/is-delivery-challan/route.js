@@ -4,32 +4,43 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import StoreDeliveryChallan, { DC_STATUS, MODULE } from '@/models/StoreDeliveryChallan';
+import StockPoint from '@/models/StockPoint';
+import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import CompanyLocation from '@/models/CompanyLocation';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { nextSeriesNumber } from '@/lib/docnumber';
-import { resolveGstRate, gstModeForLocations } from '@/lib/storeGst';
+import { gstModeForLocations } from '@/lib/storeGst';
 import { applyStoreTotals, GST_MODE } from '@/lib/storeSell';
-import { shipStoreStock, assertStoreStockAvailable, StoreStockError } from '@/lib/storeStock';
-import { isDestinationStore, businessOfLocation } from '@/lib/storeLocations';
+import { destinationStores, isDestinationStore, businessOfLocation } from '@/lib/storeLocations';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
-/* /api/is-delivery-challan - list + create for Inter Store Sell.
-
-   SENDING SIDE ONLY. Raising one takes the goods out of the source store
-   (lib/storeStock.js shipStoreStock). The destination store accepts them on
-   .../[id]/receive, which creates its own barcode rows - despatching is not
-   receiving, exactly as on the Inter Company side.
-
-   STOCK IS NEVER TRUSTED FROM THE BROWSER, and neither is GST: every line's
-   rate is looked up from the HSN > Tax master (lib/storeGst.js) and every
-   money figure is recomputed here from quantity, rate and that looked-up
-   percentage. */
-
+/* New Inter Store DCs are non-posting until invoiced. */
 const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delivery challans' };
 const json = (d, s = 200) => Response.json(d, { status: s });
 
 export async function GET(req) {
+  const query = new URL(req.url).searchParams;
+  const invoiceImport = query.get('invoiceImport') === '1';
+  if (invoiceImport || query.get('destinations') === '1') {
+    const session = await requireSession();
+    if (!session) return json({ error: 'Unauthorized' }, 401);
+    await dbConnect();
+    const scope = await resolveAuthorizedScope(session, { businessId: query.get('business'), locationId: query.get('location') });
+    if (!scope.ok) return scopeErrorResponse(scope);
+    const denied = await screenDenial({ session, ...SCREEN, screen: invoiceImport ? SCREENS.IS_SALES_INVOICE : SCREEN.screen, action: PERM.CREATE, businessId: scope.businessId });
+    if (denied) return json({ error: denied.message }, 403);
+    if (invoiceImport) {
+      if (!scope.businessId || !scope.locationId) return json({ error: 'Select a source business and location.' }, 422);
+      const filter = { businessId: scope.businessId, locationId: scope.locationId, module: MODULE,
+        status: { $nin: [DC_STATUS.INVOICED, DC_STATUS.CANCELLED] },
+        $or: [{ postingStage: 'invoice' }, { receivedAt: { $ne: null } }] };
+      if (query.get('finYear')) filter.finYear = query.get('finYear');
+      const rows = await StoreDeliveryChallan.find(filter).sort({ dcDate: -1, _id: -1 }).lean();
+      return json({ rows: rows.filter(r => r.items.some(l => l.qty > (l.billedQty || 0))) });
+    }
+    return json(await destinationStores(scope.businessId, { excludeLocationId: scope.locationId }));
+  }
   return listStoreDocs(req, {
     Model: StoreDeliveryChallan,
     ...SCREEN,
@@ -111,7 +122,17 @@ export async function POST(req) {
   }
 
   /* intra-state (CGST + SGST) unless the two stores record different states */
-  let mode = gstModeForLocations(source, destination);
+  if (!isValidObjectId(data.stockPointId) || !isValidObjectId(data.toStockPointId)) {
+    return json({ error: 'Select both source and destination stock points.' }, 422);
+  }
+  const [fromPoint, toPoint] = await Promise.all([
+    StockPoint.exists({ _id: data.stockPointId, businessId: body.business, locationId: body.location }),
+    StockPoint.exists({ _id: data.toStockPointId, businessId: destination.businessId, locationId: destination._id }),
+  ]);
+  if (!fromPoint || !toPoint) return json({ error: 'Check the source and destination stock points.' }, 422);
+  const sourceFilter = challanSourceFilter({ businessId: body.business, locationId: body.location, stockPoint: data.stockPointId });
+  const seen = new Set();
+  const mode = gstModeForLocations(source, destination);
 
   const built = [];
 
@@ -122,31 +143,16 @@ export async function POST(req) {
     if (!barcodeNo) { errors['items.' + i] = 'Barcode is required on every line'; continue; }
     if (!(qty > 0)) { errors['items.' + i] = 'Quantity must be greater than zero'; continue; }
 
-    const row = await BarcodeLabel.findOne({
-      $and: [
-        { $or: [{ barcodeNo }, { barcodeGenerated: barcodeNo }] },
-        { status: BARCODE_STATUS.IN_STOCK },
-        {
-          $or: [
-            { businessId: String(body.business) },
-            { businessId: '' },
-            { businessId: { $exists: false } },
-          ],
-        },
-        /* The SOURCE store's row. One barcode can exist at several stores with
-           different item details and rates, and the line must describe the row
-           being shipped - the same scope the barcode lookup and the despatch
-           already use. */
-        {
-          $or: [
-            { locationId: String(body.location) },
-            { locationId: '' },
-            { locationId: { $exists: false } },
-          ],
-        },
-      ],
+    const rows = await BarcodeLabel.find({
+      ...sourceFilter, $or: [{ barcodeNo }, { barcodeGenerated: barcodeNo }], status: BARCODE_STATUS.IN_STOCK, qtyNum: { $gt: 0 },
     }).lean();
-
+    const row = rows[0];
+    const available = rows.reduce((sum, r) => sum + r.qtyNum, 0);
+    if (!Number.isFinite(qty) || !row || qty > Math.round(available * 100) / 100 || seen.has(row.barcodeNo || barcodeNo)) {
+      errors['items.' + i] = 'Duplicate barcode or insufficient source stock: ' + barcodeNo;
+      continue;
+    }
+    seen.add(row.barcodeNo || barcodeNo);
     const hsn = String(raw.hsn || row?.hsn || row?.hsnCode || '').trim();
     const unitRate = Number(raw.unitRate) || 0;
 
@@ -159,17 +165,10 @@ export async function POST(req) {
         + ' has no sale price - set its RSP / WSP or type a rate on the line.';
       continue;
     }
-    const resolved = await resolveGstRate({
-      businessId: body.business,
-      hsnCode: hsn,
-      amount: unitRate * qty,
-    });
-
-    if (!mode) mode = resolved.mode || GST_MODE.CGST_SGST;
-
     built.push({
       lineId: randomUUID(),
-      barcodeNo,
+      barcodeNo: row.barcodeNo || barcodeNo,
+      itemId: row.itemId || null,
       barcodeId: row ? String(row._id) : '',
       itemCode: raw.itemCode || row?.itemCode || '',
       itemName: raw.itemName || row?.printDescription || row?.supplierDescription || '',
@@ -180,7 +179,7 @@ export async function POST(req) {
       discountPct: Number(raw.discountPct) || 0,
       roffDiscount: Number(raw.roffDiscount) || 0,
       /* looked up, never taken from the request */
-      gstPct: resolved.gstPct,
+      gstPct: 0,
       /* line narration and the item photo, as entered / looked up */
       remarks: String(raw.remarks || '').trim(),
       image: String(raw.image || row?.imageUrl || ''),
@@ -194,21 +193,6 @@ export async function POST(req) {
 
   if (Object.keys(errors).length) return json({ errors }, 422);
 
-  /* Refuse a short line BEFORE the document is created. The challan number is
-     reserved atomically at save, so a document that could not be shipped used
-     to burn one and leave a gap in the store's series. The guarded write in
-     shipStoreStock below is still what actually protects the stock. */
-  try {
-    await assertStoreStockAvailable({
-      businessId: body.business,
-      locationId: body.location,
-      lines: built,
-    });
-  } catch (err) {
-    if (err instanceof StoreStockError) return json({ error: err.message }, err.status);
-    throw err;
-  }
-
   const totals = applyStoreTotals(built, {
     discountPercent: data.discountPercent,
     roundOffDiscountAmt: data.roundOffDiscountAmt,
@@ -221,6 +205,7 @@ export async function POST(req) {
     locationId: body.location,
     finYear: body.finYear || '',
     toLocationId: data.toLocationId,
+    toStockPointId: data.toStockPointId,
     toLocationName: destination.name || '',
     customerGstn: destination.gstin || '',
     customerAddress: addressOf(destination),
@@ -238,8 +223,8 @@ export async function POST(req) {
     roundOff: totals.roundOff,
     netValue: totals.netValue,
     items: totals.items,
-    status: DC_STATUS.DISPATCHED,
-    dispatchedAt: new Date(),
+    postingStage: 'invoice',
+    status: DC_STATUS.PENDING,
     createdBy: session.name || session.email || '',
   };
 
@@ -250,26 +235,6 @@ export async function POST(req) {
   });
 
   const created = await StoreDeliveryChallan.create(doc);
-
-  /* Take the goods out of the source store. If the movement fails - a line
-     asking for more than the store holds, or another request taking it first -
-     the document is removed again rather than left standing for stock that
-     never left. */
-  try {
-    const shipped = await shipStoreStock({
-      challan: created,
-      lines: created.items,
-      user: session,
-    });
-    await StoreDeliveryChallan.collection.updateOne(
-      { _id: created._id },
-      { $set: { items: shipped } }
-    );
-  } catch (err) {
-    await StoreDeliveryChallan.deleteOne({ _id: created._id });
-    if (err instanceof StoreStockError) return json({ error: err.message }, err.status);
-    throw err;
-  }
 
   return json({ ok: true, id: String(created._id), dcNo: created.dcNo });
 }

@@ -115,6 +115,7 @@ export async function POST(req) {
      rather than trusted from the picker. */
   const available = await IcDeliveryChallan.find({
     _id: { $in: ids },
+    transactionType: { $ne: 'consignment' },
     toBusinessId: doc.toBusinessId,
     toLocationId: doc.toLocationId,
     $or: [{ icSalesInvoiceId: null }, { icSalesInvoiceId: { $exists: false } }],

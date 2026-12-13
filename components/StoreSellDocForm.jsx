@@ -8,41 +8,6 @@ import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
 import { computeStoreLine, computeStoreTotals, GST_MODE, num, r2 } from '@/lib/storeSell';
 
-/* ==========================================================================
-   ONE creation form for the four Inter Store Sell documents.
-
-   The four share a shape - a date, two stores, barcode lines, GST and totals -
-   and differ only in where the lines come from:
-
-     challan    typed/scanned barcodes, priced from the item lookup
-     invoice    copied from a received Delivery Challan's saved lines
-     debitnote  copied from an invoice, with the quantity to adjust
-     return     copied from an invoice, with the quantity coming back
-
-   Copying from the upstream DOCUMENT (not re-entering items) is what keeps
-   the trail honest: an invoice bills exactly what the challan carried.
-
-   Every figure shown here is a preview. The API recomputes the lines, the GST
-   and the totals from the HSN > Tax master, so the saved document is the
-   server's arithmetic, not the browser's.
-
-   HEADER, Inter Store Delivery Challan:
-
-     Business          the company selected in the top bar.
-     Location Name     the destination store - any other store of the
-                       company, across its branches (lib/storeLocations.js).
-                       The source store is the top bar's location.
-     Customer GSTN     copied from the destination store's master record; the
-                       API re-derives it on save, so it is never trusted from
-                       the browser.
-     DC Date           as before, inside the selected financial year.
-     Stock Point       the dispatching store's point, scoped to that store.
-
-   SALES INVOICE. The Buying Store and Delivery Challan pickers are driven by
-   the challans that are ACTUALLY invoiceable - received, and with something
-   still unbilled - so neither list can offer a document the API will refuse.
-   ========================================================================== */
-
 const TITLES = {
   challan: 'Add Inter Store Delivery Challan',
   invoice: 'Add Inter Store Sales Invoice',
@@ -67,6 +32,7 @@ const asStore = (o) => ({
   value: String(o.value),
   label: String(o.label || 'Store'),
   gstin: String(o.gstin || ''),
+  businessId: String(o.businessId || ''), businessName: o.businessName || '',
   state: String(o.state || ''),
 });
 
@@ -76,6 +42,7 @@ export default function StoreSellDocForm({ kind }) {
 
   const [header, setHeader] = useState(() => ({
     [DATE_KEY[kind]]: today(),
+    toBusinessId: '', toStockPointId: '',
     toLocationId: '',
     stockPointId: '',
     remarks: '',
@@ -84,12 +51,23 @@ export default function StoreSellDocForm({ kind }) {
   const [barcode, setBarcode] = useState('');
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState(null);
+  const postingKey = useRef(null);
+  const picker = useRef(null);
+  const importRequest = useRef(0);
+  const [search, setSearch] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [importStatus, setImportStatus] = useState('');
   const sourceVersion = useRef(0);
   const { registerSourceChangeGuard } = scope;
 
   const [stores, setStores] = useState([]);
   const [upstreamAll, setUpstreamAll] = useState([]);
   const [upstreamId, setUpstreamId] = useState('');
+  const [requestedDc, setRequestedDc] = useState('');
+  useEffect(() => {
+    if (kind === 'invoice') setRequestedDc(new URLSearchParams(window.location.search).get('dc') || '');
+  }, [kind]);
   const [upstreamDoc, setUpstreamDoc] = useState(null);
   const [loadingUpstream, setLoadingUpstream] = useState(false);
 
@@ -121,7 +99,7 @@ export default function StoreSellDocForm({ kind }) {
     let off = false;
     setStoresLoading(true);
     setStoresError('');
-    fetch('/api/options?ref=companylocations&groupStores=1&business=' + scope.business, { cache: 'no-store' })
+    fetch('/api/is-delivery-challan?destinations=1&business=' + scope.business + '&location=' + scope.location, { cache: 'no-store' })
       .then((r) => {
         if (!r.ok) throw new Error('Could not load the store list.');
         return r.json();
@@ -136,7 +114,7 @@ export default function StoreSellDocForm({ kind }) {
            not asked a question with a single answer (same as the IC form) */
         setHeader((h) => (list.some((o) => o.value === h.toLocationId)
           ? h
-          : { ...h, toLocationId: list[0]?.value || '' }));
+          : { ...h, toLocationId: '', toStockPointId: '' }));
       })
       .catch(() => {
         if (off) return;
@@ -179,7 +157,7 @@ export default function StoreSellDocForm({ kind }) {
          document). The two adjustments are raised by the BUYING store, so the
          invoices are the ones addressed TO it - filtered by `toLocationId`.
          Asking for the wrong side is what would leave both screens empty. */
-      if (kind === 'invoice') qs.set('fromLocationId', scope.location);
+      if (kind === 'invoice') { qs.set('location', scope.location); qs.set('invoiceImport', '1'); }
       else qs.set('toLocationId', scope.location);
 
       const url = kind === 'invoice'
@@ -196,8 +174,7 @@ export default function StoreSellDocForm({ kind }) {
 
       const rows = (d.rows || []).filter((row) => {
         if (kind === 'invoice') {
-          /* must have been received, and still have something unbilled */
-          if (!row.receivedAt) return false;
+          if (row.status === 'cancelled' || (!row.receivedAt && row.postingStage !== 'invoice')) return false;
           return (row.items || []).some((l) => r2(num(l.qty) - num(l.billedQty)) > 0);
         }
         return (row.items || []).some((l) => r2(num(l.qty) - num(l.returnedQty) - num(l.debitedQty)) > 0);
@@ -239,17 +216,21 @@ export default function StoreSellDocForm({ kind }) {
   ), [kind, header.toLocationId, upstreamAll]);
 
   const pickUpstream = useCallback(async (id) => {
+    const request = ++importRequest.current;
+    postingKey.current = kind === 'invoice' ? crypto.randomUUID() : null;
     setUpstreamId(id);
     setUpstreamDoc(null);
     setLines([]);
     if (!id) return;
 
-    const url = (kind === 'invoice' ? '/api/is-delivery-challan/' : '/api/is-sales-invoice/') + id;
+    const url = (kind === 'invoice' ? '/api/is-delivery-challan/' : '/api/is-sales-invoice/') + id + (kind === 'invoice' ? '?invoicePreview=1' : '');
     try {
       const r = await fetch(url, { cache: 'no-store' });
       const d = await r.json();
+      if (request !== importRequest.current) return;
       if (!r.ok || !d.doc) { setFlash({ type: 'err', msg: d.error || 'Could not load that document.' }); return; }
       setUpstreamDoc(d.doc);
+      if (kind === 'invoice') setHeader(h => ({ ...h, toLocationId: String(d.doc.toLocationId) }));
 
       const rows = (d.doc.items || []).map((l) => {
         const remaining = kind === 'invoice'
@@ -263,11 +244,29 @@ export default function StoreSellDocForm({ kind }) {
         };
       }).filter((l) => l.maxQty > 0);
 
-      setLines(rows);
+      if (kind === 'invoice' && d.doc.draft) {
+        const draft = d.doc.draft;
+        setHeader(h => ({ ...h, invoiceDate: String(draft.invoiceDate).slice(0,10), remarks: draft.remarks }));
+        setLines(rows.map(l => ({ ...l, qty: Math.min(l.maxQty, draft.lines.find(saved => saved.lineId === l.lineId)?.qty || 0) })));
+      } else setLines(rows);
     } catch {
       setFlash({ type: 'err', msg: 'Could not reach the server.' });
     }
   }, [kind]);
+
+  useEffect(() => {
+    if (kind === 'invoice') {
+      setUpstreamAll([]);
+      pickUpstream('');
+    }
+  }, [kind, scope.business, scope.location, scope.finYear, pickUpstream]);
+
+  useEffect(() => {
+    if (requestedDc && upstreamAll.some(row => row._id === requestedDc)) {
+      setRequestedDc('');
+      pickUpstream(requestedDc);
+    }
+  }, [requestedDc, upstreamAll, pickUpstream]);
 
   /* ------------------------------------------------------------ barcode -- */
 
@@ -280,7 +279,7 @@ export default function StoreSellDocForm({ kind }) {
     }
     const version = sourceVersion.current;
     try {
-      const qs = new URLSearchParams({ business: scope.business, location: scope.location, barcode: code });
+      const qs = new URLSearchParams({ business: scope.business, location: scope.location, stockPoint: header.stockPointId, barcode: code });
       const r = await fetch('/api/is-delivery-challan/item-lookup?' + qs, { cache: 'no-store' });
       const d = await r.json();
       if (version !== sourceVersion.current) return;
@@ -299,7 +298,7 @@ export default function StoreSellDocForm({ kind }) {
         unitRate: d.found.unitRate,
         discountPct: 0,
         roffDiscount: 0,
-        gstPct: d.found.gstPct,
+        gstPct: 0,
         image: d.found.image || '',
         remarks: '',
       }]);
@@ -328,6 +327,11 @@ export default function StoreSellDocForm({ kind }) {
   const sourceBusiness = scope.businesses.find((o) => o.value === scope.business);
   const sourceStore = (scope.locations || []).find((o) => String(o.value) === String(scope.location || ''));
   const destStore = stores.find((o) => o.value === header.toLocationId);
+  const destinationBusinesses = new Map(stores.map(o => [o.businessId, o.businessName]));
+  const destPoints = useOptions('stockpoint', '', kind === 'challan' && !!destStore, {
+    business: destStore?.businessId, location: header.toLocationId, transferTarget: '1',
+  });
+
 
   /* Intra-state (CGST + SGST) unless the two stores record different states -
      the same rule lib/storeGst.js applies on save, so the preview matches. */
@@ -344,7 +348,7 @@ export default function StoreSellDocForm({ kind }) {
     [lines, mode]
   );
 
-  async function save() {
+  async function save(draft = false) {
     if (busy) return;
     setBusy(true);
     setFlash(null);
@@ -365,6 +369,7 @@ export default function StoreSellDocForm({ kind }) {
           data: {
             toLocationId: header.toLocationId,
             dcDate: header.dcDate,
+            toStockPointId: header.toStockPointId,
             stockPointId: header.stockPointId || undefined,
             remarks: header.remarks,
             items: lines.map((l) => ({
@@ -407,6 +412,7 @@ export default function StoreSellDocForm({ kind }) {
           finYear: scope.finYear,
           data: {
             toLocationId: header.toLocationId,
+            postingKey: postingKey.current, intent: draft === true ? 'draft' : 'post',
             deliveryChallanIds: [upstreamId],
             invoiceDate: header.invoiceDate,
             remarks: header.remarks,
@@ -447,6 +453,7 @@ export default function StoreSellDocForm({ kind }) {
         return;
       }
 
+      if (d.draft) { setFlash({ type: 'ok', msg: 'Draft saved. Import this DC again to resume.' }); return; }
       router.push('/admin/transaction/interstoresell/' + (
         kind === 'challan' ? 'deliverychallan'
         : kind === 'invoice' ? 'salesinvoice'
@@ -467,7 +474,7 @@ export default function StoreSellDocForm({ kind }) {
     : 'salesreturn'
   );
 
-  const columns = kind === 'challan' ? 17 : 16;
+  const columns = kind === 'challan' ? 13 : 16;
 
   return (
     <div className="card">
@@ -492,17 +499,22 @@ export default function StoreSellDocForm({ kind }) {
         {kind === 'challan' ? (
           <div className="form-grid-4">
             <div>
-              <label htmlFor="store-challan-business" className="f-label">Business<span className="f-req">*</span></label>
-              <input id="store-challan-business" className="f-input bg-[#eff2f7] text-inkmuted" value={sourceBusiness?.label || ''} readOnly />
+              <label htmlFor="store-challan-business" className="f-label">Destination Business *</label>
+              <select id="store-challan-business" className="f-input" value={header.toBusinessId}
+                onChange={e => setHeader(h => ({ ...h, toBusinessId: e.target.value, toLocationId: '', toStockPointId: '' }))}>
+                <option value="">--Select--</option>
+                {[...destinationBusinesses].map(([id,name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
             </div>
 
             <div>
-              <label className="f-label">Location Name<span className="f-req">*</span></label>
+              <label htmlFor="store-challan-destination" className="f-label">Location Name<span className="f-req">*</span></label>
               <select
                 className="f-input"
+                id="store-challan-destination"
                 value={header.toLocationId}
                 disabled={!scope.business || !scope.locationReady || storesLoading || stores.length === 0}
-                onChange={(e) => setHeader((h) => ({ ...h, toLocationId: e.target.value }))}
+                onChange={(e) => setHeader((h) => ({ ...h, toLocationId: e.target.value, toStockPointId: '' }))}
               >
                 <option value="">
                   {!scope.business ? 'Select a business first'
@@ -511,21 +523,18 @@ export default function StoreSellDocForm({ kind }) {
                     : stores.length ? '--Select--'
                     : 'No other store in this company'}
                 </option>
-                {stores.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {stores.filter(o => o.businessId === header.toBusinessId).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
               {storesError && <div className="f-err">{storesError}</div>}
             </div>
 
             <div>
-              <label className="f-label">Customer GSTN</label>
-              <input
-                className="f-input bg-[#eff2f7] text-inkmuted"
-                readOnly
-                value={destStore?.gstin || ''}
-                placeholder="From the store master"
-              />
+              <label htmlFor="store-challan-target-point" className="f-label">Destination Stock Point *</label>
+              <select id="store-challan-target-point" className="f-input" value={header.toStockPointId} onChange={e => setHeader(h => ({ ...h, toStockPointId: e.target.value }))}>
+                <option value="">--Select--</option>
+                {destPoints.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
             </div>
-
             <div>
               <label className="f-label">DC Date<span className="f-req">*</span></label>
               <input
@@ -578,7 +587,7 @@ export default function StoreSellDocForm({ kind }) {
                     {buyingStores.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
                   {!loadingUpstream && !buyingStores.length && (
-                    <div className="f-hint">No received Delivery Challan is waiting to be invoiced.</div>
+                    <div className="f-hint">No eligible Delivery Challan is waiting to be invoiced.</div>
                   )}
                 </>
               ) : (
@@ -622,7 +631,30 @@ export default function StoreSellDocForm({ kind }) {
                 {kind === 'invoice' ? 'Delivery Challan' : 'Sales Invoice'}
                 <span className="f-req">*</span>
               </label>
-              <select
+              {kind === 'invoice' ? <>
+                <button type="button" className="btn btn-outline" disabled={loadingUpstream || busy} onClick={() => picker.current.showModal()}>Import DC</button>
+                {upstreamDoc && <strong className="ml-3">{upstreamDoc.dcNo}</strong>}
+                <dialog ref={picker} aria-label="Import Delivery Challan" className="m-auto w-full max-w-4xl rounded-lg border border-line p-5 backdrop:bg-black/40">
+                  <div className="flex items-center justify-between"><h2>Import Delivery Challan</h2><button type="button" onClick={() => picker.current.close()}>Close</button></div>
+                  <div className="my-3 grid gap-2 md:grid-cols-4">
+                    <input className="f-input" aria-label="Search DC, barcode or item code" placeholder="DC, barcode or item code" value={search} onChange={e => setSearch(e.target.value)} />
+                    <label>From<input className="f-input" type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} /></label>
+                    <label>To<input className="f-input" type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} /></label>
+                    <label>Status<select className="f-input" value={importStatus} onChange={e => setImportStatus(e.target.value)}><option value="">All eligible</option><option value="pending">Pending</option><option value="partial">Partially invoiced</option></select></label>
+                  </div>
+                  <table className="w-full"><thead><tr>{['DC Number','Date','Destination','DC Qty','Invoiced','Pending',''].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>
+                    {upstream.filter(row => {
+                      const date = String(row.dcDate || '').slice(0,10);
+                      const billed = row.items.some(l => l.billedQty > 0);
+                      return (!importStatus || (importStatus === 'partial') === billed) && (!dateFrom || date >= dateFrom) && (!dateTo || date <= dateTo)
+                        && [row.dcNo, ...row.items.flatMap(l => [l.barcodeNo,l.itemCode])].some(v => String(v || '').toLowerCase().includes(search.trim().toLowerCase()));
+                    }).map(row => { const billed = row.items.reduce((sum,l) => sum + num(l.billedQty),0); return <tr key={row._id}>
+                      <td>{row.dcNo}</td><td>{fmtDate(row.dcDate)}</td><td>{row.toLocationName}</td><td>{row.totalQty}</td><td>{qtyText(billed)}</td><td>{qtyText(row.totalQty-billed)}</td>
+                      <td><button type="button" className="btn btn-primary" onClick={() => { picker.current.close(); pickUpstream(row._id); }}>Import</button></td></tr>; })}
+                  </tbody></table>
+                  {!upstream.length && <p>No eligible challans for this store.</p>}
+                </dialog>
+              </> : (              <select
                 className="f-input"
                 value={upstreamId}
                 disabled={loadingUpstream || (kind === 'invoice' && !header.toLocationId)}
@@ -645,7 +677,7 @@ export default function StoreSellDocForm({ kind }) {
                     {money(row.netValue)}
                   </option>
                 ))}
-              </select>
+              </select> )}
             </div>
 
             {upstreamDoc && (
@@ -665,7 +697,7 @@ export default function StoreSellDocForm({ kind }) {
               <span className="field-label">Barcode</span>
               <input
                 className="f-input"
-                placeholder="Scan or type a barcode, then Enter"
+                placeholder="Enter a barcode or item code"
                 value={barcode}
                 onChange={(e) => setBarcode(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scan(); } }}
@@ -690,11 +722,11 @@ export default function StoreSellDocForm({ kind }) {
                 <th className="!text-right" style={{ width: 90 }}>Qty</th>
                 <th className="!text-right" style={{ width: 90 }}>Rate</th>
                 <th className="!text-right" style={{ width: 80 }}>Disc %</th>
-                <th className="!text-right" style={{ width: 90 }}>GST %</th>
+                {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>GST %</th>}
                 <th className="!text-right" style={{ width: 100 }}>Taxable</th>
-                <th className="!text-right" style={{ width: 90 }}>IGST</th>
-                <th className="!text-right" style={{ width: 90 }}>CGST</th>
-                <th className="!text-right" style={{ width: 90 }}>SGST</th>
+                {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>IGST</th>}
+                {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>CGST</th>}
+                {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>SGST</th>}
                 <th className="!text-right" style={{ width: 100 }}>Net</th>
                 <th style={{ width: 180 }}>Narration</th>
                 <th style={{ width: 56 }}>Image</th>
@@ -729,7 +761,7 @@ export default function StoreSellDocForm({ kind }) {
                         onChange={(e) => setLine(i, 'qty', e.target.value)}
                       />
                       {l.maxQty !== undefined && (
-                        <div className="text-[11px] text-inkmuted">Max: {qtyText(l.maxQty)}</div>
+                        <div className="text-[11px] text-inkmuted">{kind === 'invoice' ? 'Pending' : 'Max'}: {qtyText(l.maxQty)}</div>
                       )}
                     </td>
                     <td className="!text-right">
@@ -754,11 +786,11 @@ export default function StoreSellDocForm({ kind }) {
                         />
                       ) : money(l.discountPct)}
                     </td>
-                    <td className="!text-right">{num(l.gstPct)}%</td>
+                    {kind !== 'challan' && <td className="!text-right">{num(l.gstPct)}%</td>}
                     <td className="!text-right">{money(c.beforeTax)}</td>
-                    <td className="!text-right">{money(c.igst)}</td>
-                    <td className="!text-right">{money(c.cgst)}</td>
-                    <td className="!text-right">{money(c.sgst)}</td>
+                    {kind !== 'challan' && <td className="!text-right">{money(c.igst)}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{money(c.cgst)}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{money(c.sgst)}</td>}
                     <td className="!text-right font-semibold">{money(c.netAmount)}</td>
                     <td>
                       {kind === 'challan' ? (
@@ -793,14 +825,14 @@ export default function StoreSellDocForm({ kind }) {
         <div className="flex flex-wrap justify-end gap-4">
           <div className="min-w-[320px] rounded border border-line p-3 text-[13px]">
             <div className="flex justify-between gap-6"><span>Taxable Value</span><span>{money(totals.taxableValue)}</span></div>
-            {mode === GST_MODE.IGST ? (
+            {kind !== 'challan' && (mode === GST_MODE.IGST ? (
               <div className="flex justify-between gap-6"><span>IGST</span><span>{money(totals.igstTotal)}</span></div>
             ) : (
               <>
                 <div className="flex justify-between gap-6"><span>CGST</span><span>{money(totals.cgstTotal)}</span></div>
                 <div className="flex justify-between gap-6"><span>SGST</span><span>{money(totals.sgstTotal)}</span></div>
               </>
-            )}
+            ))}
             <div className="flex justify-between gap-6"><span>Round Off</span><span>{money(totals.roundOff)}</span></div>
             <div className="mt-1 flex justify-between gap-6 border-t border-line pt-1 text-[14px] font-bold">
               <span>Net Value</span><span>{money(totals.netValue)}</span>
@@ -809,12 +841,13 @@ export default function StoreSellDocForm({ kind }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3">
-          <button type="button" className="btn btn-primary" disabled={busy || !scope.business} onClick={save}>
-            {busy ? <span className="spin" /> : <Icon name="save" size={14} />} Save
+          {kind === 'invoice' && upstreamDoc?.postingStage === 'invoice' && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => save(true)}>Save draft</button>}
+          <button type="button" className="btn btn-primary" disabled={busy || !scope.business} onClick={() => save(false)}>
+            {busy ? <span className="spin" /> : <Icon name="save" size={14} />} {kind === 'invoice' ? 'Post Sales Invoice' : 'Save'}
           </button>
           <span className="text-[13px] text-inkmuted">
             {totals.totalQty ? qtyText(totals.totalQty) + ' qty, ' + lines.length + ' line(s).' : 'No lines yet.'}
-            {' '}GST is looked up from the HSN Master on save - it is not typed here.
+            {' '}{kind === 'challan' ? 'Stock moves when the Sales Invoice is posted.' : 'GST follows the invoice tax rules.'}
           </span>
         </div>
       </div>

@@ -1,3 +1,9 @@
+import { resolveLineGst } from '@/lib/storeGst';
+import StoreInvoiceDraft from '@/models/StoreInvoiceDraft';
+import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
+import { challanSourceFilter } from '@/lib/icBarcodeLookup';
+import { applyStoreTotals, r2 } from '@/lib/storeSell';
+import StockPoint from '@/models/StockPoint';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
@@ -32,6 +38,13 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  if (new URL(req.url).searchParams.get('invoicePreview') === '1' && doc.postingStage === 'invoice') {
+    const sourceDenied = await assertDocumentLocationAccess(session, doc, { locationKeys: ['locationId'] });
+    if (sourceDenied) return sourceDenied;
+    if (['cancelled', 'invoiced'].includes(doc.status)) return json({ error: 'This DC is no longer eligible.' }, 409);
+    doc.draft = await StoreInvoiceDraft.findById(String(session.id) + '/' + String(doc._id)).lean();
+    doc.items = await Promise.all(doc.items.map(async line => ({ ...line, gstPct: (await resolveLineGst({ businessId: doc.businessId, documentMode: doc.gstMode, line: { ...line, qty: line.qty - (line.billedQty || 0) } })).gstPct })));
+  }
   return json({ doc: { ...doc, _id: String(doc._id) } });
 }
 
@@ -57,12 +70,12 @@ export async function PUT(req, { params }) {
   if (!existing) return json({ error: 'Not found' }, 404);
 
   const locDenied = await assertDocumentLocationAccess(session, existing, {
-    locationKeys: ['locationId', 'toLocationId', 'fromLocationId'],
+    locationKeys: existing.postingStage === 'invoice' ? ['locationId'] : ['locationId', 'toLocationId', 'fromLocationId'],
   });
   if (locDenied) return locDenied;
 
   const denied = await screenDenial({
-    session, ...SCREEN, action: PERM.UPDATE, businessId: body.business || existing.businessId,
+    session, ...SCREEN, action: PERM.UPDATE, businessId: existing.businessId,
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
@@ -79,11 +92,35 @@ export async function PUT(req, { params }) {
 
   const patch = { updatedBy: session.name || session.email || '' };
   if (body.data?.remarks !== undefined) patch.remarks = String(body.data.remarks || '');
+  if (body.data?.stockPointId !== undefined && existing.postingStage === 'invoice') {
+    const point = body.data.stockPointId;
+    if (!isValidObjectId(point) || !await StockPoint.exists({ _id: point, businessId: existing.businessId, locationId: existing.locationId })) return json({ error: 'Invalid source stock point.' }, 422);
+  }
   if (body.data?.stockPointId !== undefined) {
     patch.stockPointId = isValidObjectId(body.data.stockPointId) ? body.data.stockPointId : null;
   }
 
-  await StoreDeliveryChallan.collection.updateOne({ _id: existing._id }, { $set: patch });
+  if (existing.postingStage === 'invoice' && (body.data?.quantities || patch.stockPointId)) {
+    const quantities = body.data?.quantities || {};
+    const items = existing.items.map(line => ({ ...line, qty: Number(quantities[line.lineId] ?? line.qty) }));
+    const source = challanSourceFilter({ businessId: existing.businessId, locationId: existing.locationId, stockPoint: String(patch.stockPointId || existing.stockPointId) });
+    for (const line of items) {
+      const rows = await BarcodeLabel.find({
+        ...source, $or: [{ barcodeNo: line.barcodeNo }, { barcodeGenerated: line.barcodeNo }],
+        status: BARCODE_STATUS.IN_STOCK, qtyNum: { $gt: 0 },
+      }).select('qtyNum').lean();
+      const available = r2(rows.reduce((sum, row) => sum + row.qtyNum, 0));
+      if (!(line.qty > 0) || r2(line.qty) !== line.qty || line.qty > available) {
+        return json({ error: 'Invalid or unavailable quantity for ' + line.barcodeNo }, 422);
+      }
+    }
+    const totals = applyStoreTotals(items, { mode: existing.gstMode, discountPercent: existing.discountPercent, roundOffDiscountAmt: existing.roundOffDiscountAmt });
+    const { calc, ...stored } = totals;
+    Object.assign(patch, stored);
+  }
+
+  const result = await StoreDeliveryChallan.updateOne({ _id: existing._id, salesInvoiceId: null, receivedAt: null, status: { $ne: 'cancelled' }, ...(existing.updatedAt ? { updatedAt: existing.updatedAt } : {}) }, { $set: patch });
+  if (!result.matchedCount) return json({ error: 'This challan can no longer be edited.' }, 409);
   return json({ ok: true, id });
 }
 
@@ -99,7 +136,7 @@ export async function DELETE(req, { params }) {
   if (!existing) return json({ ok: true });
 
   const locDenied = await assertDocumentLocationAccess(session, existing, {
-    locationKeys: ['locationId', 'toLocationId', 'fromLocationId'],
+    locationKeys: existing.postingStage === 'invoice' ? ['locationId'] : ['locationId', 'toLocationId', 'fromLocationId'],
   });
   if (locDenied) return locDenied;
 
@@ -125,6 +162,14 @@ export async function DELETE(req, { params }) {
     );
   }
 
+  if (existing.postingStage === 'invoice') {
+    const result = await StoreDeliveryChallan.updateOne(
+      { _id: id, salesInvoiceId: null, status: 'pending_invoice' },
+      { $set: { status: 'cancelled', updatedBy: session.name || session.email || '' } }
+    );
+    return result.modifiedCount || existing.status === 'cancelled'
+      ? json({ ok: true }) : json({ error: 'This challan changed. Reload it before cancelling.' }, 409);
+  }
   /* the goods left the source store but never arrived - put them back */
   await restoreDespatchedStock({ challan: existing, user: session });
   await StoreDeliveryChallan.findByIdAndDelete(id);

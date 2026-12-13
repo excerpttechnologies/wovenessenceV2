@@ -1,16 +1,7 @@
 'use client';
 import ListView from '@/components/ListView';
+import { useScope } from '@/components/ScopeContext';
 import StoreReceivePanel from '@/components/StoreReceivePanel';
-
-/* Inter Store Sell > Delivery Challan - list.
-
-   Same ListView the rest of the ERP uses, so search, filters, summary boxes,
-   pagination, column sorting and the View drawer behave exactly as they do on
-   every other transaction screen.
-
-   Status is the receipt state: Dispatched means the goods have left the
-   source store and the destination has not accepted them yet; Received means
-   they have. Invoiced means a Sales Invoice has billed them. */
 
 const CONFIG = {
   title: 'Inter Store Delivery Challans',
@@ -22,7 +13,8 @@ const CONFIG = {
   pager: 'numbered',
   sortable: true,
   nowrapHead: true,
-  actionIcons: ['view', 'edit', 'print', 'delete'],
+  actionIcons: r => ['view', ...(r.status === 'cancelled' || r.salesInvoiceId ? [] : ['edit']), 'print', ...(r.receivedAt || r.salesInvoiceId || r.status === 'cancelled' ? [] : ['delete'])],
+  actionTitles: { delete: 'Cancel DC' },
   printHref: (r) => '/admin/transaction/interstoresell/deliverychallan/print/' + r._id,
   summaryCards: [
     { k: 'count', label: 'Total DC No' },
@@ -39,9 +31,12 @@ const CONFIG = {
       type: 'select',
       all: 'All Statuses',
       opts: [
+        { v: 'pending_invoice', l: 'Pending Invoice' },
+        { v: 'partially_invoiced', l: 'Partially Invoiced' },
         { v: 'dispatched', l: 'Dispatched' },
         { v: 'received', l: 'Received' },
         { v: 'invoiced', l: 'Invoiced' },
+        { v: 'cancelled', l: 'Cancelled' },
       ],
     },
     { k: 'startDate', label: 'Start Date', type: 'date' },
@@ -60,15 +55,24 @@ const CONFIG = {
     { k: 'taxableValue', t: 'Taxable Value', f: 'amount' },
     { k: 'netValue', t: 'Total Value', f: 'amount' },
     {
-      k: 'receivedAt',
+      k: 'status',
       t: 'Status',
       f: 'badges',
-      value: (r) => (r.receivedAt ? 'Received' : 'Dispatched'),
+      value: (r) => String(r.status || '').replaceAll('_', ' '),
       tone: (v) => (v === 'Received' ? 'green' : 'yellow'),
     },
   ],
 };
 
 export default function StoreDeliveryChallanListPage() {
-  return <ListView cfg={CONFIG} />;
+  const { location } = useScope();
+  return <ListView cfg={{ ...CONFIG, columns: [...CONFIG.columns, {
+    k: 'salesInvoiceId', t: 'Sales Invoice', render: row => (
+      <div className="flex gap-2">
+        {String(row.locationId) === location && ['pending_invoice', 'partially_invoiced', 'received'].includes(row.status) &&
+          <a className="text-brand-link" href={'/admin/transaction/interstoresell/salesinvoice/add?dc=' + row._id}>Generate Sales Invoice</a>}
+        {row.salesInvoiceId && <a className="text-brand-link" href={'/admin/transaction/interstoresell/salesinvoice/print/' + row.salesInvoiceId}>View invoice</a>}
+      </div>
+    ),
+  }] }} />;
 }

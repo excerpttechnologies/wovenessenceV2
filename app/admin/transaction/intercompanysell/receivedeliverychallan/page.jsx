@@ -62,7 +62,7 @@ export default function ReceiveDeliveryChallanPage() {
   const label = (id) => labels[String(id)] || '-';
 
   const load = useCallback(async () => {
-    if (!scope.business) { setRows([]); setPending([]); return; }
+    if (!scope.business || !scope.locationReady) { setRows([]); setPending([]); return; }
     setLoading(true);
 
     /* The endpoint answers one state at a time - receivedAt is either null or
@@ -112,7 +112,7 @@ export default function ReceiveDeliveryChallanPage() {
     } finally {
       setLoading(false);
     }
-  }, [scope.business, scope.location, scope.finYear, tab]);
+  }, [scope.business, scope.location, scope.locationReady, scope.finYear, tab]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -131,7 +131,7 @@ export default function ReceiveDeliveryChallanPage() {
       const r = await fetch('/api/ic-receive-delivery-challan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: row._id, business: scope.business }),
+        body: JSON.stringify({ id: row._id, business: scope.business, location: scope.location }),
       });
       const d = await r.json();
       if (!r.ok) {
@@ -149,7 +149,8 @@ export default function ReceiveDeliveryChallanPage() {
 
   /* Receive All pending challans at once */
   async function approveAll() {
-    if (pending.length === 0) {
+    const receivable = pending.filter(row => row.transactionType !== 'consignment' || scope.location === String(row.toLocationId));
+    if (!receivable.length) {
       setFlash({ type: 'err', msg: 'No pending challans to receive.' });
       return;
     }
@@ -157,19 +158,19 @@ export default function ReceiveDeliveryChallanPage() {
     setFlash(null);
     try {
       const results = await Promise.allSettled(
-        pending.map((row) =>
+        receivable.map((row) =>
           fetch('/api/ic-receive-delivery-challan', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: row._id, business: scope.business }),
+            body: JSON.stringify({ id: row._id, business: scope.business, location: scope.location }),
           }).then((r) => r.json())
         )
       );
       const failed = results.filter((r) => r.status === 'rejected' || !r.value?.ok);
       if (failed.length > 0) {
-        setFlash({ type: 'err', msg: `Failed to receive ${failed.length} of ${pending.length} challans.` });
+        setFlash({ type: 'err', msg: `Failed to receive ${failed.length} of ${receivable.length} challans.` });
       } else {
-        setFlash({ type: 'ok', msg: `All ${pending.length} challans received successfully.` });
+        setFlash({ type: 'ok', msg: `All ${receivable.length} challans received successfully.` });
         load();
       }
     } catch {
@@ -345,7 +346,7 @@ export default function ReceiveDeliveryChallanPage() {
                           type="button"
                           className="act-btn act-green disabled:opacity-50"
                           title={'Approve challan ' + (row.dcNo || '')}
-                          disabled={busy === row._id}
+                          disabled={busy === row._id || (row.transactionType === 'consignment' && scope.location !== String(row.toLocationId))}
                           onClick={() => approve(row)}
                         >
                           <Icon name="check" size={12} />
@@ -387,7 +388,7 @@ export default function ReceiveDeliveryChallanPage() {
                   <td>{day(row.dcDate)}</td>
                   <td>{label(tab === 'returns' ? other(row).locationId : row.locationId)}</td>
                   <td className="whitespace-nowrap px-3 text-center">{money(row.totalQty)}</td>
-                  <td className="whitespace-nowrap px-3 text-center">{money(row.netValue)}</td>
+                  <td className="whitespace-nowrap px-3 text-center">{row.transactionType === 'consignment' ? '?' : money(row.netValue)}</td>
                   <td className="whitespace-nowrap">
                     {tab === 'returns' ? (
                       <span className="font-semibold text-danger">
@@ -541,7 +542,7 @@ export default function ReceiveDeliveryChallanPage() {
               <th>UOM</th>
               <th>HSN</th>
               <th>Item Name / Description</th>
-              <th>{detailRow.priceMode === 'PROFIT_SHARING' ? 'Transfer Rate' : 'RSP Price'}</th>
+              <th>{detailRow.transactionType === 'consignment' ? 'Item Code' : detailRow.priceMode === 'PROFIT_SHARING' ? 'Transfer Rate' : 'RSP Price'}</th>
               <th className="text-center">Returned</th>
               {tab === 'received' && <th className="text-center">Return Qty</th>}
             </tr>
@@ -560,7 +561,7 @@ export default function ReceiveDeliveryChallanPage() {
                   <td>{line.uom || '-'}</td>
                   <td>{line.hsn || '-'}</td>
                   <td>{line.itemName || '-'}</td>
-                  <td className="text-center">{money(line.unitRate)}</td>
+                  <td className="text-center">{detailRow.transactionType === 'consignment' ? (line.itemCode || '-') : money(line.unitRate)}</td>
                   <td className="text-center">
                     {Number(line.returnedQty)
                       ? <span className="font-semibold text-danger">{money(line.returnedQty)}</span>

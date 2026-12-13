@@ -18,6 +18,7 @@ export default function StoreDeliveryChallanEditPage({ params }) {
   const router = useRouter();
 
   const [doc, setDoc] = useState(null);
+  const [quantities, setQuantities] = useState({});
   const [remarks, setRemarks] = useState('');
   const [stockPointId, setStockPointId] = useState('');
   const [stockPoints, setStockPoints] = useState([]);
@@ -39,7 +40,7 @@ export default function StoreDeliveryChallanEditPage({ params }) {
 
         if (d.doc.businessId) {
           const or = await fetch(
-            '/api/options?ref=stockpoint&business=' + d.doc.businessId,
+            '/api/options?ref=stockpoint&business=' + d.doc.businessId + '&location=' + d.doc.locationId,
             { cache: 'no-store' }
           );
           if (or.ok && !off) {
@@ -61,7 +62,7 @@ export default function StoreDeliveryChallanEditPage({ params }) {
       const r = await fetch('/api/is-delivery-challan/' + id, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: { remarks, stockPointId } }),
+        body: JSON.stringify({ data: { remarks, stockPointId, ...(doc.postingStage === 'invoice' ? { quantities } : {}) } }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setFlash({ type: 'err', msg: d.error || 'Could not save.' }); return; }
@@ -81,7 +82,7 @@ export default function StoreDeliveryChallanEditPage({ params }) {
     );
   }
 
-  const locked = Boolean(doc.receivedAt || doc.salesInvoiceId);
+  const locked = Boolean(doc.receivedAt || doc.salesInvoiceId || doc.status === 'cancelled');
 
   return (
     <div className="card">
@@ -102,7 +103,7 @@ export default function StoreDeliveryChallanEditPage({ params }) {
 
         {locked && (
           <div className="flash flash-err">
-            {doc.salesInvoiceId
+            {doc.status === 'cancelled' ? 'This challan is cancelled.' : doc.salesInvoiceId
               ? 'This challan is already on a Sales Invoice - it can no longer be edited.'
               : 'The destination store has received this challan - it can no longer be edited.'}
           </div>
@@ -152,10 +153,27 @@ export default function StoreDeliveryChallanEditPage({ params }) {
           </label>
         </div>
 
-        <div className="text-[12.5px] text-inkmuted">
-          Quantity, rate, GST and the item lines cannot be changed here - the goods have already
-          moved and the movement ledger records it. Delete an unreceived challan to restore the
-          stock, then raise a corrected one.
+        <div className="overflow-x-auto">
+          <table className="dt">
+            <thead><tr><th>Barcode</th><th>Item</th><th>UOM</th><th>Quantity</th></tr></thead>
+            <tbody>{(doc.items || []).map(line => (
+              <tr key={line.lineId}>
+                <td>{line.barcodeNo}</td><td>{line.itemName || line.itemCode}</td><td>{line.uom}</td>
+                <td>{doc.postingStage === 'invoice' && !locked ? (
+                  <input className="f-input" type="number" step="0.01" min="0.01" aria-label={'Quantity for ' + line.barcodeNo}
+                    value={quantities[line.lineId] ?? line.qty} onChange={e => setQuantities(prev => ({ ...prev, [line.lineId]: e.target.value }))} />
+                ) : line.qty}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+
+        <div className="flex gap-2">
+          {['pending_invoice', 'partially_invoiced', 'received'].includes(doc.status) && (
+            <a className="btn btn-outline" href={'/admin/transaction/interstoresell/salesinvoice/add?dc=' + id}>Generate Sales Invoice</a>
+          )}
+          {doc.salesInvoiceId && <a className="btn btn-outline" href={'/admin/transaction/interstoresell/salesinvoice/print/' + doc.salesInvoiceId}>View linked Sales Invoice</a>}
+          <a className="btn btn-outline" href={'/admin/transaction/interstoresell/deliverychallan/print/' + id}>Print DC</a>
         </div>
 
         <div className="flex items-center gap-3 border-t border-line pt-3">

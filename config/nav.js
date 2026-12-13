@@ -573,8 +573,6 @@ export const NAV = [
       href: '/admin/transaction/intercompanysell/deliverychallan' },
     { label: 'Consignment Receive', icon: LuPackageCheck,
       href: '/admin/transaction/intercompanysell/receivedeliverychallan' },
-    { label: 'Sales Invoice', icon: LuFileText,
-      href: '/admin/transaction/intercompanysell/sales-invoice' },
     // { label: 'Auto Purchases Received', icon: LuPackageCheck,
     //   href: '/admin/transaction/intercompanysell/auto-purchase-receiveds' },
     // { label: 'Return Approval', icon: LuUndo2,

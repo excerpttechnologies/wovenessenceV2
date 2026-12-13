@@ -168,7 +168,7 @@ export async function GET(req) {
     .lean();
 
   if (scope.access.unrestricted && view === 'incoming' && !rows.length && location && isValidObjectId(location)) {
-    const fallbackFilter = { ...primaryFilter };
+    const fallbackFilter = { ...primaryFilter, transactionType: { $ne: 'consignment' } };
     delete fallbackFilter.toLocationId;
     total = await IcDeliveryChallan.countDocuments(fallbackFilter);
     rows = await IcDeliveryChallan.find(fallbackFilter)
@@ -224,7 +224,7 @@ async function handlePost(req) {
   if (!scope.ok) return scopeErrorResponse(scope);
 
   const challan = await IcDeliveryChallan.findById(id)
-    .select('businessId locationId toBusinessId toLocationId finYear receivedAt deletedAt dcNo items returns returnRequests')
+    .select('businessId locationId toBusinessId toLocationId toStockPointId transactionType finYear receivedAt deletedAt dcNo items returns returnRequests')
     .lean();
   if (!challan) return json({ error: 'Challan not found.' }, 404);
   if (challan.deletedAt) return json({ error: 'This Delivery Challan has been deleted or cancelled.' }, 409);
@@ -271,6 +271,10 @@ async function handlePost(req) {
      apart. */
   if (String(challan.toBusinessId) !== business) {
     return json({ error: 'This challan is not addressed to the selected branch.' }, 403);
+  }
+
+  if (challan.transactionType === 'consignment' && String(challan.toLocationId) !== scope.locationId) {
+    return json({ error: 'Select the destination location before receiving this consignment.' }, 403);
   }
 
   const { received, already } = await receiveChallan({ challan, user: session });

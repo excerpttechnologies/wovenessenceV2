@@ -75,7 +75,7 @@ export async function PUT(req, { params }) {
      the invoice's own lines were copied from these. Release it by deleting
      the invoice, then edit. */
   const existing = await IcDeliveryChallan.findById(id)
-    .select('dcNo dcDate totalQty editHistory icSalesInvoiceId receivedAt deletedAt returns returnRequests businessId locationId finYear toBusinessId toLocationId customerId customerName contactTypeName priceList profitSharingPercent priceMode items')
+    .select('transactionType dcNo dcDate totalQty editHistory icSalesInvoiceId receivedAt deletedAt returns returnRequests businessId locationId finYear toBusinessId toLocationId customerId customerName contactTypeName priceList profitSharingPercent priceMode items')
     .lean();
   if (!existing) return json({ error: 'Not found' }, 404);
 
@@ -83,7 +83,7 @@ export async function PUT(req, { params }) {
   if (locDenied) return locDenied;
 
   const denied = await screenDenial({
-    session, ...IC_DC, action: PERM.UPDATE, businessId: body.business || existing.businessId,
+    session, ...IC_DC, action: PERM.UPDATE, businessId: existing.businessId,
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
@@ -111,6 +111,13 @@ export async function PUT(req, { params }) {
     );
   }
 
+  if (existing.transactionType === 'consignment') {
+    // Dispatched quantities and destinations are already linked to stock movements.
+    const updated = await IcDeliveryChallan.updateOne({
+      _id: id, receivedAt: null, deletedAt: null, transactionType: 'consignment',
+    }, { $set: { remarks: String(body.data?.remarks || '') } });
+    return updated.matchedCount ? json({ ok: true, id }) : json({ error: 'The consignment is no longer editable.' }, 409);
+  }
   const { errors, doc, ok } = validate(FIELDS, body.data || {});
   if (!ok) return json({ errors }, 422);
 

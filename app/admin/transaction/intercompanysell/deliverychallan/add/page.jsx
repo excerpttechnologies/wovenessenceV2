@@ -10,13 +10,15 @@ export default function AddIcDeliveryChallanPage() {
     <IcChallanForm
       cfg={{
         title: 'Inter Company Delivery Challans',
-        addTitle: 'Inter Company Delivery Challan',
+        addTitle: 'Consignment Given',
         basePath: '/admin/transaction/intercompanysell/',
         slugPath: 'deliverychallan',
         endpoint: '/api/ic-delivery-challan',
         scope: ['business', 'location', 'finYear'],
         docType: 'Inter Company Delivery Challan',
-        showInfo: true,
+        consignment: true,
+        showInfo: false,
+        showTotals: false,
         billingGrid: true,
         manualDestination: true,
         /* Submit lands on the print preview; Print is pressed there */

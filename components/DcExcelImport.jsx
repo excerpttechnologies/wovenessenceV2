@@ -1,5 +1,6 @@
 'use client';
 
+import { useOptions } from './useOptions';
 import { useEffect, useMemo, useState } from 'react';
 import {
   LuArrowLeft, LuArrowRight, LuCheck, LuDownload, LuFileSpreadsheet, LuRefreshCw, LuUpload, LuX,
@@ -72,6 +73,9 @@ export default function DcExcelImport() {
   // Destination selection
   const [destBusiness, setDestBusiness] = useState('');
   const [destLocation, setDestLocation] = useState('');
+  const [toStockPointId, setToStockPointId] = useState('');
+  const destinationPoints = useOptions('stockpoint', '', !!destLocation && open, { business: destBusiness, location: destLocation, transferTarget: '1' });
+  useEffect(() => setToStockPointId(''), [destLocation]);
 
   // Upload state
   const [file, setFile] = useState(null);
@@ -185,7 +189,7 @@ export default function DcExcelImport() {
   }
 
   const canProceedSource = sourceBusiness && sourceLocation;
-  const canProceedDest = destBusiness && destLocation;
+  const canProceedDest = destBusiness && destLocation && toStockPointId;
   const canProceedUpload = file && canProceedSource && canProceedDest;
 
   async function runAnalysis() {
@@ -198,7 +202,7 @@ export default function DcExcelImport() {
       return;
     }
     if (!canProceedDest) {
-      setError('Please select destination business and location.');
+      setError('Select the destination business, location and stock point.');
       return;
     }
 
@@ -300,7 +304,7 @@ export default function DcExcelImport() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           token: analysis.token,
-          confirm: true,
+          confirm: true, toStockPointId,
         }),
       });
 
@@ -590,6 +594,10 @@ export default function DcExcelImport() {
                       ))}
                     </select>
                   </label>
+                  <label>Destination Stock Point *<select className="f-input" value={toStockPointId} onChange={e => setToStockPointId(e.target.value)}>
+                    <option value="">Select stock point</option>{destinationPoints.options.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                  </select></label>
+
                 </div>
               </div>
             </div>

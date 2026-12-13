@@ -1,23 +1,12 @@
-import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
-import { resolveGstRate } from '@/lib/storeGst';
+import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import { escapeRegex } from '@/lib/validate';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
-/* /api/is-delivery-challan/item-lookup?business=&location=&barcode=
-
-   What the challan form gets back when a barcode is typed: the item behind
-   it, its HSN/UOM, how much of it this store actually holds, and the GST
-   percentage the HSN master gives for that value. The rate is the same one
-   the POST will resolve, so the totals the operator watches are the totals
-   that get saved.
-
-   Scoped to the SOURCE STORE - quantity at another store is not stock this
-   document can ship. */
-
+/* Available source stock and pricing for the non-tax challan form. */
 const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delivery challans' };
 const json = (d, s = 200) => Response.json(d, { status: s });
 
@@ -63,29 +52,15 @@ export async function GET(req) {
 
   const rx = new RegExp('^\\s*' + escapeRegex(barcode) + '\\s*$', 'i');
 
-  const rows = await BarcodeLabel.find({
-    $and: [
-      { $or: [{ barcodeNo: rx }, { barcodeGenerated: rx }] },
-      { status: BARCODE_STATUS.IN_STOCK },
-      {
-        $or: [
-          { businessId: String(business || '') },
-          { businessId: '' },
-          { businessId: { $exists: false } },
-        ],
-      },
-      ...(isValidObjectId(location)
-        ? [{
-          $or: [
-            { locationId: String(location) },
-            { locationId: '' },
-            { locationId: { $exists: false } },
-          ],
-        }]
-        : []),
-    ],
-  }).sort({ createdAt: 1 }).lean();
-
+  if (!location || !business) return json({ error: 'Select the source company and location.' }, 422);
+  const filter = { ...challanSourceFilter({ businessId: business, locationId: location, stockPoint: sp.get('stockPoint') }),
+    status: BARCODE_STATUS.IN_STOCK, qtyNum: { $gt: 0 } };
+  let rows = await BarcodeLabel.find({ ...filter, $or: [{ barcodeNo: rx }, { barcodeGenerated: rx }] }).sort({ createdAt: 1 }).lean();
+  if (!rows.length) {
+    rows = await BarcodeLabel.find({ ...filter, itemCode: rx }).sort({ createdAt: 1 }).lean();
+    const codes = [...new Set(rows.map(r => r.barcodeNo || r.barcodeGenerated))];
+    if (codes.length > 1) return json({ error: 'Choose a barcode: ' + codes.join(', '), choices: codes }, 409);
+  }
   if (!rows.length) return json({ found: null });
 
   const first = rows[0];
@@ -95,7 +70,7 @@ export async function GET(req) {
 
   const hsn = String(first.hsn || first.hsnCode || '').trim();
   const unitRate = rateOf(first);
-  const resolved = await resolveGstRate({ businessId: business, hsnCode: hsn, amount: unitRate });
+
 
   return json({
     found: {
@@ -109,7 +84,7 @@ export async function GET(req) {
       unitRate,
       /* the staff photo on the barcode row, shown as the line thumbnail */
       image: String(first.imageUrl || ''),
-      gstPct: resolved.gstPct,
+      gstPct: 0,
     },
   });
 }

@@ -2,10 +2,13 @@ import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import StoreInvoiceReversal from '@/models/StoreInvoiceReversal';
 import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import StoreDebitNote from '@/models/StoreDebitNote';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
+import { withTransaction } from '@/lib/inventory';
+import { reverseStoreInvoiceLine } from '@/lib/storeStock';
 import { r2 } from '@/lib/storeSell';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 
@@ -55,7 +58,7 @@ export async function DELETE(req, { params }) {
   if (!invoice) return json({ ok: true });
 
   const locDenied = await assertDocumentLocationAccess(session, invoice, {
-    locationKeys: ['locationId', 'toLocationId', 'fromLocationId'],
+    locationKeys: invoice.postingKey ? ['locationId'] : ['locationId', 'toLocationId', 'fromLocationId'],
   });
   if (locDenied) return locDenied;
 
@@ -74,6 +77,35 @@ export async function DELETE(req, { params }) {
       { error: 'This invoice has a Received Debit Note or Sales Return against it. Delete those first.' },
       409
     );
+  }
+
+  if (invoice.postingKey) {
+    try {
+      await withTransaction(async (dbSession) => {
+        if (!dbSession) throw new Error('Invoice reversal requires database transactions.');
+        const removed = await StoreSalesInvoice.findOneAndDelete({ _id: id, postingKey: invoice.postingKey }, { session: dbSession });
+        if (!removed) return;
+        if (removed.items.some(l => l.debitedQty > 0 || l.returnedQty > 0)) throw new Error('A debit note or return has claimed this invoice.');
+        await StoreInvoiceReversal.create([{
+          _id: removed._id, businessId: removed.businessId, locationId: removed.locationId,
+          postingKey: removed.postingKey, invoice: removed.toObject(), reversedBy: session.name || session.email,
+        }], { session: dbSession });
+        for (const line of invoice.items) {
+          await reverseStoreInvoiceLine(invoice, line, dbSession, session);
+          const dc = await StoreDeliveryChallan.findOneAndUpdate({
+            _id: line.challanId, items: { $elemMatch: { lineId: line.challanLineId, billedQty: { $gte: line.qty } } },
+          }, { $inc: { 'items.$.billedQty': -line.qty } }, { new: true, session: dbSession }).lean();
+          if (!dc) throw new Error('The linked challan quantity changed.');
+          const survivor = await StoreSalesInvoice.findOne({ deliveryChallanIds: dc._id }).select('_id').session(dbSession).lean();
+          await StoreDeliveryChallan.updateOne({ _id: dc._id }, { $set: {
+            salesInvoiceId: survivor?._id || null, status: survivor ? DC_STATUS.PARTIAL : DC_STATUS.PENDING,
+          } }, { session: dbSession });
+        }
+      });
+    } catch (err) {
+      return json({ error: err.message }, 409);
+    }
+    return json({ ok: true });
   }
 
   /* Give the billed quantities back to their challans. GUARDED: the release

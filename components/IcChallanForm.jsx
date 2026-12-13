@@ -96,7 +96,7 @@
 
 //   /* GSTIN and address follow the chosen business */
 //   const pickBusiness = async (v) => {
-//     setData((d) => ({ ...d, toBusinessId: v, toLocationId: '' }));
+//     setData((d) => ({ ...d, ...(cfg.consignment ? { toStockPointId: '' } : {}), toBusinessId: v, toLocationId: '' }));
 //     setErrors((e) => ({ ...e, toBusinessId: undefined }));
 //     if (!v) return;
 //     try {
@@ -306,7 +306,7 @@
 //             </div>
 //           )}
 
-//           {rest.map((f) => (
+//           {rest.filter((f) => !cfg.consignment || f.k !== 'customerGstn').map((f) => (
 //             <Field key={f.k} f={f} value={data[f.k]} error={errors[f.k]} onChange={set} />
 //           ))}
 //         </div>
@@ -565,7 +565,7 @@ export default function IcChallanForm({ cfg, id }) {
   /* a screen may supply its own column list; `compactGrid` also switches the
      row renderer, since the two must agree on cell count */
   const billingGrid = Boolean(cfg.billingGrid);
-  const COLS = billingGrid
+  const COLS = cfg.consignment ? ['#', 'Barcode', 'Item', 'UOM', 'Quantity', 'Action'] : billingGrid
     ? ['#', 'Item Code', 'Image', 'Item Name', 'HSN', 'GST Slab', 'UOM', 'QTY', 'Unit Rate', 'Discount', 'R.Off Discount', 'Final Rate', 'Before Tax', 'IGST Amount', 'CGST Amount', 'SGST Amount', 'Net Amount', 'Action']
     : cfg.gridCols || GRID_COLS;
   const compact = Boolean(cfg.compactGrid);
@@ -597,6 +597,7 @@ export default function IcChallanForm({ cfg, id }) {
   const [businesses, setBusinesses] = useState([]);
   const [locations, setLocations] = useState([]);
   const [destinationBusinessLabel, setDestinationBusinessLabel] = useState('');
+  const destinationPoints = useOptions('stockpoint', '', !!cfg.consignment && !!data.toLocationId, { business: data.toBusinessId, location: data.toLocationId, transferTarget: '1' });
   const [customerPricing, setCustomerPricing] = useState(null);
   const [customerOptions, setCustomerOptions] = useState([]);
   const [savedSnapshotMeta, setSavedSnapshotMeta] = useState(null);
@@ -664,7 +665,7 @@ export default function IcChallanForm({ cfg, id }) {
   }
 
   useEffect(() => {
-    if (!isIcDc || !needsDestinationGstn || !data.toBusinessId || !data.toLocationId) return;
+    if (cfg.consignment || !isIcDc || !needsDestinationGstn || !data.toBusinessId || !data.toLocationId) return;
     const { toBusinessId, toLocationId } = data;
     const abort = new AbortController();
     Promise.all([
@@ -773,7 +774,7 @@ export default function IcChallanForm({ cfg, id }) {
       setCustomerOptions([]);
     }
     setData((d) => ({
-      ...d, toBusinessId: v, toLocationId: '', customerId: '', customerGstn: '',
+      ...d, ...(cfg.consignment ? { toStockPointId: '' } : {}), toBusinessId: v, toLocationId: '', customerId: '', customerGstn: '',
       ...(!isIcDc ? { customerAddress: '' } : {}),
     }));
     setErrors((e) => ({ ...e, toBusinessId: undefined, toLocationId: undefined, customerGstn: undefined }));
@@ -797,7 +798,7 @@ export default function IcChallanForm({ cfg, id }) {
 
   /* Fetch receiving customer pricing setup on create (or non-snapshot drafts) */
   useEffect(() => {
-    if (!isIcDc || !scope.business || !data.toBusinessId || (manualDestination && (!data.toLocationId || sameBusiness))) {
+    if (cfg.consignment || !isIcDc || !scope.business || !data.toBusinessId || (manualDestination && (!data.toLocationId || sameBusiness))) {
       setCustomerPricing(null);
       if (manualDestination) setCustomerOptions([]);
       return undefined;
@@ -957,6 +958,7 @@ export default function IcChallanForm({ cfg, id }) {
       toBusiness: data.toBusinessId || '',
       toLocation: data.toLocationId || '',
       ...(billingGrid ? { strictSource: '1', itemSearch: '1' } : {}),
+      ...(cfg.consignment ? { purpose: 'consignment' } : {}),
       customerId: data.customerId || '',
       stockPoint: data.stockPointId || '',
     });
@@ -1229,7 +1231,7 @@ export default function IcChallanForm({ cfg, id }) {
                 if (!clearDestinationPricing()) return;
                 const toLocationId = e.target.value;
                 set('toLocationId', toLocationId);
-                if (isIcDc) setData((d) => ({ ...d, customerGstn: '' }));
+                if (isIcDc) setData((d) => ({ ...d, customerGstn: '', ...(cfg.consignment ? { toStockPointId: '' } : {}) }));
                 setErrors((e) => ({ ...e, customerGstn: undefined }));
               }}
               disabled={!data.toBusinessId}
@@ -1248,12 +1250,19 @@ export default function IcChallanForm({ cfg, id }) {
             </div>
           )}
 
-          {rest.map((f) => (
+          {rest.filter((f) => !cfg.consignment || f.k !== 'customerGstn').map((f) => (
             <div key={f.k} className={isIcDc && f.k === 'remarks' ? 'xl:col-span-3' : undefined}>
               <Field f={f} value={data[f.k]} error={errors[f.k]} onChange={set} />
             </div>
           ))}
         </div>
+
+        {cfg.consignment && <label className="f-label">Destination Stock Point *
+          <select className="f-input" value={data.toStockPointId || ''} onChange={(e) => set('toStockPointId', e.target.value)}>
+            <option value="">--Select--</option>
+            {destinationPoints.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>}
 
         {isIcDc && customerOptions.length > 0 && (
           <div className="mt-3 max-w-md">
@@ -1404,7 +1413,12 @@ export default function IcChallanForm({ cfg, id }) {
                     The money columns are not shown; the line still carries
                     unitRate and the tax percentages, so the totals block below
                     reacts to a quantity change exactly as before. */}
-                {compact ? (
+                {cfg.consignment ? <>
+                  <td>{i + 1}</td><td>{r.barcodeNo}</td><td>{r.itemName}</td><td>{r.uom}</td>
+                  <td><input className="f-input" type="number" min="0.01" step="0.01" max={r.availableQty} value={r.qty}
+                    onChange={e => setCell(i, 'qty', e.target.value)} /></td>
+                  <td><button type="button" aria-label="Remove item" onClick={() => dropRow(i)}><Icon name="trash" size={14} /></button></td>
+                </> : compact ? (
                   <>
                     <td className="text-center">{i + 1}</td>
                     <td>{r.barcodeNo || ''}</td>

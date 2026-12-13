@@ -44,7 +44,7 @@ export default function StoreReceivePanel() {
         setFlash({ type: 'err', msg: d.error || 'Could not load incoming challans.' });
         return;
       }
-      setRows((d.rows || []).filter((x) => !x.receivedAt && x.status !== 'cancelled'));
+      setRows((d.rows || []).filter((x) => x.postingStage !== 'invoice' && !x.receivedAt && x.status !== 'cancelled'));
     } catch {
       setRows([]);
       setFlash({ type: 'err', msg: 'Could not reach the server.' });
@@ -81,6 +81,7 @@ export default function StoreReceivePanel() {
     }
   }
 
+  if (!rows.length) return null;
   return (
     <div className="card mb-3">
       <div className="card-head">

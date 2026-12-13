@@ -71,6 +71,7 @@ export async function POST(req, { params }) {
     return json({ error: 'This challan does not belong to your company.' }, 403);
   }
 
+  if (challan.postingStage === 'invoice') return json({ error: 'Stock moves when the sales invoice is posted.' }, 409);
   if (challan.status === DC_STATUS.CANCELLED) {
     return json({ error: 'This challan was cancelled.' }, 409);
   }

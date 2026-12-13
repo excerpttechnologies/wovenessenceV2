@@ -36,6 +36,8 @@ const IcDeliveryChallanSchema = new mongoose.Schema(
 
     customerGstn: { type: String, default: '' },
     remarks: { type: String, default: '' },
+    transactionType: { type: String },
+    toStockPointId: { type: mongoose.Schema.Types.ObjectId, ref: 'stockPoint' },
     customerAddress: { type: String, default: '' },
 
     dcNo: { type: String, default: '', index: true },

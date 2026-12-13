@@ -408,6 +408,21 @@ export async function GET(req) {
     || await Item.findOne(byCodeOrName).lean()
     || null;
 
+  if (strictSource && sp.get('purpose') === 'consignment') {
+    const barcodeNo = barcodeRow.barcodeNo || barcodeRow.barcodeGenerated;
+    const held = await BarcodeLabel.aggregate([
+      { $match: scoped({ $or: [{ barcodeNo }, { barcodeGenerated: barcodeNo }] }) },
+      { $group: { _id: null, qty: { $sum: { $convert: { input: { $ifNull: ['$qtyNum', '$qty'] }, to: 'double', onError: 0, onNull: 0 } } } } },
+    ]);
+    if (!(held[0]?.qty > 0)) return json({ error: 'No stock available at the source.' }, 409);
+    return json({ item: {
+      barcodeNo, itemId: item?._id || '', itemCode: barcodeRow.itemCode || item?.itemCode || '',
+      itemName: item?.name || barcodeRow.printDescription || barcodeRow.supplierDescription || '',
+      uom: barcodeRow.uom || barcodeRow.uomType || '', hsn: barcodeRow.hsn || '', maxQty: held[0].qty,
+      image: imageUrl(barcodeRow.imageUrl || barcodeRow.filePath || '', barcodeNo, barcodeRow.oldBarcode),
+    } });
+  }
+
   const [hsn, uom] = await Promise.all([
     item && item.hsnId ? Hsn.findById(item.hsnId).lean() : null,
     item && item.uomId ? Uom.findById(item.uomId).lean() : null,
