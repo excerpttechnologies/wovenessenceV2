@@ -110,7 +110,9 @@
     "ingest:knowledge": "node --env-file-if-exists=.env --import ./scripts/aliasRegister.mjs scripts/ingestKnowledge.mjs",
     "ingest:knowledge:apply": "node --env-file-if-exists=.env --import ./scripts/aliasRegister.mjs scripts/ingestKnowledge.mjs --apply",
     "test:export": "node --env-file=.env scripts/testExport.mjs",
-    "seed:releases": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/seedReleaseNotes.mjs"
+    "seed:releases": "node --env-file=.env --import ./scripts/aliasRegister.mjs scripts/seedReleaseNotes.mjs",
+    "customers:universal": "node --env-file=.env scripts/migrateCustomersToUniversal.mjs --dry-run",
+    "customers:universal:apply": "node --env-file=.env scripts/migrateCustomersToUniversal.mjs --apply"
   },
   "dependencies": {
     "dotenv": "^18.0.7",

@@ -648,25 +648,6 @@ export const TABS = [
               "ref": "contact-type-customer",
               "req": true
             },
-            /* AVAILABILITY SCOPE - see Masters > Master Data Scope. Blank
-               uses the Customers module's saved setting. */
-            {
-              "k": "scope",
-              "label": "Availability Scope",
-              "type": "select",
-              "opts": [
-                { "v": "", "l": "Use master default" },
-                { "v": "universal", "l": "Universal - All Locations" },
-                { "v": "locations", "l": "Selected Locations" }
-              ]
-            },
-            {
-              "k": "locationIds",
-              "label": "Availability Locations",
-              "type": "multiref",
-              "ref": "companylocations",
-              "span": 2
-            },
             {
               "k": "businessType",
               "label": "Business Type",

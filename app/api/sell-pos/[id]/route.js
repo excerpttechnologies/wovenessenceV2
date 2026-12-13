@@ -140,6 +140,14 @@ export async function PUT(req, { params }) {
   const locDenied = await assertDocumentLocationAccess(session, target);
   if (locDenied) return locDenied;
 
+  /* CASHIER RESTRICTION: Cashiers cannot edit completed POS transactions */
+  if (String(session.role || '').trim() === ROLES.CASHIER) {
+    return json({
+      error: 'Cashier accounts are not allowed to edit POS invoices.',
+      code: 'CASHIER_NO_EDIT',
+    }, 403);
+  }
+
   const denied = await screenDenial({
     session, ...POS, action: PERM.UPDATE, businessId: target.businessId,
   });
@@ -296,8 +304,14 @@ export async function PUT(req, { params }) {
                 { status: 409 });
             }
           } else {
-            /* Need to return - find SOLD units from this invoice */
+            /* Need to return - find units sold on this invoice (either sales[]
+               part-sale entry or legacy billingId / SOLD row) */
             const soldUnits = matchingUnits.filter((u) => {
+              const hasSale = Array.isArray(u.sales) && u.sales.some((s) => (
+                String(s.invoiceId) === String(id)
+                && (Number(s.qty) - (Number(s.returnedQty) || 0)) > 0.0005
+              ));
+              if (hasSale) return true;
               const bid = u.billingId;
               return bid && (String(bid) === String(id) || String(bid._id) === String(id));
             });
@@ -305,8 +319,9 @@ export async function PUT(req, { params }) {
               unitsToReturn.push(soldUnits[0]);
               returnQtyByUnit.set(String(soldUnits[0]._id), Math.abs(delta));
             } else {
-              /* Legacy fallback: use any sold unit with this barcode */
-              const anySold = matchingUnits.find((u) => u.status === BARCODE_STATUS.SOLD);
+              /* Fallback: use any SOLD row or IN_STOCK row for this barcode */
+              const anySold = matchingUnits.find((u) => u.status === BARCODE_STATUS.SOLD)
+                || matchingUnits[0];
               if (anySold) {
                 unitsToReturn.push(anySold);
                 returnQtyByUnit.set(String(anySold._id), Math.abs(delta));
@@ -332,6 +347,7 @@ export async function PUT(req, { params }) {
             session: dbSession,
             invoiceId: id,
             qtyByUnit: returnQtyByUnit,
+            allowVerifiedInvoiceReturn: true,
           });
         }
 

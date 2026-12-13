@@ -139,7 +139,6 @@ import { nextContactId } from '@/lib/contactId';
 import { screenDenial, screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { sortedPage } from '@/lib/listSort';
-import { resolveRecordScope } from '@/lib/masterDataScope';
 import { validateCustomerLoyaltySettings } from '@/lib/loyalty';
 
 const CUSTOMER = { screen: SCREENS.CUSTOMER, label: 'customers' };
@@ -172,7 +171,7 @@ const QUICK_FIELDS = FIELDS.filter((field) => [
   'billingCountry', 'billingDistrict', 'billingTaluk', 'billingZipCode',
   'billingMobile', 'billingAlternateContactNumber', 'billingLandline', 'billingFax',
   'billingEmail', 'billingEmail2', 'billingWebsiteUrl',
-  'additionalDetails', 'scope', 'locationIds',
+  'additionalDetails',
 ].includes(field.k));
 
 export async function GET(req) {
@@ -379,23 +378,11 @@ export async function POST(req) {
   doc.normalizedMobile = normalizePhone(doc.billingMobile);
   doc.normalizedAltMobile = normalizePhone(doc.billingAlternateContactNumber);
 
-  /* Global customer visibility by default unless explicitly restricted */
-  const recordScope = await resolveRecordScope({
-    businessId: scope.businessId || body.business,
-    moduleKey: 'customer',
-    requestedScope: doc.scope || 'universal',
-    requestedLocationIds: doc.locationIds,
-    allowedLocationIds: scope.access?.unrestricted ? null : scope.locationIds,
-    defaultLocationId: body.location || scope.locationId || '',
-    role: session.role,
-  });
-  if (recordScope.error) {
-    doc.scope = 'universal';
-    doc.locationIds = [];
-  } else {
-    doc.scope = recordScope.scope || 'universal';
-    doc.locationIds = recordScope.locationIds || [];
-  }
+  /* UNIVERSAL CUSTOMER AVAILABILITY - All customers are automatically universal
+     across all businesses and locations. Availability scope and location IDs are
+     no longer user-selectable and are forced to universal at the backend. */
+  doc.scope = 'universal';
+  doc.locationIds = [];
 
   /* The POS Add Customer popup defaults to this business's POS CUSTOMER
      contact type but the Type box is editable - a cashier may file the

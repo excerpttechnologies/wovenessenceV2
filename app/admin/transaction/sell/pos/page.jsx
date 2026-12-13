@@ -4,6 +4,8 @@ import ListView from '@/components/ListView';
 import Icon from '@/components/Icon';
 import PosInvoiceView from '@/components/PosInvoiceView';
 import PosPaymentsView from '@/components/PosPaymentsView';
+import { useScope } from '@/components/ScopeContext';
+import { ROLES } from '@/models/User';
 
 /* Pos - list. Columns declared here, not fetched from a registry. */
 
@@ -272,6 +274,10 @@ const CONFIG = {
 };
 
 export default function TransactionSellPosListPage() {
+  const { session } = useScope();
+  const userRole = String(session?.role || '').trim();
+  const isCashier = userRole === ROLES.CASHIER;
+
   /* the invoice open in a popup, and which one: 'view' or 'payments' */
   const [popup, setPopup] = useState(null);   // { id, kind }
   /* bumped after a payment is edited, so Paid / Sell Due and the cards
@@ -309,16 +315,22 @@ export default function TransactionSellPosListPage() {
   const cfg = useMemo(() => ({
     ...CONFIG,
     actionMenu: [
-      ...CONFIG.actionMenu.map((m) => {
-        if (m.label === 'View') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'view' }) };
-        if (m.label === 'View Payments') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'payments' }) };
-        return m;
-      }),
+      ...CONFIG.actionMenu
+        .filter((m) => {
+          /* CASHIER RESTRICTION: Cashiers cannot edit completed POS invoices */
+          if (m.label === 'Edit' && isCashier) return false;
+          return true;
+        })
+        .map((m) => {
+          if (m.label === 'View') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'view' }) };
+          if (m.label === 'View Payments') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'payments' }) };
+          return m;
+        }),
       ...(SHOW_ARCHIVE ? [{ label: 'Archive', icon: 'archive', tone: 'act-amber', onClick: archiveBill }] : []),
       ...(SHOW_DELETE ? [{ label: 'Delete', icon: 'trash', tone: 'act-red', onClick: deleteBill }] : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), []);
+  }), [isCashier]);
 
   const close = () => setPopup(null);
 
