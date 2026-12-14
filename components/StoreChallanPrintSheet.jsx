@@ -37,13 +37,6 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
     <h1 className={styles.title}>Delivery Challan</h1>
     <div className={styles.frame}>
       <div className={styles.letterhead}>
-        <div className={styles.logoRow}>
-          <svg viewBox="0 0 24 24" className={styles.logoSvg} fill="none">
-            <path d="M12 3a9 9 0 1 0 9 9" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-            <path d="M17 3.5 15 7l3.9-.6z" fill="currentColor" />
-          </svg>
-          <span className={styles.logoText}>GROO<span className={styles.logoAccent}>ERP</span></span>
-        </div>
         <div className={styles.companyLine}>
           <strong>{letterhead}</strong>
         </div>

@@ -38,31 +38,6 @@
   border-bottom: 0.5pt solid black;
 }
 
-.logoRow {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4pt;
-  margin-bottom: 4pt;
-}
-
-.logoSvg {
-  height: 18pt;
-  width: 18pt;
-  color: #10b981;
-}
-
-.logoText {
-  font-size: 13.5pt;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  color: #111827;
-}
-
-.logoAccent {
-  color: #059669;
-}
-
 .companyLine {
   margin-bottom: 4pt;
   line-height: 16pt;
