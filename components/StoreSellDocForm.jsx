@@ -773,7 +773,7 @@ export default function StoreSellDocForm({ kind }) {
                 {kind === 'challan'
                   ? <th style={{ width: 220 }}>Print Description</th>
                   : <th className="!text-right" style={{ width: 100 }}>Net</th>}
-                <th style={{ width: 180 }}>Narration</th>
+                <th style={{ width: 180 }}>Remarks</th>
                 {kind !== 'challan' && <th style={{ width: 56 }}>Image</th>}
                 {kind === 'challan' && <th style={{ width: 50 }}>Del</th>}
               </tr>
@@ -835,7 +835,7 @@ export default function StoreSellDocForm({ kind }) {
                         <input
                           className="f-input !w-[170px]"
                           type="text"
-                          placeholder="Narration"
+                          placeholder="Remarks"
                           maxLength={200}
                           value={l.remarks || ''}
                           onChange={(e) => setLine(i, 'remarks', e.target.value)}
