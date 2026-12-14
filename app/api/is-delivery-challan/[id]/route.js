@@ -10,7 +10,7 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import StoreDeliveryChallan from '@/models/StoreDeliveryChallan';
+import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import { restoreDespatchedStock } from '@/lib/storeStock';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 
@@ -124,9 +124,17 @@ export async function PUT(req, { params }) {
      uses. Lines absent from the payload are removed. Only invoice-stage
      challans qualify: a dispatched/received one already has stockMoves
      written against its lines and must not have them rewritten. */
+  /* Barcode lines may change only while the challan is completely unbilled.
+     partially_invoiced / received already have billedQty claimed by a Sales
+     Invoice - rewriting qty or removing a line there would leave the invoice
+     describing goods this document no longer lists. */
+  const linesEditable = existing.postingStage === 'invoice' && existing.status === DC_STATUS.PENDING;
+  const linesLockedError = existing.postingStage === 'invoice'
+    ? 'This Delivery Challan has already been invoiced. Barcode items cannot be modified.'
+    : 'Barcode items on this challan can no longer be edited.';
   if (Array.isArray(body.data?.items)) {
-    if (existing.postingStage !== 'invoice') {
-      return json({ error: 'Barcode items on this challan can no longer be edited.' }, 409);
+    if (!linesEditable) {
+      return json({ error: linesLockedError }, 409);
     }
     if (!body.data.items.length) return json({ error: 'Add at least one barcode item' }, 422);
     const keepById = new Map((existing.items || []).map(line => [String(line.lineId), line]));
@@ -147,6 +155,7 @@ export async function PUT(req, { params }) {
     const { calc, ...stored } = totals;
     Object.assign(patch, stored);
   } else if (existing.postingStage === 'invoice' && (body.data?.quantities || patch.stockPointId)) {
+    if (!linesEditable) return json({ error: linesLockedError }, 409);
     const quantities = body.data?.quantities || {};
     const items = existing.items.map(line => ({ ...line, qty: Number(quantities[line.lineId] ?? line.qty) }));
     const source = challanSourceFilter({ businessId: existing.businessId, locationId: existing.locationId, stockPoint: String(patch.stockPointId || existing.stockPointId) });

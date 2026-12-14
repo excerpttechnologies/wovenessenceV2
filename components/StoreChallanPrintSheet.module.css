@@ -81,7 +81,11 @@
   font-weight: 700;
 }
 
-.items td:last-child { text-align: left; }
+/* description and narration read left-to-right; the rest stay centred */
+.items td:nth-last-child(-n + 2) { text-align: left; }
+
+/* saved line narration wraps and keeps its line breaks */
+.narration { white-space: pre-wrap; }
 
 .totals {
   padding: 5pt 4pt;

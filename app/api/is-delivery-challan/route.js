@@ -13,6 +13,7 @@ import { applyStoreTotals, GST_MODE } from '@/lib/storeSell';
 import { destinationStores, isDestinationStore, businessOfLocation } from '@/lib/storeLocations';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { uomBucketOf } from '@/lib/barcodeUnits';
 
 /* New Inter Store DCs are non-posting until invoiced. */
 const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delivery challans' };
@@ -54,6 +55,59 @@ export async function GET(req) {
        list shows it to whichever of the two the top bar is on */
     fromField: 'locationId',
     toField: 'toLocationId',
+    /* Pending DC = not fully invoiced (pending, partially invoiced, legacy
+       dispatched/received, and cancelled - which stays visible under Pending
+       rather than disappearing). Completed DC = status 'invoiced', which the
+       Sales Invoice route only sets after every line is billed AND its stock
+       moves posted. The tab clause is ANDed with any explicit ?status= filter,
+       so a contradictory pair simply returns nothing. Counts and UOM totals
+       are computed on the UNTABBED filter so the cards describe the whole
+       filtered set, not just the tab on screen. */
+    hooks: async ({ filter, sp }) => {
+      /* tab=all is the summary-cards request: no section clause, but the same
+         untabbed counts/UOM totals come back. */
+      const tabParam = sp.get('tab');
+      const completed = tabParam === 'completed';
+      const query = tabParam === 'all' ? filter : {
+        ...filter,
+        $and: [...(filter.$and || []),
+          completed ? { status: DC_STATUS.INVOICED } : { status: { $ne: DC_STATUS.INVOICED } }],
+      };
+      const [counts, uomRows, untabbed] = await Promise.all([
+        StoreDeliveryChallan.aggregate([
+          { $match: filter },
+          { $group: { _id: null,
+            pending: { $sum: { $cond: [{ $ne: ['$status', DC_STATUS.INVOICED] }, 1, 0] } },
+            completed: { $sum: { $cond: [{ $eq: ['$status', DC_STATUS.INVOICED] }, 1, 0] } } } },
+        ]),
+        StoreDeliveryChallan.aggregate([
+          { $match: filter },
+          { $unwind: '$items' },
+          { $group: { _id: { uom: '$items.uom', uomType: '$items.uomType' },
+            qty: { $sum: { $convert: { input: '$items.qty', to: 'double', onError: 0, onNull: 0 } } } } },
+        ]),
+        StoreDeliveryChallan.countDocuments(filter),
+      ]);
+      const uomTotals = { PCS: 0, MTR: 0, other: 0 };
+      for (const row of uomRows) {
+        const bucket = uomBucketOf({ uom: row._id?.uom, uomType: row._id?.uomType });
+        if (bucket === 'PCS') uomTotals.PCS += row.qty;
+        else if (bucket === 'MTR') uomTotals.MTR += row.qty;
+        else uomTotals.other += row.qty;
+      }
+      const r2q = (v) => Math.round(v * 100) / 100;
+      return {
+        filter: query,
+        summary: {
+          totalCount: untabbed,
+          pendingCount: counts[0]?.pending || 0,
+          completedCount: counts[0]?.completed || 0,
+          pcsQty: r2q(uomTotals.PCS),
+          mtrQty: r2q(uomTotals.MTR),
+          otherQty: r2q(uomTotals.other),
+        },
+      };
+    },
   });
 }
 

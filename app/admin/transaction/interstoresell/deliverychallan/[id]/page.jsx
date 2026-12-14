@@ -180,10 +180,12 @@ export default function StoreDeliveryChallanEditPage({ params }) {
     );
   }
 
-  const locked = Boolean(doc.receivedAt || doc.salesInvoiceId || doc.status === 'cancelled');
-  /* barcode lines may change only on an invoice-stage challan - a dispatched
-     or received one already has stockMoves written against its lines */
-  const linesEditable = !locked && doc.postingStage === 'invoice';
+  const locked = Boolean(doc.receivedAt || doc.salesInvoiceId || doc.status === 'cancelled' || doc.status === 'invoiced');
+  /* barcode lines may change only on an invoice-stage challan that is still
+     completely unbilled - a dispatched/received one already has stockMoves
+     written against its lines, and a partially invoiced one has billedQty
+     claimed by a Sales Invoice */
+  const linesEditable = !locked && doc.postingStage === 'invoice' && doc.status === 'pending_invoice';
 
   return (
     <div className="card">
@@ -205,12 +207,15 @@ export default function StoreDeliveryChallanEditPage({ params }) {
         {locked && (
           <div className="flash flash-err">
             {doc.status === 'cancelled' ? 'This challan is cancelled.'
-              : doc.salesInvoiceId
+              : doc.salesInvoiceId || doc.status === 'invoiced'
                 ? 'This Delivery Challan has already been invoiced. Barcode items cannot be modified.'
                 : 'The destination store has received this challan - it can no longer be edited.'}
           </div>
         )}
-        {!locked && !linesEditable && (
+        {!locked && !linesEditable && doc.status !== 'pending_invoice' && (
+          <div className="flash flash-err">This Delivery Challan has already been invoiced. Barcode items cannot be modified.</div>
+        )}
+        {!locked && !linesEditable && doc.status === 'pending_invoice' && (
           <div className="flash flash-err">Barcode items on this challan can no longer be edited.</div>
         )}
 

@@ -5,7 +5,7 @@ const companyName = (business) => business?.businessPrintName || business?.name 
 const formatQty = new Intl.NumberFormat('en-IN', { useGrouping: false, maximumFractionDigits: 2 });
 const displayUom = (uom) => /^pc(?:s|\(s\))?$/i.test(uom || '') ? 'Pc(s)' : uom;
 const docDate = (date) => date ? new Date(date).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '';
-const widths = [7, 16, 8, 10, 12, 47];
+const widths = [6, 14, 7, 9, 11, 33, 20];
 
 function addressParts(location, business) {
   const place = location || business;
@@ -69,12 +69,14 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
             <th scope="col">Sl<br />No.</th>
             <th scope="col">Barcode</th><th scope="col">Qty</th><th scope="col">UOM</th>
             <th scope="col">HSN</th><th scope="col">Item Name / Description</th>
+            <th scope="col">Narration</th>
           </tr></thead>
           <tbody>{items.map((line, index) => (
             <tr key={line.lineId || index}>
               <td>{index + 1}.</td><td>{line.barcodeNo}</td><td>{formatQty.format(line.qty)}</td>
               <td>{displayUom(line.uom)}</td><td>{line.hsn || line.hsnCode}</td>
               <td>{line.printDescription || line.itemName || line.itemCode}</td>
+              <td className={styles.narration}>{line.remarks || ''}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -85,6 +87,8 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
         ))}
       </div>
     </div>
-    {seller && <div className={styles.signature}>For {seller}</div>}
+    {/* same dispatch location as the letterhead - "For TEMPLE FABRICS
+        WAREHOUSE", not the registered business name */}
+    {letterhead && <div className={styles.signature}>For {letterhead}</div>}
   </article>;
 }

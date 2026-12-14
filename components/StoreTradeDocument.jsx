@@ -3,14 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import ProductImage, { FallbackImg } from './ProductImage';
+import { FallbackImg } from './ProductImage';
 import StoreChallanPrintSheet from './StoreChallanPrintSheet';
 import { amountInWords } from '@/lib/amountWords';
-import { quantityByUom, storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
+import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { GST_MODE } from '@/lib/storeSell';
 import styles from './StoreTradeDocument.module.css';
 
-const challanColumns = ['Sl No', 'Item Code', 'Image', 'Item Name', 'HSN', 'GST Slab', 'UOM', 'Quantity', 'RSP'];
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const quantity = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 const inr = (value) => value == null ? '—' : currency.format(value);
@@ -24,42 +23,6 @@ function Detail({ label, children }) {
   return <div className="grid grid-cols-[minmax(84px,1fr)_minmax(0,2fr)] gap-x-2">
     <dt className="font-semibold">{label}</dt><dd className="break-words">{children || '—'}</dd>
   </div>;
-}
-
-function ChallanSheet({ doc, parties, onImage }) {
-  const items = doc.items || [];
-  return <article className={styles.sheet}>
-    <h2 className="mb-3 border-b border-line pb-2 text-base font-bold">View Interstore Delivery Challan</h2>
-    <dl className={styles.details + ' mb-4'}>
-      <Detail label="DC Number">{doc.dcNo}</Detail>
-      <Detail label="DC Date">{date(doc.dcDate)}</Detail>
-      <Detail label="From Business">{businessName(parties.seller)}</Detail>
-      <Detail label="To Business">{businessName(parties.buyer)}</Detail>
-      <Detail label="From Location">{parties.source?.name}</Detail>
-      <Detail label="To Location">{parties.destination?.name || doc.toLocationName}</Detail>
-      <Detail label="Stock Point">{parties.stockPoint}</Detail>
-      {doc.toStockPointId && <Detail label="Destination Stock Point">{parties.destinationStockPoint}</Detail>}
-      <Detail label="Financial Year">{doc.finYear}</Detail>
-      {(doc.customerGstn || parties.destination?.gstin) && <Detail label="GST Number">{doc.customerGstn || parties.destination.gstin}</Detail>}
-      <Detail label="Total Items">{String(items.length)}</Detail>
-      <Detail label="Total Quantity">{quantities(quantityByUom(items))}</Detail>
-    </dl>
-    <div className={styles.scrollTable}>
-      <table className={styles.table} aria-label="Delivery Challan items">
-        <Heads labels={challanColumns} />
-        <tbody>{items.map((line, index) => (
-          <tr key={line.lineId || index}>
-            <td>{index + 1}</td><td>{line.barcodeNo || '—'}</td>
-            <td><ProductImage src={line.image} alt={line.itemCode || line.itemName || line.barcodeNo} size={36} fit="contain" onOpen={onImage} /></td>
-            <td>{line.itemCode || line.itemName || '—'}</td><td>{line.hsn || line.hsnCode || '—'}</td>
-            <td>{line.gstSlab || '—'}</td><td>{line.uom || '—'}</td>
-            <td className={styles.number}>{quantity.format(line.qty)}</td><td className={styles.number}>{inr(line.rsp)}</td>
-          </tr>
-        ))}</tbody>
-      </table>
-    </div>
-    {doc.remarks && <p className="mt-3"><strong>Remarks</strong> {doc.remarks}</p>}
-  </article>;
 }
 
 function Party({ business, location, billingAddress, gstin }) {
@@ -175,12 +138,10 @@ function InvoiceSheet({ doc, parties, acknowledgement, model }) {
 export default function StoreTradeDocument({ kind, id, onClose, printPreview = false }) {
   const challan = kind === 'challan';
   const route = challan ? 'deliverychallan' : 'salesinvoice';
-  const imageDialog = useRef(null);
   const printContent = useRef(null);
   const [data, setData] = useState(null);
   const [problem, setProblem] = useState('');
   const [expanded, setExpanded] = useState(false);
-  const [image, setImage] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -208,10 +169,11 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
 
   const model = useMemo(() => data && !challan ? storeInvoicePresentation(data.doc) : null, [data, challan]);
   const printSheet = data && (challan ? <StoreChallanPrintSheet {...data} /> : <InvoiceSheet {...data} model={model} />);
+  /* The challan has ONE document design: the print sheet. The list's View
+     popup and the print page both render it (preview styling on screen), so
+     what the operator sees is exactly what comes out of the printer. */
   const screenSheet = data && (challan
-    ? printPreview
-      ? <StoreChallanPrintSheet {...data} preview />
-      : <ChallanSheet {...data} onImage={src => { setImage(src); imageDialog.current.showModal(); }} />
+    ? <StoreChallanPrintSheet {...data} preview />
     : <InvoiceSheet {...data} model={model} />);
   const title = challan ? 'Delivery Challan' : 'Sales Invoice';
 
@@ -238,10 +200,6 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
         </details>)}
       </section>}
     </div>
-    {challan && !printPreview && <dialog ref={imageDialog} className="m-auto max-w-[92vw] rounded bg-white p-4 backdrop:bg-black/50">
-      <form method="dialog" className="mb-2 text-right"><button className="btn">Close image</button></form>
-      {image && <FallbackImg src={image} alt="Enlarged product image" className="block max-h-[75vh] max-w-full object-contain" />}
-    </dialog>}
     {data && createPortal(
       <div className={'print-doc ' + styles.printCopy} ref={printContent}>{printSheet}</div>,
       document.body,
