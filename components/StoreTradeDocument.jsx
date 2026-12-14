@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import ProductImage, { FallbackImg } from './ProductImage';
+import StoreChallanPrintSheet from './StoreChallanPrintSheet';
 import { amountInWords } from '@/lib/amountWords';
 import { quantityByUom, storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { GST_MODE } from '@/lib/storeSell';
@@ -25,10 +26,10 @@ function Detail({ label, children }) {
   </div>;
 }
 
-function ChallanSheet({ doc, parties, onImage, printed }) {
+function ChallanSheet({ doc, parties, onImage }) {
   const items = doc.items || [];
   return <article className={styles.sheet}>
-    <h2 className="mb-3 border-b border-line pb-2 text-base font-bold">{printed ? 'Interstore Delivery Challan' : 'View Interstore Delivery Challan'}</h2>
+    <h2 className="mb-3 border-b border-line pb-2 text-base font-bold">View Interstore Delivery Challan</h2>
     <dl className={styles.details + ' mb-4'}>
       <Detail label="DC Number">{doc.dcNo}</Detail>
       <Detail label="DC Date">{date(doc.dcDate)}</Detail>
@@ -49,10 +50,7 @@ function ChallanSheet({ doc, parties, onImage, printed }) {
         <tbody>{items.map((line, index) => (
           <tr key={line.lineId || index}>
             <td>{index + 1}</td><td>{line.barcodeNo || '—'}</td>
-            <td>{printed
-              ? <FallbackImg src={line.image} alt="" width={36} height={36} className="size-9 object-contain" />
-              : <ProductImage src={line.image} alt={line.itemCode || line.itemName || line.barcodeNo} size={36} fit="contain" onOpen={onImage} />}
-            </td>
+            <td><ProductImage src={line.image} alt={line.itemCode || line.itemName || line.barcodeNo} size={36} fit="contain" onOpen={onImage} /></td>
             <td>{line.itemCode || line.itemName || '—'}</td><td>{line.hsn || line.hsnCode || '—'}</td>
             <td>{line.gstSlab || '—'}</td><td>{line.uom || '—'}</td>
             <td className={styles.number}>{quantity.format(line.qty)}</td><td className={styles.number}>{inr(line.rsp)}</td>
@@ -174,7 +172,7 @@ function InvoiceSheet({ doc, parties, acknowledgement, model }) {
   </article>;
 }
 
-export default function StoreTradeDocument({ kind, id, onClose }) {
+export default function StoreTradeDocument({ kind, id, onClose, printPreview = false }) {
   const challan = kind === 'challan';
   const route = challan ? 'deliverychallan' : 'salesinvoice';
   const imageDialog = useRef(null);
@@ -209,13 +207,16 @@ export default function StoreTradeDocument({ kind, id, onClose }) {
   }
 
   const model = useMemo(() => data && !challan ? storeInvoicePresentation(data.doc) : null, [data, challan]);
-  const sheet = (printed) => challan
-    ? <ChallanSheet {...data} printed={printed} onImage={src => { setImage(src); imageDialog.current.showModal(); }} />
-    : <InvoiceSheet {...data} model={model} />;
+  const printSheet = data && (challan ? <StoreChallanPrintSheet {...data} /> : <InvoiceSheet {...data} model={model} />);
+  const screenSheet = data && (challan
+    ? printPreview
+      ? <StoreChallanPrintSheet {...data} preview />
+      : <ChallanSheet {...data} onImage={src => { setImage(src); imageDialog.current.showModal(); }} />
+    : <InvoiceSheet {...data} model={model} />);
   const title = challan ? 'Delivery Challan' : 'Sales Invoice';
 
-  return <section className="card" aria-label={'View Interstore ' + title}>
-    <div className="card-head flex-wrap gap-2">
+  return <section className={printPreview ? 'bg-white' : 'card'} aria-label={'View Interstore ' + title}>
+    <div className={printPreview ? 'flex flex-wrap items-center gap-2 border-b border-line px-4 py-2' : 'card-head flex-wrap gap-2'}>
       <span className="card-title">{title}</span>
       <span className="flex-1" />
       {model && <button type="button" className="btn btn-outline" aria-expanded={expanded}
@@ -225,8 +226,8 @@ export default function StoreTradeDocument({ kind, id, onClose }) {
         ? <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
         : <Link className="btn btn-ghost" href={'/admin/transaction/interstoresell/' + route}>Back</Link>}
     </div>
-    <div className="card-body">
-      {data ? sheet(false) : <p role={problem ? 'alert' : 'status'}>{problem || 'Loading document…'}</p>}
+    <div className={printPreview ? 'overflow-x-auto' : 'card-body'}>
+      {data ? screenSheet : <p role={problem ? 'alert' : 'status'}>{problem || 'Loading document…'}</p>}
       {expanded && model && <section className="mt-4 rounded border border-line p-4" aria-label="Barcode Details">
         <h3 className="mb-3 font-bold">Barcode Details</h3>
         {model.rows.map(row => <details key={row.key} className="border-b border-line py-2">
@@ -237,12 +238,12 @@ export default function StoreTradeDocument({ kind, id, onClose }) {
         </details>)}
       </section>}
     </div>
-    {challan && <dialog ref={imageDialog} className="m-auto max-w-[92vw] rounded bg-white p-4 backdrop:bg-black/50">
+    {challan && !printPreview && <dialog ref={imageDialog} className="m-auto max-w-[92vw] rounded bg-white p-4 backdrop:bg-black/50">
       <form method="dialog" className="mb-2 text-right"><button className="btn">Close image</button></form>
       {image && <FallbackImg src={image} alt="Enlarged product image" className="block max-h-[75vh] max-w-full object-contain" />}
     </dialog>}
     {data && createPortal(
-      <div className={'print-doc ' + styles.printCopy} ref={printContent}>{sheet(true)}</div>,
+      <div className={'print-doc ' + styles.printCopy} ref={printContent}>{printSheet}</div>,
       document.body,
     )}
   </section>;

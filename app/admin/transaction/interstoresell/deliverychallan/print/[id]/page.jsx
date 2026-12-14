@@ -6,5 +6,5 @@ import StoreTradeDocument from '@/components/StoreTradeDocument';
 
 export default function StoreDeliveryChallanPrintPage({ params }) {
   const { id } = use(params);
-  return <StoreTradeDocument kind="challan" id={id} />;
+  return <StoreTradeDocument kind="challan" id={id} printPreview />;
 }

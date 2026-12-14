@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createRequire, registerHooks } from 'node:module';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { applyStoreTotals } from '../lib/storeSell.js';
 import { setTimeout as delay } from 'node:timers/promises';
 const uri = process.env.CHALLAN_TEST_URI;
@@ -44,10 +45,19 @@ async function balance(loc, code) {
 }
 try {
   await db.collection('business').insertMany([{_id:biz,name:'Test seller'},{_id:other,name:'Consignment recipient'}]);
-  await db.collection('companylocation').insertMany([[src,biz],[dst,biz],[third,other]].map(([l,b]) => ({_id:l,businessId:b,name:l.equals(src)?'Source Shop':l.equals(dst)?'Destination Shop':'Consignment Shop'})));
+  await db.collection('companylocation').insertMany([
+    { _id: src, businessId: biz, name: 'Source Shop', addressLine1: '42 Sample Arcade, Second Floor, 4th Block, Market Road',
+      city: 'Example City', state: 'Karnataka', zipCode: '560001', mobile: '9000000001', gstin: 'TEST-GSTIN-SOURCE' },
+    { _id: dst, businessId: biz, name: 'Destination Shop', addressLine1: '43 Example Plaza, Basement Shop, Sample Road, West Market District',
+      city: 'Example City', state: 'Karnataka', zipCode: '560002', mobile: '9000000002', gstin: 'TEST-GSTIN-BUYER' },
+    { _id: third, businessId: other, name: 'Consignment Shop', city: 'Example City', state: 'Karnataka' },
+  ]);
   await db.collection('stockpoint').insertMany([[sp,src,biz],[dp,dst,biz],[cp,third,other]].map(([p,l,b])=>({_id:p,businessId:b,locationId:l,status:'Active',stockPoint:'Point '+String(l)})));
+  const receiptId = id();
+  await db.collection('grc').insertOne({ _id: receiptId, grcItems: [{ barcodeNo: codes[1], printDescription: 'Original woven fabric description from the GRC' }] });
   await db.collection('barcodeLabel').insertMany(codes.map((code,i)=>({barcodeNo:code,itemCode:'ITEM'+i,businessId:String(biz),locationId:String(src),
-    currentLocationId:src,currentBusinessId:biz,currentStockPointId:sp,status:'IN_STOCK',qtyNum:10,qty:'10',retailPrice:175,wspPrice:100,hsn:'1234',uomType:i?'MTR':'PCS'})));
+    currentLocationId:src,currentBusinessId:biz,currentStockPointId:sp,status:'IN_STOCK',qtyNum:10,qty:'10',retailPrice:175,wspPrice:100,hsn:'1234',uomType:i?'MTR':'PCS',
+    ...(i ? { grcId: String(receiptId) } : { printDescription: 'Barcode-specific silk weave and cut description' })})));
   const tax = id();
   await db.collection('tax').insertOne({ _id: tax, businessId: biz, status: 'Active', taxName: 'GST 5%', cgst: 2.5, sgst: 2.5, igst: 5 });
   await db.collection('hsn').insertOne({ businessId: biz, code: '1234', status: 'Active', taxSlabs: [{ gstTaxNameId: tax }] });
@@ -67,6 +77,8 @@ try {
   assert.equal(printDC.doc.items[0].rsp, 175);
   assert.equal(printDC.doc.items[0].gstSlab, 'GST 5%');
   assert.equal(printDC.doc.items[0].gstPct, 0);
+  assert.equal(doc.items[0].printDescription, 'Barcode-specific silk weave and cut description');
+  assert.equal(printDC.doc.items[1].printDescription, 'Original woven fabric description from the GRC');
   assert.equal(doc.status,'pending_invoice');assert.equal(doc.cgstTotal+doc.sgstTotal+doc.igstTotal,0);
   await call(detail.PUT,{...scope,data:{remarks:'Edited',quantities:{[doc.items[0].lineId]:3}}},dcId,'','PUT');
   assert.equal((await read()).items[0].qty,3);
@@ -196,6 +208,13 @@ async function browserWorkflow() {
     const sourceBeforeInvoice = await balance(src,codes[0]);
     const destinationBeforeInvoice = await balance(dst,codes[0]);
     await page.goto(base+'deliverychallan/print/'+created.id,{ timeout:120000 });
+    const printTable = page.getByRole('table', { name: 'Printable Delivery Challan items' });
+    await printTable.waitFor();
+    assert.deepEqual((await printTable.getByRole('columnheader').allInnerTexts()).map(text => text.replace(/\s+/g, ' ')),
+      ['Sl No.', 'Barcode', 'Qty', 'UOM', 'HSN', 'Item Name / Description']);
+    assert.match(await printTable.innerText(), /Barcode-specific silk weave and cut description/);
+    assert.equal(await printTable.locator('tbody tr').count(), 2);
+    assert.equal(await page.getByRole('columnheader', { name: 'RSP' }).count(), 0);
     await page.getByRole('button',{name:'Print',exact:true}).click();
     await page.locator('html[data-printed="true"]').waitFor();
     assert.equal(await balance(src,codes[0]),sourceBeforeInvoice);
@@ -235,6 +254,7 @@ async function browserWorkflow() {
     await page.locator('html[data-printed="true"]').waitFor();
 
     if (process.env.CHALLAN_TEST_PDF_DIR) {
+      await testChallanSamplePdfs(page, base);
       const issuedInvoice = await db.collection('storesalesinvoice').findOne({ _id: new mongoose.Types.ObjectId(invoiceId) });
       const manyItems = Array.from({length:120}, (_, i) => ({ ...issuedInvoice.items[0], qty: 1, itemCode: 'LONG-ROW-'+(i+1), barcodeNo: 'PRIVATE-BARCODE-'+i }));
       const totals = applyStoreTotals(manyItems, {mode: issuedInvoice.gstMode});
@@ -282,4 +302,62 @@ async function browserWorkflow() {
     if (browser) await browser.close();
     server.kill();
   }
+}
+
+async function testChallanSamplePdfs(page, base) {
+  const reference = process.env.CHALLAN_TEST_REFERENCE_FIXTURE
+    ? JSON.parse(await readFile(process.env.CHALLAN_TEST_REFERENCE_FIXTURE, 'utf8'))
+    : null;
+  const initialMovements = await db.collection('stockmovement').countDocuments();
+  const initialJournals = await db.collection('journalentry').countDocuments();
+
+  for (const size of [1, 5, 21, 56]) {
+    const compareReference = size === 21 && reference?.doc.items.length === 21;
+    const items = compareReference ? reference.doc.items : Array.from({ length: size }, (_, i) => ({
+      barcodeNo: 'DC-SAMPLE-' + (i + 1),
+      qty: i % 2 === 0 ? 1 : 2.25,
+      uom: i % 2 === 0 ? 'PCS' : 'MTR',
+      hsn: '500790',
+      printDescription: i % 3 === 0 ? 'Barcode-specific woven silk with intricate butta detailing and extended fabric and cut length information retained in full.' : 'Printed fabric with a saved weave and cut description.',
+    }));
+    const reverseRoute = size === 56;
+    let businessId = reverseRoute ? other : biz;
+    let locationId = reverseRoute ? third : src;
+    let toLocationId = reverseRoute ? src : dst;
+    let sellerName = reverseRoute ? 'Consignment recipient' : 'Test seller';
+    if (compareReference) {
+      businessId = id();
+      locationId = id();
+      toLocationId = id();
+      sellerName = reference.parties.seller.name;
+      await db.collection('business').insertOne({ ...reference.parties.seller, _id: businessId });
+      await db.collection('companylocation').insertMany([
+        { ...reference.parties.source, _id: locationId, businessId },
+        { ...reference.parties.destination, _id: toLocationId, businessId },
+      ]);
+    }
+    const inserted = await db.collection('storedeliverychallan').insertOne({
+      module: 'interStoreSell',
+      ...(compareReference && reference.doc),
+      businessId, locationId, toLocationId,
+      toLocationName: reverseRoute ? 'Source Shop' : 'Destination Shop',
+      ...(size === 5 && { referenceNo: 'TEST-REFERENCE' }),
+      dcNo: compareReference ? reference.doc.dcNo : 'TEST-PDF-' + size,
+      dcDate: new Date(compareReference ? reference.doc.dcDate : now),
+      finYear: scope.finYear,
+      items,
+    });
+    await page.goto(base + 'deliverychallan/print/' + inserted.insertedId, { timeout: 120000 });
+    const table = page.getByRole('table', { name: 'Printable Delivery Challan items' });
+    await table.waitFor();
+    const printedBarcodes = await table.locator('tbody td:nth-child(2)').allTextContents();
+    assert.deepEqual(printedBarcodes, items.map(line => line.barcodeNo));
+    assert.match(await page.getByText('Reference No.', { exact: false }).first().innerText(),
+      size === 5 ? /TEST-REFERENCE/ : /^Reference No\. : *$/);
+    assert.equal(await page.getByText('For ' + sellerName, { exact: true }).filter({ visible: true }).count(), 1);
+    await page.pdf({ path: path.join(process.env.CHALLAN_TEST_PDF_DIR, 'interstore-challan-' + size + '-test.pdf'), preferCSSPageSize: true });
+  }
+  assert.equal(await db.collection('stockmovement').countDocuments(), initialMovements);
+  assert.equal(await db.collection('journalentry').countDocuments(), initialJournals);
+  console.log('Exported 1, 5, 21 and 56-row challan PDFs. Stock and journal counts matched before and after printing.');
 }

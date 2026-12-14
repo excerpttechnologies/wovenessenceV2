@@ -1,0 +1,108 @@
+@page interstore-challan {
+  size: A4 portrait;
+  margin: 9mm;
+}
+
+.document {
+  color: black;
+  background: white;
+  font: 10.5pt/1.3 Verdana, Geneva, sans-serif;
+  text-transform: none;
+}
+
+.preview {
+  box-sizing: border-box;
+  width: 210mm;
+  min-height: 297mm;
+  margin-inline: auto;
+  padding: 9mm;
+}
+
+.title {
+  margin: 0 0 5pt;
+  padding-top: 1pt;
+  text-align: center;
+  font-size: 12pt;
+  line-height: 16pt;
+  font-weight: 700;
+}
+
+.frame {
+  border: 0.5pt solid black;
+}
+
+.letterhead {
+  padding: 5pt 4pt 2pt;
+  text-align: center;
+  line-height: 14.25pt;
+  border-bottom: 0.5pt solid black;
+}
+
+.companyLine {
+  margin-bottom: 4pt;
+  line-height: 16pt;
+}
+
+.companyLine strong { font-size: 13.5pt; }
+.companyLine span { font-size: 9pt; }
+
+.parties {
+  display: grid;
+  grid-template-columns: minmax(0, 62fr) minmax(0, 38fr);
+  align-items: start;
+  gap: 5pt;
+  min-height: 63pt;
+  padding: 4pt;
+  border-bottom: 0.5pt solid black;
+  overflow-wrap: anywhere;
+}
+
+.reference { text-align: right; }
+.tableInset { padding: 3.5pt; }
+
+.items {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font: inherit;
+  line-height: 15.75pt;
+}
+
+.items th, .items td {
+  border: 0.5pt solid black;
+  padding: 3pt;
+  vertical-align: middle;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.items th {
+  background: white;
+  font-weight: 700;
+}
+
+.items td:last-child { text-align: left; }
+
+.totals {
+  padding: 5pt 4pt;
+  border-top: 0.5pt solid black;
+  font-weight: 700;
+}
+
+.signature {
+  margin-top: 21pt;
+  padding-bottom: 22pt;
+  text-align: right;
+}
+
+@media print {
+  .document { page: interstore-challan; }
+  .frame {
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .items thead { display: table-header-group; }
+  .items tr, .letterhead, .parties, .totals, .signature { break-inside: avoid; }
+  .title, .letterhead, .parties, .totals { break-after: avoid; }
+  .totals, .signature { break-before: avoid; }
+}
