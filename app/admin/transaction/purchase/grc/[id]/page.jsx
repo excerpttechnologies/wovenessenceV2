@@ -187,13 +187,15 @@ export default function EditTransactionPurchaseGrcPage() {
 
   /* Partial lock (12-2026): stock that already sold/transferred/moved is
      protected at the barcode row level (barcode-generation screen), not
-     on the header form. A Purchase Invoice or a cancelled GRC is a
-     finalized financial document, so those stay fully locked. */
-  const HARD_LOCK_REASONS = new Set(['PURCHASE_INVOICE', 'CANCELLED']);
+     on the header form. A cancelled GRC is a finalized financial document
+     and stays fully locked. Purchase Invoice no longer locks the entire
+     page - GRC information remains editable subject to existing validations. */
+  const HARD_LOCK_REASONS = new Set(['CANCELLED']);
   const lockReasons = grcLock?.reasons || [];
   const isHardLocked = Boolean(grcLock?.locked) && lockReasons.some((reason) => HARD_LOCK_REASONS.has(reason));
   const isPartiallyLocked = Boolean(grcLock?.locked) && !isHardLocked;
   const isLocked = isHardLocked;
+  const hasPurchaseInvoice = Boolean(grcLock?.hasPurchaseInvoice);
 
   const partialLockMessage = (() => {
     if (!isPartiallyLocked) return '';
@@ -241,9 +243,14 @@ export default function EditTransactionPurchaseGrcPage() {
           </div>
         </div>
         <div className="card-body">
+          {hasPurchaseInvoice && (
+            <div className="mb-3 rounded border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+              <strong>Information:</strong> Purchase Invoice {grcLock?.purchaseInvoiceNo || grcLock?.message?.match(/Purchase Invoice ([^ ]+)/)?.[1] || String(invoiceId)} has already been generated. You can update GRC information subject to existing transaction validations.
+            </div>
+          )}
           {isLocked && (
             <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              <strong>Locked GRC Entry:</strong> {grcLock?.hasPurchaseInvoice ? grcLock.message : 'This GRC is cancelled and cannot be edited.'}
+              <strong>Locked GRC Entry:</strong> This GRC is cancelled and cannot be edited.
             </div>
           )}
           {isPartiallyLocked && (
@@ -271,9 +278,9 @@ export default function EditTransactionPurchaseGrcPage() {
             className="btn btn-primary mx-auto mt-4 flex w-full max-w-[390px] justify-center disabled:cursor-not-allowed disabled:opacity-50"
             onClick={submit}
             disabled={saving || isLocked}
-            title={isLocked ? grcLock.message : undefined}
+            title={isLocked ? 'This GRC is cancelled and cannot be edited' : undefined}
           >
-            {saving ? 'Saving...' : isLocked ? 'Locked' : 'Update'}
+            {saving ? 'Saving...' : isLocked ? 'Locked' : 'Update GRC'}
           </button>
         </div>
       </div>

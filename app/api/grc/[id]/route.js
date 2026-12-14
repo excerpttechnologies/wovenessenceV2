@@ -205,6 +205,10 @@ export async function DELETE(_req, { params }) {
     if (locDenied) return locDenied;
     const denied = await screenDenial({ session, screen: SCREENS.GRC, label: 'GRC', action: PERM.DELETE, businessId: existing.businessId });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
+    /* GRC with Purchase Invoice cannot be deleted to preserve referential integrity */
+    if (existing.purchaseInvoiceId) {
+      return json({ error: 'This GRC has a linked Purchase Invoice and cannot be deleted.', code: 'HAS_PURCHASE_INVOICE' }, 409);
+    }
     const lock = await evaluateGrcLock(id, { grc: existing });
     if (lock.locked) return json({ error: lock.message, code: 'GRC_LOCKED', grcLock: lock }, 409);
   }
@@ -226,10 +230,11 @@ export async function PUT(req, { params }) {
   /* Roles & Permissions (17-10-2026): GRC -> Update */
   /* Partial lock (12-2026): stock that already sold/transferred/moved no
      longer rejects the whole update - this endpoint only writes header
-     fields, none of which touch quantities or barcode rows. A Purchase
-     Invoice or a cancelled (reversed) GRC is a finalized financial document
-     and stays fully locked; for the rest, all header fields are editable. */
-  const HARD_LOCK_REASONS = new Set(['PURCHASE_INVOICE', 'CANCELLED']);
+     fields, none of which touch quantities or barcode rows. A cancelled
+     (reversed) GRC is a finalized financial document and stays fully locked.
+     Purchase Invoice no longer locks the entire GRC - header fields remain
+     editable subject to existing validations. */
+  const HARD_LOCK_REASONS = new Set(['CANCELLED']);
   {
     const existing = isValidObjectId(id) ? await Grc.findById(id).select('businessId locationId grcNumber purchaseInvoiceId accountingStatus').lean() : null;
     if (existing) {
