@@ -69,7 +69,7 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
             <th scope="col">Sl<br />No.</th>
             <th scope="col">Barcode</th><th scope="col">Qty</th><th scope="col">UOM</th>
             <th scope="col">HSN</th><th scope="col">Item Name / Description</th>
-            <th scope="col">Narration</th>
+            <th scope="col">Remarks</th>
           </tr></thead>
           <tbody>{items.map((line, index) => (
             <tr key={line.lineId || index}>
