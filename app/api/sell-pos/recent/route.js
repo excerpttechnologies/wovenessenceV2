@@ -1,9 +1,11 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
+import PosReturn from '@/models/PosReturn';
 import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
-import { barcodeCandidates, linesAnswering, lineBarcodeSpellings } from '@/lib/inventory';
+import { barcodeCandidates, lineBarcodeSpellings } from '@/lib/inventory';
+import { openSaleQtyForBarcode } from '@/lib/posReturn';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
@@ -68,11 +70,16 @@ export async function GET(req) {
   const candidates = await barcodeCandidates([code], { businessId: b && isValidObjectId(b) ? b : null });
   const exact = { $regex: '^' + escapeRegex(code) + '$', $options: 'i' };
   const filter = {
-    $or: [
-      { 'items.barcodeNo': { $in: lineBarcodeSpellings([code], candidates) } },
-      { 'items.barcodeNo': exact },
-      { 'items.itemCode': exact },
-    ],
+    items: {
+      $elemMatch: {
+        isReturn: { $ne: true },
+        $or: [
+          { barcodeNo: { $in: lineBarcodeSpellings([code], candidates) } },
+          { barcodeNo: exact },
+          { itemCode: exact },
+        ],
+      },
+    },
   };
 
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
@@ -83,34 +90,50 @@ export async function GET(req) {
     .limit(LIMIT)
     .lean();
 
-  /* Only the matching line is of interest - an invoice may carry twenty others
-     and the operator is choosing between SALES of this piece, not browsing
-     bills. */
-  const rows = invoices.map((inv) => {
-    const items = inv.items || [];
-    const line = linesAnswering(items, code, candidates)[0]
-      || items.find((l) => (
-        String(l.barcodeNo || '').toLowerCase() === code.toLowerCase()
-        || String(l.itemCode || '').toLowerCase() === code.toLowerCase()
-      )) || {};
-
-    return {
-      _id: String(inv._id),
-      invoiceNo: inv.invoiceNo || '',
-      date: inv.date,
-      customerName: inv.customerSnapshot?.businessName
-        || [inv.customerSnapshot?.firstName, inv.customerSnapshot?.lastName].filter(Boolean).join(' ')
-        || 'Walk-in Customer',
-      totalAmount: Number(inv.totalAmount || 0),
-      barcodeNo: line.barcodeNo || '',
-      itemCode: line.itemCode || line.code || '',
-      itemName: line.itemName || line.name || '',
-      qty: Number(line.qty || 0),
-      rsp: Number(line.rsp || line.rate || 0),
-      netAmount: Number(line.netAmount || 0),
-      salesPerson: line.salesPerson ? String(line.salesPerson) : '',
-    };
+  const returns = invoices.length
+    ? await PosReturn.find({
+      parentInvoiceId: { $in: invoices.map((i) => i._id) },
+    }).select('parentInvoiceId items').lean()
+    : [];
+  const returnsByParent = new Map();
+  returns.forEach((r) => {
+    const pid = String(r.parentInvoiceId || '');
+    if (!returnsByParent.has(pid)) returnsByParent.set(pid, []);
+    returnsByParent.get(pid).push(r);
   });
+
+  /* Only the matching sale line is of interest - an invoice may carry twenty
+     others and any prior return line (`isReturn: true`) must not masquerade
+     as a returnable purchase. */
+  const rows = invoices
+    .map((inv) => {
+      const prior = returnsByParent.get(String(inv._id)) || [];
+      const { line, soldQty, returnedQty, availableQty } = openSaleQtyForBarcode(inv, code, candidates, prior);
+      if (!line) return null;
+
+      return {
+        _id: String(inv._id),
+        invoiceNo: inv.invoiceNo || '',
+        date: inv.date,
+        customerName: inv.customerSnapshot?.businessName
+          || [inv.customerSnapshot?.firstName, inv.customerSnapshot?.lastName].filter(Boolean).join(' ')
+          || 'Walk-in Customer',
+        totalAmount: Number(inv.totalAmount || 0),
+        barcodeNo: line.barcodeNo || '',
+        itemCode: line.itemCode || line.code || '',
+        itemName: line.itemName || line.name || '',
+        qty: Number(line.qty || 0),
+        soldQty,
+        returnedQty,
+        availableQty,
+        rsp: Number(line.rsp || line.rate || 0),
+        discountPct: Number(line.discountPct || 0),
+        netAmount: Number(line.netAmount || 0),
+        salesPerson: line.salesPerson ? String(line.salesPerson) : '',
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => Number(b.availableQty > 0.0005) - Number(a.availableQty > 0.0005));
 
   return json({ rows });
 }

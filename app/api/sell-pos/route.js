@@ -770,9 +770,80 @@ export const POST = handler(async (req) => {
   const codes = [...new Set(saleLines.map((l) => String(l.barcodeNo || '').trim()).filter(Boolean))];
 
   const created = await withTransaction(async (dbSession) => {
-    /* Re-read and re-check every barcode INSIDE the transaction. The till may
-       have scanned it a minute ago; another counter may have sold it since.
-       This is what stops the same unit being billed twice. */
+    if (!doc.invoiceNo) {
+      doc.invoiceNo = await nextDocNumber(PosInvoice, 'invoiceNo', 'POS', {
+        businessId: doc.businessId, locationId: doc.locationId, finYear: doc.finYear,
+      });
+      /* POS INVOICE NUMBERS READ "POS0070". With no prefix set for POS on the
+         Doc Setup master the series is bare digits, so "POS" goes in front -
+         the running number is the same counter as before, so numbering
+         carries on (0069 -> POS0070) rather than restarting. A prefix set on
+         Doc Setup still wins: a number that already starts with letters is
+         left exactly as issued. */
+      if (/^\d/.test(doc.invoiceNo)) doc.invoiceNo = 'POS' + doc.invoiceNo;
+    }
+
+    const [invoice] = await PosInvoice.create([doc], dbSession ? { session: dbSession } : {});
+
+    /* Exchange return leg runs BEFORE outbound sale deduction so that an
+       exchange returning and re-billing the same barcode (or restoring a
+       sold piece before re-allocating stock) sees the restored IN_STOCK row
+       within this same transaction. */
+    if (exchangeReturnId) {
+      const claimed = await PosReturn.findOneAndUpdate(
+        { _id: exchangeReturnId, exchangeInvoiceId: null },
+        { $set: { exchangeInvoiceId: invoice._id, exchangeInvoiceNo: invoice.invoiceNo } },
+        { session: dbSession || undefined, new: true }
+      );
+      if (!claimed) {
+        throw new InventoryError(
+          'CREDIT_ALREADY_USED',
+          'This return credit note was already applied to another exchange invoice.',
+          { status: 409 }
+        );
+      }
+    } else if (returnLines.length > 0 && parentInv) {
+      const credit = await executePosReturnInTransaction({
+        dbSession,
+        invoice: parentInv,
+        requestedItems: returnLines.map((r) => ({ barcodeNo: r.barcodeNo, qty: r.qty })),
+        businessId: doc.businessId,
+        locationId: doc.locationId,
+        stockPointId: doc.stockPointId || parentInv.stockPointId || null,
+        finYear: doc.finYear || parentInv.finYear || '',
+        date: doc.date,
+        reason: String(body.data?.exchangeReason || 'Exchange'),
+        notes: `Exchanged against POS invoice ${invoice.invoiceNo}`,
+        refundMode: 'Exchange Credit',
+        refundAmount: undefined,
+        customerName: '',
+        processedBy: session.name || session.email || '',
+        user: session,
+        exchangeInvoiceId: invoice._id,
+        exchangeInvoiceNo: invoice.invoiceNo,
+      });
+      await PosInvoice.updateOne(
+        { _id: invoice._id },
+        {
+          $set: {
+            exchangeReturnId: credit._id,
+            exchangeReturnNo: credit.invoiceNo,
+            exchangeParentInvoiceId: parentInv._id,
+            exchangeParentInvoiceNo: parentInv.invoiceNo,
+            exchangeCreditAmount: credit.totalAmount,
+          },
+        },
+        dbSession ? { session: dbSession } : {}
+      );
+      invoice.exchangeReturnId = credit._id;
+      invoice.exchangeReturnNo = credit.invoiceNo;
+      invoice.exchangeParentInvoiceId = parentInv._id;
+      invoice.exchangeParentInvoiceNo = parentInv.invoiceNo;
+      invoice.exchangeCreditAmount = credit.totalAmount;
+    }
+
+    /* Re-read and re-check every outbound sale barcode INSIDE the transaction,
+       after any exchange return leg above has restored returned pieces to stock. */
     const units = codes.length
       ? await loadUnits(codes, { businessId: doc.businessId, session: dbSession })
       : [];
@@ -792,11 +863,25 @@ export const POST = handler(async (req) => {
 
     /* The line keeps the unit's own number, whatever spelling reached the
        till - returns and exchanges look the sale up by it. */
+    let itemsCanonChanged = false;
     (doc.items || []).forEach((l) => {
       if (l.isReturn) return;
       const unit = l.barcodeNo ? unitOf.get(barcodeKey(l.barcodeNo)) : null;
-      if (unit) l.barcodeNo = unit.barcodeNo || unit.barcodeGenerated || l.barcodeNo;
+      if (unit) {
+        const canonical = unit.barcodeNo || unit.barcodeGenerated || l.barcodeNo;
+        if (canonical !== l.barcodeNo) {
+          l.barcodeNo = canonical;
+          itemsCanonChanged = true;
+        }
+      }
     });
+    if (itemsCanonChanged) {
+      await PosInvoice.updateOne(
+        { _id: invoice._id },
+        { $set: { items: doc.items } },
+        dbSession ? { session: dbSession } : {}
+      );
+    }
 
     const unavailable = units.filter((u) => u.status && u.status !== BARCODE_STATUS.IN_STOCK);
     if (unavailable.length) {
@@ -809,21 +894,6 @@ export const POST = handler(async (req) => {
         ).join('; ') + '.',
         { status: 409, skipped: unavailable.map((u) => u.barcodeNo || u.barcodeGenerated) });
     }
-
-    if (!doc.invoiceNo) {
-      doc.invoiceNo = await nextDocNumber(PosInvoice, 'invoiceNo', 'POS', {
-        businessId: doc.businessId, locationId: doc.locationId, finYear: doc.finYear,
-      });
-      /* POS INVOICE NUMBERS READ "POS0070". With no prefix set for POS on the
-         Doc Setup master the series is bare digits, so "POS" goes in front -
-         the running number is the same counter as before, so numbering
-         carries on (0069 -> POS0070) rather than restarting. A prefix set on
-         Doc Setup still wins: a number that already starts with letters is
-         left exactly as issued. */
-      if (/^\d/.test(doc.invoiceNo)) doc.invoiceNo = 'POS' + doc.invoiceNo;
-    }
-
-    const [invoice] = await PosInvoice.create([doc], dbSession ? { session: dbSession } : {});
 
     /* POINTS MOVE WITH THE BILL, in this same transaction. A sale that rolls
        back must not leave a customer's balance spent or credited, and points
@@ -951,61 +1021,6 @@ export const POST = handler(async (req) => {
       await sellUnits({
         units: toSell, invoice, locationId: doc.locationId, user: session, session: dbSession, qtyByUnit, allowNegativeStock: true,
       });
-    }
-
-    /* Exchange return leg: either claim an existing PosReturn credit note once
-       or atomically create the linked PosReturn + stock inward in this tx. */
-    if (exchangeReturnId) {
-      const claimed = await PosReturn.findOneAndUpdate(
-        { _id: exchangeReturnId, exchangeInvoiceId: null },
-        { $set: { exchangeInvoiceId: invoice._id, exchangeInvoiceNo: invoice.invoiceNo } },
-        { session: dbSession || undefined, new: true }
-      );
-      if (!claimed) {
-        throw new InventoryError(
-          'CREDIT_ALREADY_USED',
-          'This return credit note was already applied to another exchange invoice.',
-          { status: 409 }
-        );
-      }
-    } else if (returnLines.length > 0 && parentInv) {
-      const credit = await executePosReturnInTransaction({
-        dbSession,
-        invoice: parentInv,
-        requestedItems: returnLines.map((r) => ({ barcodeNo: r.barcodeNo, qty: r.qty })),
-        businessId: doc.businessId,
-        locationId: doc.locationId,
-        stockPointId: doc.stockPointId || parentInv.stockPointId || null,
-        finYear: doc.finYear || parentInv.finYear || '',
-        date: doc.date,
-        reason: String(body.data?.exchangeReason || 'Exchange'),
-        notes: `Exchanged against POS invoice ${invoice.invoiceNo}`,
-        refundMode: 'Exchange Credit',
-        refundAmount: undefined,
-        customerName: '',
-        processedBy: session.name || session.email || '',
-        user: session,
-        exchangeInvoiceId: invoice._id,
-        exchangeInvoiceNo: invoice.invoiceNo,
-      });
-      await PosInvoice.updateOne(
-        { _id: invoice._id },
-        {
-          $set: {
-            exchangeReturnId: credit._id,
-            exchangeReturnNo: credit.invoiceNo,
-            exchangeParentInvoiceId: parentInv._id,
-            exchangeParentInvoiceNo: parentInv.invoiceNo,
-            exchangeCreditAmount: credit.totalAmount,
-          },
-        },
-        dbSession ? { session: dbSession } : {}
-      );
-      invoice.exchangeReturnId = credit._id;
-      invoice.exchangeReturnNo = credit.invoiceNo;
-      invoice.exchangeParentInvoiceId = parentInv._id;
-      invoice.exchangeParentInvoiceNo = parentInv.invoiceNo;
-      invoice.exchangeCreditAmount = credit.totalAmount;
     }
 
     /* Lines the operator ticked STOCK ISSUE on are also recorded as a Stock

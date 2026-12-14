@@ -117,14 +117,20 @@ export function useScanner(onScan, { enabled = true, allowRepeat = false, minLen
 export function useBarcodeLookup({ business, location, intent, invoiceId, transferId }) {
   const [busy, setBusy] = useState(false);
 
-  const lookup = useCallback(async (code, alreadyScanned = []) => {
+  const lookup = useCallback(async (code, alreadyScanned = [], overrides = {}) => {
     setBusy(true);
     try {
       const r = await fetch('/api/barcode/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          code, business, location, intent, invoiceId, transferId, scanned: alreadyScanned,
+          code,
+          business: overrides.business ?? business,
+          location: overrides.location ?? location,
+          intent: overrides.intent ?? intent,
+          invoiceId: overrides.invoiceId ?? invoiceId,
+          transferId: overrides.transferId ?? transferId,
+          scanned: alreadyScanned,
         }),
       });
       const d = await r.json().catch(() => ({}));

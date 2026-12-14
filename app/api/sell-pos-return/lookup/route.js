@@ -10,7 +10,7 @@ import { imageUrl, barcodeCandidates, lineBarcodeSpellings } from '@/lib/invento
 import { barcodeKey } from '@/lib/barcodeValue';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { returnedQtyByBarcode, computeReturnLineAmounts, round2, round3 } from '@/lib/posReturn';
+import { returnedQtyByBarcode, computeReturnLineAmounts, openSaleQtyForBarcode, round2, round3 } from '@/lib/posReturn';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
@@ -140,12 +140,37 @@ export const GET = handler(async (req) => {
       }).lean();
   } else {
     const candidates = await barcodeCandidates([barcode], { businessId: authScope.businessId || null });
-    invoice = await PosInvoice.findOne({
-      'items.barcodeNo': { $in: lineBarcodeSpellings([barcode], candidates) },
+    const spellings = lineBarcodeSpellings([barcode], candidates);
+    const recentInvoices = await PosInvoice.find({
+      items: { $elemMatch: { isReturn: { $ne: true }, barcodeNo: { $in: spellings } } },
       ...scope,
     })
-      .sort({ createdAt: -1 })
+      .sort({ date: -1, createdAt: -1 })
+      .limit(25)
       .lean();
+
+    if (recentInvoices.length === 1) {
+      invoice = recentInvoices[0];
+    } else if (recentInvoices.length > 1) {
+      const returns = await PosReturn.find({
+        parentInvoiceId: { $in: recentInvoices.map((i) => i._id) },
+      }).select('parentInvoiceId items').lean();
+      const byParent = new Map();
+      returns.forEach((r) => {
+        const pid = String(r.parentInvoiceId || '');
+        if (!byParent.has(pid)) byParent.set(pid, []);
+        byParent.get(pid).push(r);
+      });
+      invoice = recentInvoices.find((inv) => {
+        const { availableQty } = openSaleQtyForBarcode(
+          inv,
+          barcode,
+          candidates,
+          byParent.get(String(inv._id)) || []
+        );
+        return availableQty > 0.0005;
+      }) || recentInvoices[0];
+    }
   }
 
   if (!invoice) {

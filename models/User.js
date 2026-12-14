@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { ROLES } from '../lib/roles.js';
 
 /* Users.
 
@@ -17,16 +18,7 @@ import mongoose from 'mongoose';
    Collection name pinned lowercase, same reasoning as every other model. */
 
 export const LABEL_FIELD = 'name';
-
-/* Roles, most privileged first. A role that is not in this list is treated as
-   the least privileged - unknown never means unrestricted. */
-export const ROLES = {
-  SUPER_ADMIN: 'Super Admin',
-  ADMIN: 'Admin',
-  LOCATION_MANAGER: 'Location Manager',
-  LOCATION_USER: 'Location User',
-  CASHIER: 'Cashier',
-};
+export { ROLES };
 
 const UserSchema = new mongoose.Schema(
   {

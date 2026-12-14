@@ -6,7 +6,7 @@ import { returnedQtyByBarcode } from '@/lib/posReturn';
 import { barcodeKey } from '@/lib/barcodeValue';
 import { requireUser } from '@/lib/rbac';
 import { handler, json } from '@/lib/apiError';
-import { scanBarcode, shape } from '@/lib/inventory';
+import { scanBarcode, shape, barcodeCandidates, linesAnswering, InventoryError, SCAN_ERRORS } from '@/lib/inventory';
 import { screenDenial, screenDenialAny, screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
@@ -89,6 +89,40 @@ export const POST = handler(async (req) => {
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
+  let allowInvoiceReturn = false;
+  let verifiedReturnableQty = null;
+  if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId) && String(code || '').trim()) {
+    const inv = await PosInvoice.findById(invoiceId).select('businessId items').lean();
+    if (inv) {
+      const soldLinesList = (inv.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
+      const candidates = await barcodeCandidates([code], {
+        businessId: scope.businessId || business || inv.businessId,
+        lines: soldLinesList,
+      });
+      const matchedLines = linesAnswering(soldLinesList, code, candidates);
+      if (matchedLines.length > 0) {
+        const canonicalKey = barcodeKey(matchedLines[0].barcodeNo);
+        const soldQty = soldLinesList.reduce((sum, l) => (
+          barcodeKey(l.barcodeNo) === canonicalKey ? sum + (Number(l.qty) || 0) : sum
+        ), 0);
+        const prior = await PosReturn.find({ parentInvoiceId: inv._id }).select('items invoiceNo').lean();
+        const { qtyByKey, docsByKey } = returnedQtyByBarcode(prior);
+        const returned = canonicalKey ? (qtyByKey.get(canonicalKey) || 0) : 0;
+        const avail = Math.max(0, Math.round((soldQty - returned) * 1000) / 1000);
+        if (avail <= 0.0005) {
+          const priorNos = (docsByKey.get(canonicalKey) || []).join(', ');
+          throw new InventoryError(
+            SCAN_ERRORS.ALREADY_RETURNED,
+            `Already returned in full: ${code}${priorNos ? ` (on ${priorNos})` : ''}.`,
+            { status: 409, barcodeNo: code }
+          );
+        }
+        allowInvoiceReturn = true;
+        verifiedReturnableQty = avail;
+      }
+    }
+  }
+
   const unit = await scanBarcode({
     code,
     businessId: scope.businessId || business,
@@ -97,6 +131,7 @@ export const POST = handler(async (req) => {
     invoiceId,
     transferId,
     alreadyScanned: Array.isArray(scanned) ? scanned : [],
+    allowInvoiceReturn,
   });
 
   /* POS_RETURN scans resolve the unit's STOCK quantity - but what caps a
@@ -104,20 +139,24 @@ export const POST = handler(async (req) => {
      minus already returned), which can be larger or smaller than what the
      stock row still holds. Attach it so the till's qty cap is correct. */
   if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId) && unit) {
-    const inv = await PosInvoice.findById(invoiceId).select('items').lean();
-    if (inv) {
-      const unitCode = String(unit.barcodeNo || unit.barcodeGenerated || '').trim();
-      const key = unitCode ? barcodeKey(unitCode) : '';
-      let soldQty = 0;
-      (inv.items || []).forEach((l) => {
-        if (l && !l.isReturn && l.barcodeNo && barcodeKey(l.barcodeNo) === key) {
-          soldQty += Number(l.qty) || 0;
-        }
-      });
-      const prior = await PosReturn.find({ parentInvoiceId: inv._id }).select('items').lean();
-      const { qtyByKey } = returnedQtyByBarcode(prior);
-      const returned = key ? (qtyByKey.get(key) || 0) : 0;
-      unit.returnableQty = Math.max(0, Math.round((soldQty - returned) * 1000) / 1000);
+    if (verifiedReturnableQty !== null) {
+      unit.returnableQty = verifiedReturnableQty;
+    } else {
+      const inv = await PosInvoice.findById(invoiceId).select('items').lean();
+      if (inv) {
+        const unitCode = String(unit.barcodeNo || unit.barcodeGenerated || '').trim();
+        const key = unitCode ? barcodeKey(unitCode) : '';
+        let soldQty = 0;
+        (inv.items || []).forEach((l) => {
+          if (l && !l.isReturn && l.barcodeNo && barcodeKey(l.barcodeNo) === key) {
+            soldQty += Number(l.qty) || 0;
+          }
+        });
+        const prior = await PosReturn.find({ parentInvoiceId: inv._id }).select('items').lean();
+        const { qtyByKey } = returnedQtyByBarcode(prior);
+        const returned = key ? (qtyByKey.get(key) || 0) : 0;
+        unit.returnableQty = Math.max(0, Math.round((soldQty - returned) * 1000) / 1000);
+      }
     }
   }
 

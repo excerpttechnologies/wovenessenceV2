@@ -5,7 +5,7 @@ import Icon from '@/components/Icon';
 import PosInvoiceView from '@/components/PosInvoiceView';
 import PosPaymentsView from '@/components/PosPaymentsView';
 import { useScope } from '@/components/ScopeContext';
-import { ROLES } from '@/models/User';
+import { ROLES } from '@/lib/roles';
 
 /* Pos - list. Columns declared here, not fetched from a registry. */
 
