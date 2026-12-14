@@ -27,6 +27,18 @@ const DATE_KEY = {
 const today = () => new Date().toISOString().slice(0, 10);
 const money = (v) => Number(v || 0).toFixed(2);
 const qtyText = (v) => String(Math.round((Number(v) || 0) * 100) / 100);
+
+/* Footer quantity buckets: pieces and metres are never summed together.
+   MTR aliases collapse to 'MTR', piece aliases to 'PCS', and any other UOM
+   keeps its own label so it is reported separately. */
+const PIECE_UOM_RX = /(^|[^a-z])(pc|pcs|pc\(s\)|piece|pieces|nos|no)([^a-z]|$)/i;
+const uomBucketOf = (l) => {
+  const type = String(l.uomType || '').trim().toUpperCase();
+  const text = String(l.uom || '').trim();
+  if (type === 'MTR' || uomTypeOf(text || type) === 'MTR') return 'MTR';
+  if (text && !PIECE_UOM_RX.test(text) && type !== 'PC') return text.toUpperCase();
+  return 'PCS';
+};
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('en-GB') : '-');
 /* the ref options arrive as plain objects; keep the extra master fields the
    challan header needs (GSTN, state) without changing the shared option shape */
@@ -301,6 +313,7 @@ export default function StoreSellDocForm({ kind }) {
         qty: isMeter ? num(d.found.availableQty) : 1,
         maxQty: d.found.availableQty,
         unitRate: d.found.unitRate,
+        printDescription: d.found.printDescription || '',
         discountPct: 0,
         roffDiscount: 0,
         gstPct: 0,
@@ -384,6 +397,16 @@ export default function StoreSellDocForm({ kind }) {
     () => computeStoreTotals(lines, { mode }),
     [lines, mode]
   );
+
+  const qtyByUom = useMemo(() => {
+    const map = new Map();
+    for (const l of lines) {
+      const key = uomBucketOf(l);
+      map.set(key, r2((map.get(key) || 0) + num(l.qty)));
+    }
+    const rank = (k) => (k === 'PCS' ? 0 : k === 'MTR' ? 1 : 2);
+    return [...map.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
+  }, [lines]);
 
   async function save(draft = false) {
     if (busy) return;
@@ -744,6 +767,7 @@ export default function StoreSellDocForm({ kind }) {
             <thead>
               <tr>
                 <th style={{ width: 44 }}>Sl</th>
+                {kind === 'challan' && <th style={{ width: 56 }}>Image</th>}
                 <th style={{ width: 120 }}>Barcode</th>
                 <th>Item</th>
                 <th style={{ width: 90 }}>HSN</th>
@@ -756,9 +780,11 @@ export default function StoreSellDocForm({ kind }) {
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>IGST</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>CGST</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>SGST</th>}
-                <th className="!text-right" style={{ width: 100 }}>Net</th>
+                {kind === 'challan'
+                  ? <th style={{ width: 220 }}>Print Description</th>
+                  : <th className="!text-right" style={{ width: 100 }}>Net</th>}
                 <th style={{ width: 180 }}>Narration</th>
-                <th style={{ width: 56 }}>Image</th>
+                {kind !== 'challan' && <th style={{ width: 56 }}>Image</th>}
                 {kind === 'challan' && <th style={{ width: 50 }}>Del</th>}
               </tr>
             </thead>
@@ -776,6 +802,11 @@ export default function StoreSellDocForm({ kind }) {
                 return (
                   <tr key={l.lineId || l.barcodeNo || i}>
                     <td className="text-center">{i + 1}</td>
+                    {kind === 'challan' && (
+                      <td>
+                        {l.image ? <ProductImage src={l.image} alt={l.itemName || l.itemCode} size={28} /> : '-'}
+                      </td>
+                    )}
                     <td className="font-mono text-[12px]">{l.barcodeNo || '-'}</td>
                     <td>{l.itemName || l.itemCode || '-'}</td>
                     <td>{l.hsn || '-'}</td>
@@ -795,14 +826,7 @@ export default function StoreSellDocForm({ kind }) {
                     </td>
                     <td className="!text-right">
                       {kind === 'challan' ? (
-                        <input
-                          className="f-input !w-[85px] !text-right"
-                          aria-label={'RSP for ' + l.barcodeNo}
-                          type="number"
-                          min="0"
-                          value={l.unitRate}
-                          onChange={(e) => setLine(i, 'unitRate', e.target.value)}
-                        />
+                        <span className="font-semibold">{money(l.unitRate)}</span>
                       ) : money(l.unitRate)}
                     </td>
                     {kind !== 'challan' && <td className="!text-right">{money(l.discountPct)}</td>}
@@ -811,7 +835,11 @@ export default function StoreSellDocForm({ kind }) {
                     {kind !== 'challan' && <td className="!text-right">{money(c.igst)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{money(c.cgst)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{money(c.sgst)}</td>}
-                    <td className="!text-right font-semibold">{money(c.netAmount)}</td>
+                    {kind === 'challan' ? (
+                      <td className="text-[12px]">{l.printDescription || l.itemName || '-'}</td>
+                    ) : (
+                      <td className="!text-right font-semibold">{money(c.netAmount)}</td>
+                    )}
                     <td>
                       {kind === 'challan' ? (
                         <input
@@ -824,9 +852,11 @@ export default function StoreSellDocForm({ kind }) {
                         />
                       ) : (l.remarks || '-')}
                     </td>
-                    <td>
-                      {l.image ? <ProductImage src={l.image} alt={l.itemName || l.itemCode} size={28} /> : '-'}
-                    </td>
+                    {kind !== 'challan' && (
+                      <td>
+                        {l.image ? <ProductImage src={l.image} alt={l.itemName || l.itemCode} size={28} /> : '-'}
+                      </td>
+                    )}
                     {kind === 'challan' && (
                       <td>
                         <button type="button" className="act-btn act-red" title="Remove" onClick={() => removeLine(i)}>
@@ -866,8 +896,24 @@ export default function StoreSellDocForm({ kind }) {
             {busy ? <span className="spin" /> : <Icon name="save" size={14} />} {kind === 'invoice' ? 'Post Sales Invoice' : 'Save'}
           </button>
           <span className="text-[13px] text-inkmuted">
-            {totals.totalQty ? qtyText(totals.totalQty) + ' qty, ' + lines.length + ' line(s).' : 'No lines yet.'}
-            {' '}{kind === 'challan' ? 'Stock moves when the Sales Invoice is posted.' : 'GST follows the invoice tax rules.'}
+            {kind === 'challan' ? (
+              <>
+                {lines.length ? (
+                  <>
+                    {qtyByUom.map(([uom, qty], i) => (
+                      <span key={uom}>{i ? ' | ' : ''}Total {uom}: <span className="font-bold text-ink">{qtyText(qty)}</span></span>
+                    ))}
+                    {' | '}Total Lines: <span className="font-bold text-ink">{lines.length}</span>.
+                  </>
+                ) : 'No lines yet.'}
+                {' '}Stock moves when the Sales Invoice is posted.
+              </>
+            ) : (
+              <>
+                {totals.totalQty ? qtyText(totals.totalQty) + ' qty, ' + lines.length + ' line(s).' : 'No lines yet.'}
+                {' '}GST follows the invoice tax rules.
+              </>
+            )}
           </span>
         </div>
       </div>

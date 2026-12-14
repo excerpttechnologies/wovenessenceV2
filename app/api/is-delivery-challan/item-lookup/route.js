@@ -1,4 +1,4 @@
-import { storeLineMetadata } from '@/lib/storeDocumentView';
+import { storeLineMetadata, barcodeRate } from '@/lib/storeDocumentView';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
@@ -13,10 +13,9 @@ const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delive
 const json = (d, s = 200) => Response.json(d, { status: s });
 
 /* RSP first (retailPrice, then the rsp field storeLineMetadata reads), then
-   the selling-price fallbacks the Billing Rate column always used - a row
-   with no RSP at all still needs SOME positive rate or the save refuses it. */
-const rateOf = (row) => [row.retailPrice, row.rsp, row.offerPrice, row.wspPrice, row.wsp, row.dpPrice, row.dp]
-  .map(Number).find(rate => Number.isFinite(rate) && rate > 0) || 0;
+   the selling-price fallbacks - a row with no RSP at all still needs SOME
+   positive rate or the save refuses it. Shared with the save route so the
+   displayed RSP is exactly what gets stored. */
 
 export async function GET(req) {
   const session = await requireSession();
@@ -65,7 +64,7 @@ export async function GET(req) {
   ) / 100;
 
   const hsn = String(first.hsn || first.hsnCode || '').trim();
-  const unitRate = rateOf(first);
+  const unitRate = barcodeRate(first);
 
 
   return json({

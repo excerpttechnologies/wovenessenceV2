@@ -10,7 +10,7 @@ import CompanyLocation from '@/models/CompanyLocation';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { gstModeForLocations } from '@/lib/storeGst';
-import { gstSlabLabel, storeLineMetadata } from '@/lib/storeDocumentView';
+import { barcodeRate, gstSlabLabel, storeLineMetadata } from '@/lib/storeDocumentView';
 import { applyStoreTotals, GST_MODE } from '@/lib/storeSell';
 import { destinationStores, isDestinationStore, businessOfLocation } from '@/lib/storeLocations';
 import { listStoreDocs } from '@/lib/storeDocList';
@@ -168,12 +168,13 @@ export async function POST(req) {
     }
     seen.add(row.barcodeNo || barcodeNo);
     const hsn = String(row.hsn || row.hsnCode || raw.hsn || '').trim();
-    const unitRate = Number(raw.unitRate) || 0;
+    /* RSP is locked on the form, so the rate is recomputed from the barcode
+       here - a tampered unitRate in the request is ignored, not trusted. */
+    const unitRate = barcodeRate(row);
 
     /* A despatch at zero value produces a document - and an invoice - worth
        nothing, which is what the Inter Store challans raised before the
-       barcode lookup read the right price field were. The browser is not
-       trusted to have filled it, so an unset/negative rate is refused here. */
+       barcode lookup read the right price field were. */
     if (!Number.isFinite(unitRate) || unitRate <= 0) {
       errors['items.' + i] = 'Barcode ' + barcodeNo
         + ' needs an Inter Store billing rate.';
