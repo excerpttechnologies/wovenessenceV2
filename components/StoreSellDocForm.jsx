@@ -133,7 +133,9 @@ export default function StoreSellDocForm({ kind }) {
     setHeader((h) => {
       const chosen = String(h.stockPointId || '');
       if (chosen && options.some((o) => String(o.value) === chosen)) return h;
-      return { ...h, stockPointId: options[0].value };
+      /* auto-pick only when there is exactly ONE answer - with several stock
+         points the operator chooses (same rule as the destination point) */
+      return { ...h, stockPointId: options.length === 1 ? options[0].value : '' };
     });
   }, [stockPointOptions.options]);
 
@@ -327,6 +329,38 @@ export default function StoreSellDocForm({ kind }) {
   const destPoints = useOptions('stockpoint', '', kind === 'challan' && !!destStore, {
     business: destStore?.businessId, location: header.toLocationId, transferTarget: '1',
   });
+
+  /* ------------------------------------------------- auto-selection -- */
+  /* A destination business with exactly ONE eligible store has nothing to
+     choose - select it for the operator. Several stores stay manual, and a
+     stale pick that no longer belongs to the chosen business is cleared so a
+     late stores response cannot resurrect it. */
+  useEffect(() => {
+    if (kind !== 'challan') return;
+    setHeader((h) => {
+      const eligible = stores.filter((o) => o.businessId === h.toBusinessId);
+      if (eligible.some((o) => o.value === h.toLocationId)) return h;
+      return {
+        ...h,
+        toLocationId: eligible.length === 1 ? eligible[0].value : '',
+        toStockPointId: '',
+      };
+    });
+  }, [kind, stores, header.toBusinessId]);
+
+  /* Same rule one level down: the destination store's stock points. One
+     point selects itself; several stay a manual choice; an emptied option
+     list leaves the field alone so a reload cannot wipe a valid pick. */
+  useEffect(() => {
+    if (kind !== 'challan') return;
+    const options = destPoints.options || [];
+    if (!options.length) return;
+    setHeader((h) => {
+      const chosen = String(h.toStockPointId || '');
+      if (chosen && options.some((o) => String(o.value) === chosen)) return h;
+      return { ...h, toStockPointId: options.length === 1 ? options[0].value : '' };
+    });
+  }, [kind, destPoints.options]);
 
 
   /* Intra-state (CGST + SGST) unless the two stores record different states -

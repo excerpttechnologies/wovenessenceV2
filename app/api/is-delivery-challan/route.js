@@ -125,6 +125,16 @@ export async function POST(req) {
     return json({ error: 'The destination store belongs to another business.' }, 422);
   }
 
+  /* Same rule the picker offers: a destination registered under the source's
+     own GSTIN is the same legal entity, so the document would bill itself.
+     Two blank GSTINs are not a match. */
+  const normGstin = (v) => String(v || '').trim().toUpperCase();
+  const srcGstin = normGstin(source.gstin);
+  const dstGstin = normGstin(destination.gstin);
+  if (srcGstin && dstGstin && srcGstin === dstGstin) {
+    return json({ error: 'The destination store has the same GSTIN as the source store.' }, 422);
+  }
+
   /* intra-state (CGST + SGST) unless the two stores record different states */
   if (!isValidObjectId(data.stockPointId) || !isValidObjectId(data.toStockPointId)) {
     return json({ error: 'Select both source and destination stock points.' }, 422);
