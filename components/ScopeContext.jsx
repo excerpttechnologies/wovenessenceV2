@@ -27,7 +27,7 @@
 //     fetch('/api/options?ref=business')
 //       .then((r) => r.json())
 //       .then((d) => {
-//         const list = d.options || [];
+//         const list = d?.options || [];
 //         setBusinesses(list);
 //         const saved = localStorage.getItem('orbit.business');
 //         const pick = list.find((o) => o.value === saved) ? saved : list[0]?.value || '';
@@ -42,7 +42,7 @@
 //     fetch('/api/options?ref=companylocations&business=' + business)
 //       .then((r) => r.json())
 //       .then((d) => {
-//         const list = d.options || [];
+//         const list = d?.options || [];
 //         setLocations(list);
 //         const saved = localStorage.getItem('orbit.location');
 //         const pick = list.find((o) => o.value === saved) ? saved : list[0]?.value || '';
@@ -155,7 +155,7 @@ export function ScopeProvider({ children }) {
   const fetchMe = useCallback(() => (
     fetch('/api/auth/me', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { user: null }))
-      .then((d) => setUser(d.user))
+      .then((d) => setUser(d?.user ?? null))
       .catch(() => {})
   ), []);
 
@@ -174,7 +174,7 @@ export function ScopeProvider({ children }) {
       .then((r) => r.json())
       .then((d) => {
         if (cancelled) return;
-        const list = d.options || [];
+        const list = d?.options || [];
         setBusinesses(list);
         const saved = localStorage.getItem(BUSINESS_KEY);
         const remembered = list.find((o) => o.value === saved)?.value;
@@ -197,7 +197,7 @@ export function ScopeProvider({ children }) {
       .then((r) => r.json())
       .then((d) => {
         if (cancelled) return;
-        const list = Array.isArray(d.options) ? d.options : [];
+        const list = Array.isArray(d?.options) ? d.options : [];
         setLocations(list);
         const saved = localStorage.getItem(locationKey(business));
         if (saved && !list.some((o) => o.value === saved)) {

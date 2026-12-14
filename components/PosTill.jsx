@@ -7318,11 +7318,11 @@ export default function PosTill() {
   useEffect(() => {
     const json = (url) => fetch(url).then((r) => r.json());
     json('/api/auth/me').then((d) => {
-      setCashier(d.user ? `${d.user.name} (Cashier)` : '');
-      setAssignedCounter(d.user?.counterId || '');
+      setCashier(d?.user ? `${d.user.name} (Cashier)` : '');
+      setAssignedCounter(d?.user?.counterId || '');
     }).catch(() => {});
     json('/api/options?ref=business').then((d) => {
-      const options = d.options || [];
+      const options = d?.options || [];
       setBusinesses(options);
       if (!business) setBusiness(options.find((option) => option.isDefault)?.value || options[0]?.value || '');
     }).catch(() => {});
@@ -7346,14 +7346,14 @@ export default function PosTill() {
 
     json(`/api/options?ref=companylocations&business=${business}`).then((d) => {
       if (off) return;
-      const options = d.options || [];
+      const options = d?.options || [];
       setLocations(options);
       if (!location && options[0]) setLocation(options[0].value);
     }).catch(() => {});
 
     if (canReadCustomer) {
       json(`/api/options?ref=contact-type-customer&business=${business}`)
-        .then((d) => { if (!off) setCustomerTypes(d.options || []); })
+        .then((d) => { if (!off) setCustomerTypes(d?.options || []); })
         .catch(() => {});
     } else {
       setCustomerTypes([]);
