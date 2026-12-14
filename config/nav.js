@@ -420,15 +420,11 @@ export const NAV = [
     label: 'Sell',
     icon: LuShoppingBag,
     children: [
-      /* Re-enabled: this module now has a printed challan with the
-         Qty / PC / MTR summary and the detailed / non-detailed formats.
-         It was list-and-edit only before, with no way to print the
-         document the goods travel with. */
-      {
-        label: 'Delivery Challan',
-        icon: LuFileCheck,
-        href: '/admin/transaction/sell/deliverychallan',
-      },
+      // {
+      //   label: 'Delivery Challan',
+      //   icon: LuFileCheck,
+      //   href: '/admin/transaction/sell/deliverychallan',
+      // },
       // {
       //   label: 'Sales Invoice',
       //   icon: LuFileText,
