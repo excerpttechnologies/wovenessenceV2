@@ -6,13 +6,16 @@ import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import { escapeRegex } from '@/lib/validate';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { uomTypeOf } from '@/lib/barcodeUnits';
 
 /* Available source stock and pricing for the non-tax challan form. */
 const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delivery challans' };
 const json = (d, s = 200) => Response.json(d, { status: s });
 
-// RSP is a document reference. Use an existing selling price or require a billing rate.
-const rateOf = (row) => [row.offerPrice, row.wspPrice, row.wsp, row.dpPrice, row.dp]
+/* RSP first (retailPrice, then the rsp field storeLineMetadata reads), then
+   the selling-price fallbacks the Billing Rate column always used - a row
+   with no RSP at all still needs SOME positive rate or the save refuses it. */
+const rateOf = (row) => [row.retailPrice, row.rsp, row.offerPrice, row.wspPrice, row.wsp, row.dpPrice, row.dp]
   .map(Number).find(rate => Number.isFinite(rate) && rate > 0) || 0;
 
 export async function GET(req) {
@@ -72,6 +75,7 @@ export async function GET(req) {
       ...await storeLineMetadata(first),
       hsn,
       uom: first.uom || first.uomType || '',
+      uomType: first.uomType || uomTypeOf(first.uom || ''),
       availableQty,
       unitRate,
       gstPct: 0,

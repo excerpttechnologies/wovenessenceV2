@@ -8,6 +8,7 @@ import StoreChallanImport from './StoreChallanImport';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
 import { computeStoreLine, computeStoreTotals, GST_MODE, num, r2 } from '@/lib/storeSell';
+import { uomTypeOf } from '@/lib/barcodeUnits';
 
 const TITLES = {
   challan: 'Add Inter Store Delivery Challan',
@@ -284,6 +285,11 @@ export default function StoreSellDocForm({ kind }) {
       if (!r.ok) { setFlash({ type: 'err', msg: d.error || 'Lookup failed.' }); return; }
       if (!d.found) { setFlash({ type: 'err', msg: 'No stock for barcode ' + code + ' at this store.' }); return; }
 
+      /* MTR barcodes despatch in metres, so the useful default is the FULL
+         closing quantity at this store/stock point - not 1. The field stays
+         editable and maxQty still caps it at what is actually available. */
+      const isMeter = String(d.found.uomType || '').toUpperCase() === 'MTR'
+        || uomTypeOf(d.found.uom || '') === 'MTR';
       setLines((cur) => [...cur, {
         lineId: '',
         barcodeNo: d.found.barcodeNo,
@@ -291,7 +297,8 @@ export default function StoreSellDocForm({ kind }) {
         itemName: d.found.itemName,
         hsn: d.found.hsn,
         uom: d.found.uom,
-        qty: 1,
+        uomType: d.found.uomType || '',
+        qty: isMeter ? num(d.found.availableQty) : 1,
         maxQty: d.found.availableQty,
         unitRate: d.found.unitRate,
         discountPct: 0,
@@ -391,6 +398,18 @@ export default function StoreSellDocForm({ kind }) {
         if (!scope.business) { setFlash({ type: 'err', msg: 'Select a Business in the top bar first.' }); setBusy(false); return; }
         if (!header.toLocationId) { setFlash({ type: 'err', msg: 'Select the destination store.' }); setBusy(false); return; }
         if (!lines.length) { setFlash({ type: 'err', msg: 'Add at least one barcode.' }); setBusy(false); return; }
+        /* quantity sanity before the API round-trip: positive, and never more
+           than the closing stock the lookup reported for that barcode */
+        for (const l of lines) {
+          if (!(num(l.qty) > 0)) {
+            setFlash({ type: 'err', msg: 'Quantity must be greater than zero for ' + (l.barcodeNo || 'an item') + '.' });
+            setBusy(false); return;
+          }
+          if (l.maxQty !== undefined && num(l.qty) > num(l.maxQty)) {
+            setFlash({ type: 'err', msg: 'Entered quantity exceeds available stock of ' + qtyText(l.maxQty) + ' ' + (l.uom || '') + ' for ' + (l.barcodeNo || 'an item') + '.' });
+            setBusy(false); return;
+          }
+        }
         url = '/api/is-delivery-challan';
         payload = {
           business: scope.business,
@@ -504,7 +523,7 @@ export default function StoreSellDocForm({ kind }) {
     : 'salesreturn'
   );
 
-  const columns = kind === 'challan' ? 13 : 16;
+  const columns = kind === 'challan' ? 11 : 16;
 
   return (
     <div className="card">
@@ -730,10 +749,10 @@ export default function StoreSellDocForm({ kind }) {
                 <th style={{ width: 90 }}>HSN</th>
                 <th style={{ width: 60 }}>UOM</th>
                 <th className="!text-right" style={{ width: 90 }}>Qty</th>
-                <th className="!text-right" style={{ width: 105 }}>{kind === 'challan' ? 'Billing Rate' : 'Rate'}</th>
-                <th className="!text-right" style={{ width: 80 }}>Disc %</th>
+                <th className="!text-right" style={{ width: 105 }}>{kind === 'challan' ? 'RSP' : 'Rate'}</th>
+                {kind !== 'challan' && <th className="!text-right" style={{ width: 80 }}>Disc %</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>GST %</th>}
-                <th className="!text-right" style={{ width: 100 }}>Taxable</th>
+                {kind !== 'challan' && <th className="!text-right" style={{ width: 100 }}>Taxable</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>IGST</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>CGST</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>SGST</th>}
@@ -778,7 +797,7 @@ export default function StoreSellDocForm({ kind }) {
                       {kind === 'challan' ? (
                         <input
                           className="f-input !w-[85px] !text-right"
-                          aria-label={'Billing rate for ' + l.barcodeNo}
+                          aria-label={'RSP for ' + l.barcodeNo}
                           type="number"
                           min="0"
                           value={l.unitRate}
@@ -786,19 +805,9 @@ export default function StoreSellDocForm({ kind }) {
                         />
                       ) : money(l.unitRate)}
                     </td>
-                    <td className="!text-right">
-                      {kind === 'challan' ? (
-                        <input
-                          className="f-input !w-[70px] !text-right"
-                          type="number"
-                          min="0"
-                          value={l.discountPct}
-                          onChange={(e) => setLine(i, 'discountPct', e.target.value)}
-                        />
-                      ) : money(l.discountPct)}
-                    </td>
+                    {kind !== 'challan' && <td className="!text-right">{money(l.discountPct)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{num(l.gstPct)}%</td>}
-                    <td className="!text-right">{money(c.beforeTax)}</td>
+                    {kind !== 'challan' && <td className="!text-right">{money(c.beforeTax)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{money(c.igst)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{money(c.cgst)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{money(c.sgst)}</td>}
