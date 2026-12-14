@@ -494,7 +494,7 @@ export const POST = handler(async (req) => {
      Checked on the normalised lines so qty/rate spelling tricks cannot
      smuggle a discount through a differently-named field. */
   if (String(session.role || '').trim() === ROLES.CASHIER
-      && (doc.items || []).some((l) => Number(l.discountPct || 0) !== 0)) {
+      && (doc.items || []).some((l) => Number(l.discountPct || 0) !== 0 || Number(l.discountAmt || 0) !== 0)) {
     return json({ error: 'Cashier accounts cannot apply discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
   }
   const rawPayments = Array.isArray(body.data?.payments) ? body.data.payments : [];
@@ -1112,9 +1112,20 @@ function normaliseLines(items) {
     const parsedQty = (rawQty === undefined || rawQty === null || rawQty === '') ? 0 : Number(rawQty);
     const qty = Number.isFinite(parsedQty) ? Math.round(parsedQty * 1000) / 1000 : NaN;
     const rate = Number(l.rsp ?? l.rate ?? l.price ?? 0) || 0;
-    const discountPct = Number(l.discountPct ?? 0) || 0;
+    const discountPct = Math.min(100, Math.max(0, Number(l.discountPct ?? 0) || 0));
     const gross = rate * (Number.isFinite(qty) ? qty : 0);
-    const netAmount = Math.round((gross - (gross * discountPct) / 100) * 100) / 100;
+    /* Disc Amt is an alternative entry to Disc %: when the till sends one it
+       is the figure the operator typed, so the line nets off it exactly and
+       the percentage is kept only as the display/fallback equivalent. Both
+       are clamped - a discount can never exceed the line's gross. */
+    const amtNum = l.discountAmt === '' || l.discountAmt == null ? NaN : Number(l.discountAmt);
+    const hasAmt = Number.isFinite(amtNum);
+    const amt = hasAmt ? round2(Math.min(Math.max(amtNum, 0), gross)) : 0;
+    /* net = gross - discount (the discount rounded first), so the stored
+       line total always equals gross minus the stored discount - the same
+       arithmetic the till's rows map applies. */
+    const discountLine = hasAmt ? amt : round2((gross * discountPct) / 100);
+    const netAmount = Math.round((gross - discountLine) * 100) / 100;
 
     return {
       ...l,
@@ -1124,6 +1135,8 @@ function normaliseLines(items) {
       barcodeNo: String(l.barcodeNo || l.barcode || '').trim(),
       qty,
       rate,
+      discountPct: hasAmt && gross > 0 ? (amt / gross) * 100 : discountPct,
+      discountAmt: hasAmt ? amt : '',
       netAmount,
     };
   });

@@ -187,12 +187,13 @@ export async function PUT(req, { params }) {
        must carry none. */
     if (String(session.role || '').trim() === ROLES.CASHIER) {
       const key = (l) => `${String(l.barcodeNo || l.barcode || l.itemCode || l.code || '').trim()}|${Number(l.qty) || 0}`;
-      const before = new Map((target.items || []).map((l) => [key(l), Number(l.discountPct || 0)]));
+      const before = new Map((target.items || []).map((l) => [key(l), { pct: Number(l.discountPct || 0), amt: Number(l.discountAmt || 0) }]));
       const tampered = (body.data.items || []).some((l) => {
         const k = key(l);
-        return before.has(k)
-          ? Number(l.discountPct || 0) !== before.get(k)
-          : Number(l.discountPct || 0) !== 0;
+        const pct = Number(l.discountPct || 0);
+        const amt = Number(l.discountAmt || 0);
+        const b = before.get(k);
+        return b ? (pct !== b.pct || amt !== b.amt) : (pct !== 0 || amt !== 0);
       });
       if (tampered) {
         return json({ error: 'Cashier accounts cannot change discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
@@ -206,10 +207,24 @@ export async function PUT(req, { params }) {
     doc.items = body.data.items.map((l) => {
       const rate = Number(l.rsp ?? l.rate ?? l.price ?? 0) || 0;
       const qty = Number(l.qty) || 0;
-      const discountPct = Number(l.discountPct ?? 0) || 0;
       const gross = rate * qty;
-      const netAmount = Math.round((gross - (gross * discountPct) / 100) * 100) / 100;
-      return { ...l, rate: rate || l.rate, netAmount };
+      /* same discount rules as normaliseLines on create: Disc Amt is the
+         typed figure when present, Disc % the fallback; both clamped. */
+      const discountPct = Math.min(100, Math.max(0, Number(l.discountPct ?? 0) || 0));
+      const amtNum = l.discountAmt === '' || l.discountAmt == null ? NaN : Number(l.discountAmt);
+      const hasAmt = Number.isFinite(amtNum);
+      const amt = hasAmt ? round2(Math.min(Math.max(amtNum, 0), gross)) : 0;
+      /* net = gross - discount (the discount rounded first) - same arithmetic
+         as normaliseLines on create and the till's rows map. */
+      const discountLine = hasAmt ? amt : round2((gross * discountPct) / 100);
+      const netAmount = Math.round((gross - discountLine) * 100) / 100;
+      return {
+        ...l,
+        rate: rate || l.rate,
+        discountPct: hasAmt && gross > 0 ? (amt / gross) * 100 : discountPct,
+        discountAmt: hasAmt ? amt : '',
+        netAmount,
+      };
     });
     /* Recompute the money figures exactly as POST does - a price or discount
        edit that left totalAmount/roundOff/sellDue stale would corrupt the
