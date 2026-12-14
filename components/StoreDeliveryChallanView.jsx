@@ -333,10 +333,11 @@ function DcGrid({
                         </button>
                       )}
                       <button
-                        className="act-btn act-blue" title="Print"
+                        className="btn btn-sm"
+                        title="Print"
                         onClick={() => router.push(BASE + '/print/' + row._id)}
                       >
-                        <Icon name="file" size={12} />
+                        <Icon name="file" size={14} /> Print
                       </button>
                       {mayDelete && deleteEligible(row) && (
                         <button className="act-btn act-red" title="Cancel DC" onClick={() => remove(row)}>
