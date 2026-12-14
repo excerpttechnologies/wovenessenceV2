@@ -4,6 +4,7 @@ import StoreInvoiceDraft from '@/models/StoreInvoiceDraft';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import { applyStoreTotals, r2 } from '@/lib/storeSell';
+import { buildChallanLines } from '@/lib/isDeliveryChallan';
 import StockPoint from '@/models/StockPoint';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
@@ -117,7 +118,35 @@ export async function PUT(req, { params }) {
     patch.stockPointId = isValidObjectId(body.data.stockPointId) ? body.data.stockPointId : null;
   }
 
-  if (existing.postingStage === 'invoice' && (body.data?.quantities || patch.stockPointId)) {
+  /* Full line-list update: the edit screen sends every row it wants kept -
+     known lineIds update qty/remarks in place, anything else is validated
+     and priced as a NEW barcode through the same builder the create route
+     uses. Lines absent from the payload are removed. Only invoice-stage
+     challans qualify: a dispatched/received one already has stockMoves
+     written against its lines and must not have them rewritten. */
+  if (Array.isArray(body.data?.items)) {
+    if (existing.postingStage !== 'invoice') {
+      return json({ error: 'Barcode items on this challan can no longer be edited.' }, 409);
+    }
+    if (!body.data.items.length) return json({ error: 'Add at least one barcode item' }, 422);
+    const keepById = new Map((existing.items || []).map(line => [String(line.lineId), line]));
+    const source = challanSourceFilter({
+      businessId: existing.businessId, locationId: existing.locationId,
+      stockPoint: String(patch.stockPointId || existing.stockPointId),
+    });
+    const { built, errors: lineErrors } = await buildChallanLines({
+      items: body.data.items, sourceFilter: source,
+      businessId: existing.businessId, keepById,
+    });
+    if (Object.keys(lineErrors).length) return json({ errors: lineErrors }, 422);
+    const totals = applyStoreTotals(built, {
+      mode: existing.gstMode,
+      discountPercent: existing.discountPercent,
+      roundOffDiscountAmt: existing.roundOffDiscountAmt,
+    });
+    const { calc, ...stored } = totals;
+    Object.assign(patch, stored);
+  } else if (existing.postingStage === 'invoice' && (body.data?.quantities || patch.stockPointId)) {
     const quantities = body.data?.quantities || {};
     const items = existing.items.map(line => ({ ...line, qty: Number(quantities[line.lineId] ?? line.qty) }));
     const source = challanSourceFilter({ businessId: existing.businessId, locationId: existing.locationId, stockPoint: String(patch.stockPointId || existing.stockPointId) });

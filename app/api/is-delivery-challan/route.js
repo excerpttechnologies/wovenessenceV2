@@ -1,5 +1,4 @@
 import { isValidObjectId } from 'mongoose';
-import { randomUUID } from 'crypto';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
@@ -7,10 +6,9 @@ import StoreDeliveryChallan, { DC_STATUS, MODULE } from '@/models/StoreDeliveryC
 import StockPoint from '@/models/StockPoint';
 import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import CompanyLocation from '@/models/CompanyLocation';
-import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
+import { buildChallanLines } from '@/lib/isDeliveryChallan';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { gstModeForLocations } from '@/lib/storeGst';
-import { barcodeRate, gstSlabLabel, storeLineMetadata } from '@/lib/storeDocumentView';
 import { applyStoreTotals, GST_MODE } from '@/lib/storeSell';
 import { destinationStores, isDestinationStore, businessOfLocation } from '@/lib/storeLocations';
 import { listStoreDocs } from '@/lib/storeDocList';
@@ -145,64 +143,14 @@ export async function POST(req) {
   ]);
   if (!fromPoint || !toPoint) return json({ error: 'Check the source and destination stock points.' }, 422);
   const sourceFilter = challanSourceFilter({ businessId: body.business, locationId: body.location, stockPoint: data.stockPointId });
-  const seen = new Set();
   const mode = gstModeForLocations(source, destination);
 
-  const built = [];
-
-  for (const [i, raw] of items.entries()) {
-    const barcodeNo = String(raw.barcodeNo || '').trim();
-    const qty = Math.round((Number(raw.qty) || 0) * 100) / 100;
-
-    if (!barcodeNo) { errors['items.' + i] = 'Barcode is required on every line'; continue; }
-    if (!(qty > 0)) { errors['items.' + i] = 'Quantity must be greater than zero'; continue; }
-
-    const rows = await BarcodeLabel.find({
-      ...sourceFilter, $or: [{ barcodeNo }, { barcodeGenerated: barcodeNo }], status: BARCODE_STATUS.IN_STOCK, qtyNum: { $gt: 0 },
-    }).sort({ createdAt: 1, _id: 1 }).lean();
-    const row = rows[0];
-    const available = rows.reduce((sum, r) => sum + r.qtyNum, 0);
-    if (!Number.isFinite(qty) || !row || qty > Math.round(available * 100) / 100 || seen.has(row.barcodeNo || barcodeNo)) {
-      errors['items.' + i] = 'Duplicate barcode or insufficient source stock: ' + barcodeNo;
-      continue;
-    }
-    seen.add(row.barcodeNo || barcodeNo);
-    const hsn = String(row.hsn || row.hsnCode || raw.hsn || '').trim();
-    /* RSP is locked on the form, so the rate is recomputed from the barcode
-       here - a tampered unitRate in the request is ignored, not trusted. */
-    const unitRate = barcodeRate(row);
-
-    /* A despatch at zero value produces a document - and an invoice - worth
-       nothing, which is what the Inter Store challans raised before the
-       barcode lookup read the right price field were. */
-    if (!Number.isFinite(unitRate) || unitRate <= 0) {
-      errors['items.' + i] = 'Barcode ' + barcodeNo
-        + ' needs an Inter Store billing rate.';
-      continue;
-    }
-    const line = {
-      ...await storeLineMetadata(row),
-      lineId: randomUUID(),
-      barcodeNo: row.barcodeNo || barcodeNo,
-      barcodeId: String(row._id),
-      hsn,
-      uom: row.uom || row.uomType || raw.uom || '',
-      qty,
-      unitRate,
-      discountPct: Number(raw.discountPct) || 0,
-      roffDiscount: Number(raw.roffDiscount) || 0,
-      gstPct: 0,
-      remarks: String(raw.remarks || '').trim(),
-      /* running adjustments, read by the invoice, debit note and return */
-      billedQty: 0,
-      returnedQty: 0,
-      debitedQty: 0,
-      stockMoves: [],
-    };
-    built.push({ ...line, gstSlab: await gstSlabLabel(body.business, line) });
-  }
-
-  if (Object.keys(errors).length) return json({ errors }, 422);
+  /* Same builder the edit route uses - one validation/pricing path for
+     lines whether the challan is being created or updated. */
+  const { built, errors: lineErrors } = await buildChallanLines({
+    items, sourceFilter, businessId: body.business,
+  });
+  if (Object.keys(lineErrors).length) return json({ errors: lineErrors }, 422);
 
   const totals = applyStoreTotals(built, {
     discountPercent: data.discountPercent,

@@ -8,7 +8,7 @@ import StoreChallanImport from './StoreChallanImport';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
 import { computeStoreLine, computeStoreTotals, GST_MODE, num, r2 } from '@/lib/storeSell';
-import { uomTypeOf } from '@/lib/barcodeUnits';
+import { uomBucketOf, uomTypeOf } from '@/lib/barcodeUnits';
 
 const TITLES = {
   challan: 'Add Inter Store Delivery Challan',
@@ -27,18 +27,6 @@ const DATE_KEY = {
 const today = () => new Date().toISOString().slice(0, 10);
 const money = (v) => Number(v || 0).toFixed(2);
 const qtyText = (v) => String(Math.round((Number(v) || 0) * 100) / 100);
-
-/* Footer quantity buckets: pieces and metres are never summed together.
-   MTR aliases collapse to 'MTR', piece aliases to 'PCS', and any other UOM
-   keeps its own label so it is reported separately. */
-const PIECE_UOM_RX = /(^|[^a-z])(pc|pcs|pc\(s\)|piece|pieces|nos|no)([^a-z]|$)/i;
-const uomBucketOf = (l) => {
-  const type = String(l.uomType || '').trim().toUpperCase();
-  const text = String(l.uom || '').trim();
-  if (type === 'MTR' || uomTypeOf(text || type) === 'MTR') return 'MTR';
-  if (text && !PIECE_UOM_RX.test(text) && type !== 'PC') return text.toUpperCase();
-  return 'PCS';
-};
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('en-GB') : '-');
 /* the ref options arrive as plain objects; keep the extra master fields the
    challan header needs (GSTN, state) without changing the shared option shape */
@@ -302,7 +290,9 @@ export default function StoreSellDocForm({ kind }) {
          editable and maxQty still caps it at what is actually available. */
       const isMeter = String(d.found.uomType || '').toUpperCase() === 'MTR'
         || uomTypeOf(d.found.uom || '') === 'MTR';
-      setLines((cur) => [...cur, {
+      /* newest scan on top - the operator verifies the last item added
+         without scrolling the whole bill */
+      setLines((cur) => [{
         lineId: '',
         barcodeNo: d.found.barcodeNo,
         itemCode: d.found.itemCode,
@@ -319,7 +309,7 @@ export default function StoreSellDocForm({ kind }) {
         gstPct: 0,
         image: d.found.image || '',
         remarks: '',
-      }]);
+      }, ...cur]);
       setBarcode('');
       setFlash(null);
     } catch {

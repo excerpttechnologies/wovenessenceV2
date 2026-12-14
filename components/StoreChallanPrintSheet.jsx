@@ -24,6 +24,10 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
   const items = doc.items || [];
   const seller = companyName(parties.seller) || parties.source?.name || '';
   const sourceLocation = parties.source?.name;
+  /* The letterhead names the DISPATCH location, not the registered business:
+     JNR and Warehouse can share one GSTIN but are different dispatch points,
+     and the challan must say which store the goods left from. */
+  const letterhead = sourceLocation || seller;
   const source = addressParts(parties.source, parties.seller);
   const destination = addressParts(parties.destination, parties.buyer);
   const destinationName = parties.destination?.name || doc.toLocationName || companyName(parties.buyer);
@@ -34,7 +38,7 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
     <div className={styles.frame}>
       <div className={styles.letterhead}>
         <div className={styles.companyLine}>
-          <strong>{seller}</strong>{sourceLocation && sourceLocation !== seller && <span> ({sourceLocation})</span>}
+          <strong>{letterhead}</strong>
         </div>
         {source.street && <div>{source.street}</div>}
         {(source.state || source.pin || source.phone) && (
