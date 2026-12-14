@@ -45,6 +45,8 @@ const StoreSalesReturnSchema = new mongoose.Schema(
     roundOff: { type: Number, default: 0 },
     totalQty: { type: Number, default: 0 },
     netValue: { type: Number, default: 0 },
+    profitShareAmount: { type: Number },
+    journalId: { type: mongoose.Schema.Types.ObjectId, ref: 'journalEntry' },
 
     status: { type: String, default: 'confirmed', index: true },
 

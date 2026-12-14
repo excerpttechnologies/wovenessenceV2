@@ -11,7 +11,10 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
+import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import { restoreDespatchedStock } from '@/lib/storeStock';
+import { quoteStoreShareLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
+import CompanyLocation from '@/models/CompanyLocation';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 
 /* /api/is-delivery-challan/<id> - read one, edit its header, delete one. */
@@ -44,13 +47,25 @@ export async function GET(req, { params }) {
   if (query.get('invoicePreview') === '1') {
     const sourceDenied = await assertDocumentLocationAccess(session, doc, { locationKeys: ['locationId'] });
     if (sourceDenied) return sourceDenied;
+    const invoiceDenied = await screenDenial({ session, screen: SCREENS.IS_SALES_INVOICE, action: PERM.CREATE, businessId: doc.businessId });
+    if (invoiceDenied) return json({ error: invoiceDenied.message, code: invoiceDenied.code }, 403);
     if (doc.status === 'cancelled' || doc.status === 'invoiced' || (doc.postingStage !== 'invoice' && !doc.receivedAt)) {
       return json({ error: 'This DC is no longer eligible.' }, 409);
     }
     doc.items = await storeDisplayLines(doc);
     if (doc.postingStage === 'invoice') {
       doc.draft = await StoreInvoiceDraft.findById(String(session.id) + '/' + String(doc._id)).lean();
-      doc.items = await Promise.all(doc.items.map(async line => ({
+      const destination = await CompanyLocation.findById(doc.toLocationId).select('businessId gstin').lean();
+      try {
+        const pricing = await storeCustomerPricing({ toBusinessId: destination?.businessId, gstin: doc.customerGstn || destination?.gstin });
+        if (pricing?.sharePct != null) {
+          doc.invoicePricing = { name: pricing.customerName, sharePct: pricing.sharePct };
+          doc.items = await Promise.all(doc.items.map(line => quoteStoreShareLine(doc, line, pricing.sharePct)));
+        }
+      } catch (err) {
+        doc.invoicePricingError = err.message;
+      }
+      if (!doc.invoicePricing && !doc.invoicePricingError) doc.items = await Promise.all(doc.items.map(async line => ({
         ...line,
         gstPct: (await resolveLineGst({
           businessId: doc.businessId, documentMode: doc.gstMode,
@@ -60,8 +75,14 @@ export async function GET(req, { params }) {
     }
   }
   if (query.get('documentView') === '1') {
-    const [items, parties] = await Promise.all([storeDisplayLines(doc, { challan: true }), storeDocumentParties(doc, { challan: true })]);
-    return json({ doc: { ...doc, items }, parties });
+    const invoiceDenied = await screenDenial({ session, screen: SCREENS.IS_SALES_INVOICE, action: PERM.READ, businessId: doc.businessId });
+    const [items, parties, salesInvoices] = await Promise.all([
+      storeDisplayLines(doc, { challan: true }), storeDocumentParties(doc, { challan: true }),
+      invoiceDenied ? [] : StoreSalesInvoice.find({ deliveryChallanIds: doc._id, businessId: doc.businessId,
+        locationId: doc.locationId, toLocationId: doc.toLocationId, module: 'interStoreSell' })
+        .select('invoiceNo invoiceDate taxableValue igstTotal cgstTotal sgstTotal netValue profitShareAmount').sort({ invoiceDate: 1, _id: 1 }).lean(),
+    ]);
+    return json({ doc: { ...doc, items }, parties, salesInvoices });
   }
   return json({ doc: { ...doc, _id: String(doc._id) } });
 }

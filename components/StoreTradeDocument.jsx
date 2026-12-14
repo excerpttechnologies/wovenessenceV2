@@ -190,12 +190,31 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
     </div>
     <div className={printPreview ? 'overflow-x-auto' : 'card-body'}>
       {data ? screenSheet : <p role={problem ? 'alert' : 'status'}>{problem || 'Loading document…'}</p>}
+      {challan && !printPreview && data?.salesInvoices?.length > 0 && <section className="mt-4" aria-label="Sales Invoices">
+        <h3 className="mb-2 font-bold">Sales Invoices</h3>
+        <div className="overflow-x-auto">
+          <table className="dt w-full">
+            <Heads labels={['Invoice No', 'Invoice Date', 'Taxable Value', 'GST', 'Profit Share Included', 'Invoice Total']} />
+            <tbody>{data.salesInvoices.map(invoice => <tr key={invoice._id}>
+              <td><Link className="text-brand underline" href={'/admin/transaction/interstoresell/salesinvoice/print/' + invoice._id}>{invoice.invoiceNo}</Link></td>
+              <td>{date(invoice.invoiceDate)}</td>
+              <td>{inr(invoice.taxableValue)}</td>
+              <td>{inr((invoice.igstTotal || 0) + (invoice.cgstTotal || 0) + (invoice.sgstTotal || 0))}</td>
+              <td>{inr(invoice.profitShareAmount)}</td>
+              <td className="font-semibold">{inr(invoice.netValue)}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+      </section>}
+      {!challan && !printPreview && data?.doc.profitSharingPercent != null && <dl className="mt-4 rounded border border-line p-3">
+        <Detail label="Profit Sharing Included">{inr(data.doc.profitShareAmount)} ({data.doc.profitSharingPercent}%)</Detail>
+      </dl>}
       {expanded && model && <section className="mt-4 rounded border border-line p-4" aria-label="Barcode Details">
         <h3 className="mb-3 font-bold">Barcode Details</h3>
         {model.rows.map(row => <details key={row.key} className="border-b border-line py-2">
           <summary>{row.itemName || 'Item'} · {quantity.format(row.qty)} {row.uom}</summary>
           <ul className="ml-5 mt-1 list-disc">{row.barcodes.map((line, index) => (
-            <li key={line.challanLineId || index}>{line.barcodeNo} · {quantity.format(line.qty)} {line.uom} {line.dcNo && '· ' + line.dcNo}</li>
+            <li key={line.lineId || index}>{line.barcodeNo} · {quantity.format(line.qty)} {line.uom} {line.dcNo && '· ' + line.dcNo}</li>
           ))}</ul>
         </details>)}
       </section>}

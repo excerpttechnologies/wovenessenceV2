@@ -8,6 +8,7 @@ import StoreChallanImport from './StoreChallanImport';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
 import { computeStoreLine, computeStoreTotals, GST_MODE, num, r2 } from '@/lib/storeSell';
+import { quotedStoreShareLines } from '@/lib/storeSharingAmounts';
 import { uomBucketOf, uomTypeOf } from '@/lib/barcodeUnits';
 
 const TITLES = {
@@ -26,6 +27,7 @@ const DATE_KEY = {
 
 const today = () => new Date().toISOString().slice(0, 10);
 const money = (v) => Number(v || 0).toFixed(2);
+const uniqueValues = (lines, field, format) => [...new Set(lines.map(line => format(line[field])))].join(' / ') || '—';
 const qtyText = (v) => String(Math.round((Number(v) || 0) * 100) / 100);
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('en-GB') : '-');
 /* the ref options arrive as plain objects; keep the extra master fields the
@@ -383,10 +385,15 @@ export default function StoreSellDocForm({ kind }) {
     return a === b ? GST_MODE.CGST_SGST : GST_MODE.IGST;
   }, [kind, upstreamDoc, sourceStore, destStore]);
 
-  const totals = useMemo(
-    () => computeStoreTotals(lines, { mode }),
-    [lines, mode]
-  );
+  const sharing = kind === 'invoice' && Boolean(upstreamDoc?.invoicePricing);
+  const shareQuotes = useMemo(() => sharing ? lines.map(quotedStoreShareLines) : null, [sharing, lines]);
+  const unpriced = shareQuotes?.find(quote => !quote.complete);
+  const pricingProblem = kind === 'invoice' && (upstreamDoc?.invoicePricingError ||
+    (unpriced && (unpriced.error || 'Reduce the selected quantity to the available source stock.')));
+  const pricedLines = shareQuotes ? shareQuotes.flatMap(quote => quote.items) : lines;
+  const totals = computeStoreTotals(pricedLines, { mode, roundInvoice: !sharing });
+  const profitShare = r2(sharing ? pricedLines.reduce((sum, line) => sum + line.lineProfitShare, 0) : 0);
+  const invoiceAmount = (amount) => pricingProblem ? '—' : money(amount);
 
   const qtyByUom = useMemo(() => {
     const map = new Map();
@@ -399,7 +406,7 @@ export default function StoreSellDocForm({ kind }) {
   }, [lines]);
 
   async function save(draft = false) {
-    if (busy) return;
+    if (busy || (!draft && pricingProblem)) return;
     setBusy(true);
     setFlash(null);
 
@@ -727,6 +734,10 @@ export default function StoreSellDocForm({ kind }) {
                 <div><b>Date</b> : {fmtDate(upstreamDoc.dcDate || upstreamDoc.invoiceDate)}</div>
                 <div><b>Financial Year</b> : {upstreamDoc.finYear || '-'}</div>
                 <div><b>GST</b> : {upstreamDoc.gstMode === 'igst' ? 'IGST' : 'CGST + SGST'}</div>
+                {upstreamDoc.invoicePricing && (
+                  <div>Profit Sharing · {upstreamDoc.invoicePricing.name} ({upstreamDoc.invoicePricing.sharePct}%)</div>
+                )}
+                {pricingProblem && <div role="alert" className="text-danger">{pricingProblem}</div>}
               </div>
             )}
           </div>
@@ -788,7 +799,11 @@ export default function StoreSellDocForm({ kind }) {
                 </tr>
               )}
               {lines.map((l, i) => {
-                const c = computeStoreLine(l, { mode });
+                const quote = shareQuotes?.[i];
+                const quoted = quote && computeStoreTotals(quote.items, { mode, roundInvoice: false });
+                const c = quoted ? { beforeTax: quoted.taxableValue, igst: quoted.igstTotal, cgst: quoted.cgstTotal,
+                  sgst: quoted.sgstTotal, netAmount: quoted.netValue } : computeStoreLine(l, { mode });
+                const showLineMoney = (amount) => (quote && !quote.complete) || upstreamDoc?.invoicePricingError ? '—' : money(amount);
                 return (
                   <tr key={l.lineId || l.barcodeNo || i}>
                     <td className="text-center">{i + 1}</td>
@@ -817,18 +832,18 @@ export default function StoreSellDocForm({ kind }) {
                     <td className="!text-right">
                       {kind === 'challan' ? (
                         <span className="font-semibold">{money(l.unitRate)}</span>
-                      ) : money(l.unitRate)}
+                      ) : quote ? uniqueValues(quote.items, 'unitRate', money) : showLineMoney(l.unitRate)}
                     </td>
-                    {kind !== 'challan' && <td className="!text-right">{money(l.discountPct)}</td>}
-                    {kind !== 'challan' && <td className="!text-right">{num(l.gstPct)}%</td>}
-                    {kind !== 'challan' && <td className="!text-right">{money(c.beforeTax)}</td>}
-                    {kind !== 'challan' && <td className="!text-right">{money(c.igst)}</td>}
-                    {kind !== 'challan' && <td className="!text-right">{money(c.cgst)}</td>}
-                    {kind !== 'challan' && <td className="!text-right">{money(c.sgst)}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{showLineMoney(sharing ? 0 : l.discountPct)}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{quote ? uniqueValues(quote.items, 'gstPct', value => `${value}%`) : upstreamDoc?.invoicePricingError ? '—' : `${num(l.gstPct)}%`}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.beforeTax)}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.igst)}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.cgst)}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.sgst)}</td>}
                     {kind === 'challan' ? (
                       <td className="text-[12px]">{l.printDescription || l.itemName || '-'}</td>
                     ) : (
-                      <td className="!text-right font-semibold">{money(c.netAmount)}</td>
+                      <td className="!text-right font-semibold">{showLineMoney(c.netAmount)}</td>
                     )}
                     <td>
                       {kind === 'challan' ? (
@@ -864,25 +879,26 @@ export default function StoreSellDocForm({ kind }) {
         {/* ---------------------------------------------------- totals -- */}
         <div className="flex flex-wrap justify-end gap-4">
           <div className="min-w-[320px] rounded border border-line p-3 text-[13px]">
-            <div className="flex justify-between gap-6"><span>Taxable Value</span><span>{money(totals.taxableValue)}</span></div>
+            {sharing && <div className="flex justify-between gap-6"><span>Profit Share Included</span><span>{invoiceAmount(profitShare)}</span></div>}
+            <div className="flex justify-between gap-6"><span>Taxable Value</span><span>{invoiceAmount(totals.taxableValue)}</span></div>
             {kind !== 'challan' && (mode === GST_MODE.IGST ? (
-              <div className="flex justify-between gap-6"><span>IGST</span><span>{money(totals.igstTotal)}</span></div>
+              <div className="flex justify-between gap-6"><span>IGST</span><span>{invoiceAmount(totals.igstTotal)}</span></div>
             ) : (
               <>
-                <div className="flex justify-between gap-6"><span>CGST</span><span>{money(totals.cgstTotal)}</span></div>
-                <div className="flex justify-between gap-6"><span>SGST</span><span>{money(totals.sgstTotal)}</span></div>
+                <div className="flex justify-between gap-6"><span>CGST</span><span>{invoiceAmount(totals.cgstTotal)}</span></div>
+                <div className="flex justify-between gap-6"><span>SGST</span><span>{invoiceAmount(totals.sgstTotal)}</span></div>
               </>
             ))}
-            <div className="flex justify-between gap-6"><span>Round Off</span><span>{money(totals.roundOff)}</span></div>
+            {(!sharing || totals.roundOff !== 0) && <div className="flex justify-between gap-6"><span>Round Off</span><span>{invoiceAmount(totals.roundOff)}</span></div>}
             <div className="mt-1 flex justify-between gap-6 border-t border-line pt-1 text-[14px] font-bold">
-              <span>Net Value</span><span>{money(totals.netValue)}</span>
+              <span>{sharing ? 'Invoice Total' : 'Net Value'}</span><span>{invoiceAmount(totals.netValue)}</span>
             </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3">
           {kind === 'invoice' && upstreamDoc?.postingStage === 'invoice' && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => save(true)}>Save draft</button>}
-          <button type="button" className="btn btn-primary" disabled={busy || !scope.business} onClick={() => save(false)}>
+          <button type="button" className="btn btn-primary" disabled={busy || !scope.business || Boolean(pricingProblem)} onClick={() => save(false)}>
             {busy ? <span className="spin" /> : <Icon name="save" size={14} />} {kind === 'invoice' ? 'Post Sales Invoice' : 'Save'}
           </button>
           <span className="text-[13px] text-inkmuted">

@@ -25,6 +25,8 @@ const CONFIG = {
     { k: 'count', label: 'Total Invoices' },
     { k: 'totalQty', label: 'Total Qty', f: 'amount' },
     { k: 'netValue', label: 'Total Value', f: 'amount' },
+    { k: 'profitShareAmount', label: 'Posted Profit Share', f: 'amount' },
+    { k: 'profitShareAdjustedAmount', label: 'Adjusted Profit Share', f: 'amount' },
   ],
   filters: [
     { k: 'toLocationId', label: 'Buying Store', type: 'ref', ref: 'companylocations', placeholder: 'Select Store' },
@@ -36,6 +38,7 @@ const CONFIG = {
     { k: 'invoiceDate', t: 'Invoice Date', f: 'date' },
     { k: 'locationId', t: 'From Store', f: 'ref' },
     { k: 'toLocationId', t: 'To Store', f: 'ref' },
+    { k: 'customerName', t: 'Buying Customer' },
     {
       k: 'deliveryChallanNos',
       t: 'DC No(s)',
@@ -46,6 +49,9 @@ const CONFIG = {
     { k: 'cgstTotal', t: 'CGST', f: 'amount' },
     { k: 'sgstTotal', t: 'SGST', f: 'amount' },
     { k: 'netValue', t: 'Net Value', f: 'amount' },
+    { k: 'profitSharingPercent', t: 'Share %' },
+    { k: 'profitShareAmount', t: 'Profit Share', f: 'amount' },
+    { k: 'profitShareAdjustedAmount', t: 'Share Adjusted', f: 'amount' },
   ],
 };
 

@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { applyStoreTotals } from '../lib/storeSell.js';
+import { quotedStoreShareLines } from '../lib/storeSharingAmounts.js';
 import { setTimeout as delay } from 'node:timers/promises';
 const uri = process.env.CHALLAN_TEST_URI;
 if (!/^mongodb:\/\/127\.0\.0\.1:\d+\/challan_test\?replicaSet=/.test(uri || '')) throw new Error('Local challan_test replica required.');
@@ -23,6 +24,9 @@ const dc = await import('../app/api/is-delivery-challan/route.js');
 const detail = await import('../app/api/is-delivery-challan/[id]/route.js');
 const si = await import('../app/api/is-sales-invoice/route.js');
 const reversal = await import('../app/api/is-sales-invoice/[id]/route.js');
+const salesReturn = await import('../app/api/is-sales-return/route.js');
+const debitNote = await import('../app/api/is-debit-note/route.js');
+const debitNoteDetail = await import('../app/api/is-debit-note/[id]/route.js');
 const ic = await import('../app/api/ic-delivery-challan/route.js');
 const receive = await import('../app/api/ic-receive-delivery-challan/route.js');
 const dbConnect = (await import('../lib/db.js')).default;
@@ -45,6 +49,9 @@ async function balance(loc, code) {
 }
 try {
   await db.collection('business').insertMany([{_id:biz,name:'Test seller'},{_id:other,name:'Consignment recipient'}]);
+  const standardCustomer = id();
+  await db.collection('contact').insertOne({ _id: standardCustomer, contactKind: 'Customer', businessName: 'Standard buyer', priceList: 'ON RSP' });
+  await db.collection('businesscontact').insertOne({ pairs: { [String(biz)]: String(standardCustomer) } });
   await db.collection('companylocation').insertMany([
     { _id: src, businessId: biz, name: 'Source Shop', addressLine1: '42 Sample Arcade, Second Floor, 4th Block, Market Road',
       city: 'Example City', state: 'Karnataka', zipCode: '560001', mobile: '9000000001', gstin: 'TEST-GSTIN-SOURCE' },
@@ -65,7 +72,7 @@ try {
     ...scope, barcode: codes[0], stockPoint: String(sp),
   }));
   assert.equal(lookup.found.rsp, 175);
-  assert.equal(lookup.found.unitRate, 100);
+  assert.equal(lookup.found.unitRate, 175);
   assert.equal(await storeInvoiceAcknowledgement({ status: 'GENERATED', mode: 'mock', irn: 'test' }), null);
   const items = codes.map((barcodeNo,i)=>({barcodeNo,itemCode:'ITEM'+i,qty:i?2.75:2,unitRate:100}));
   const payload = {...scope,data:{stockPointId:sp,toStockPointId:dp,toLocationId:dst,dcDate:now,items}};
@@ -103,9 +110,12 @@ try {
   assert.equal((await read()).status,'invoiced');
   const postedId = new mongoose.Types.ObjectId(posted.value.id);
   const persisted = await db.collection('storesalesinvoice').findOne({ _id: postedId });
-  assert.equal(persisted.cgstTotal+persisted.sgstTotal,23.75);
+  assert.equal(String(persisted.customerId), String(standardCustomer));
+  assert.equal(persisted.profitShareAmount, undefined);
+  assert.equal(await db.collection('journalentry').countDocuments({ sourceRefId: postedId }), 0);
+  assert.equal(persisted.cgstTotal+persisted.sgstTotal,41.56);
   assert.equal(persisted.items[0].rsp,175);
-  assert.equal(persisted.items[0].unitRate,100);
+  assert.equal(persisted.items[0].unitRate,175);
   assert.equal(String(persisted.items[0].toStockPointId),String(dp));
   assert.equal(persisted.items[0].challanLineId,doc.items[0].lineId);
   const invoiceView = await call(reversal.GET,null,posted.value.id,'?documentView=1');
@@ -144,8 +154,173 @@ try {
   if (process.env.CHALLAN_BROWSER_MODULE) {
     await browserWorkflow();
   }
+  await profitSharingWorkflow();
 
 } finally { await mongoose.disconnect(); }
+
+async function profitSharingWorkflow() {
+  const customerId = id();
+  const buyerBusiness = id(), buyerStore = id(), buyerPoint = id();
+  const buyerGstin = '33ABCDE1234F1Z5';
+  const code = 'SHARE-MTR-' + src;
+  const journals = db.collection('journalentry');
+  const challans = db.collection('storedeliverychallan');
+  const invoices = db.collection('storesalesinvoice');
+  await db.collection('contact').insertOne({
+    _id: customerId, contactKind: 'Customer', businessName: 'Receiving Customer', status: 'Active',
+    priceList: 'ON Profit Sharing', profitSharingPercent: null, gstNo: buyerGstin,
+  });
+  await db.collection('business').insertOne({ _id: buyerBusiness, name: 'Buying branch', parentBusinessId: biz });
+  await db.collection('companylocation').insertOne({ _id: buyerStore, businessId: buyerBusiness, name: 'Buying branch', state: 'Tamil Nadu', gstin: buyerGstin });
+  await db.collection('stockpoint').insertOne({ _id: buyerPoint, businessId: buyerBusiness, locationId: buyerStore, status: 'Active' });
+  await db.collection('businesscontact').updateOne({}, { $set: { [`pairs.${buyerBusiness}`]: String(customerId) } });
+  await db.collection('barcodeLabel').insertMany([
+    { qtyNum: 1.25, finalNet: 800, offerPrice: 1050, createdAt: new Date('2026-08-01') },
+    { qtyNum: 3, finalNet: 900, offerPrice: 1260, createdAt: new Date('2026-08-02') },
+  ].map(row => ({
+    ...row, qty: String(row.qtyNum), barcodeNo: code, itemCode: 'SHARE', hsn: '1234', uomType: 'MTR', retailPrice: 1300,
+    businessId: String(biz), locationId: String(src), currentBusinessId: biz, currentLocationId: src,
+    currentStockPointId: sp, status: 'IN_STOCK',
+  })));
+  const createDc = () => call(dc.POST, { ...scope, data: {
+    stockPointId: sp, toStockPointId: buyerPoint, toLocationId: buyerStore, dcDate: now,
+    items: [{ barcodeNo: code, itemCode: 'SHARE', qty: 3.25 }],
+  } });
+  const draft = await createDc();
+  const dcId = new mongoose.Types.ObjectId(draft.id);
+  const original = await challans.findOne({ _id: dcId });
+  const payload = { ...scope, data: {
+    deliveryChallanIds: [draft.id], invoiceDate: now, postingKey: crypto.randomUUID(),
+    lines: [{ challanId: draft.id, lineId: original.items[0].lineId, qty: 3.25 }],
+  } };
+  const invalid = await call(si.POST, payload, null, '', 'POST', 409);
+  assert.match(invalid.error, /Profit Sharing Percentage/);
+  await db.collection('contact').updateOne({ _id: customerId }, { $set: { profitSharingPercent: 20 } });
+  assert.equal((await call(detail.GET, null, draft.id, '?invoicePreview=1')).doc.invoicePricing.sharePct, 20);
+  assert.equal(await balance(src, code), 4.25);
+  assert.equal(await balance(buyerStore, code), 0);
+
+  const failed = await call(si.POST, payload, null, '', 'POST', 409);
+  assert.match(failed.error, /Accounts Receivable/);
+  assert.equal(await invoices.countDocuments({ deliveryChallanIds: dcId }), 0);
+  assert.equal((await challans.findOne({ _id: dcId })).status, 'pending_invoice');
+  assert.equal(await balance(src, code), 4.25);
+  assert.equal(await balance(buyerStore, code), 0);
+
+  const mappings = {};
+  for (const role of ['accountsReceivable', 'sales', 'outputIgst', 'outputCgst', 'outputSgst']) {
+    const accountId = id();
+    await db.collection('accountsmaster').insertOne({ _id: accountId, businessId: biz, locationId: src, accountName: role, accountCode: role, isActive: true });
+    mappings[role] = { accountId };
+  }
+  await db.collection('accountingsettings').insertOne({ businessId: biz, locationId: src, mappings });
+  const [first, retry] = await Promise.all([call(si.POST, payload), call(si.POST, payload)]);
+  assert.equal(first.id, retry.id);
+  const invoiceId = new mongoose.Types.ObjectId(first.id);
+  const invoice = await invoices.findOne({ _id: invoiceId });
+  assert.equal(String(invoice.customerId), String(customerId));
+  assert.equal(invoice.profitShareAmount, 170);
+  assert.equal(invoice.taxableValue, 2970);
+  assert.equal(invoice.igstTotal, 148.5);
+  assert.equal(invoice.netValue, 3118.5);
+  assert.deepEqual(invoice.items.map(line => [line.qty, line.unitRate, line.lineProfitShare]), [[1.25, 840, 50], [2, 960, 120]]);
+  assert.equal(await balance(buyerStore, code), 3.25);
+  const received = await db.collection('barcodeLabel').find({ currentLocationId: buyerStore, barcodeNo: code }).sort({ finalNet: 1 }).toArray();
+  assert.deepEqual(received.map(row => row.finalNet), [840, 960]);
+  const invoiceJournal = await journals.findOne({ sourceRefId: invoiceId });
+  assert.equal(invoiceJournal.totalDebit, 3118.5);
+  assert.equal(invoiceJournal.totalCredit, 3118.5);
+  assert.equal(invoiceJournal.lines.find(line => line.narration === 'Customer Profit Sharing').credit, 170);
+  assert.equal(await journals.countDocuments({ sourceRefId: invoiceId }), 1);
+
+  const buy = { ...scope, business: String(buyerBusiness), location: String(buyerStore) };
+  const note = await call(debitNote.POST, { ...buy, data: {
+    salesInvoiceId: first.id, debitNoteDate: now, lines: [{ lineId: invoice.items[1].lineId, qty: 0.5 }],
+  } });
+  assert.equal((await invoices.findOne({ _id: invoiceId })).profitShareAdjustedAmount, 30);
+  assert.equal(await balance(buyerStore, code), 3.25);
+  await call(debitNoteDetail.DELETE, null, note.id, '', 'DELETE');
+  assert.equal((await invoices.findOne({ _id: invoiceId })).profitShareAdjustedAmount, 0);
+  assert.equal(await journals.countDocuments({ sourceRefId: new mongoose.Types.ObjectId(note.id) }), 2);
+
+  // Contact changes after posting cannot change a return's original share.
+  await db.collection('contact').updateOne({ _id: customerId }, { $set: { profitSharingPercent: 90 } });
+  const partial = await call(salesReturn.POST, { ...buy, data: {
+    salesInvoiceId: first.id, returnDate: now, lines: [{ lineId: invoice.items[0].lineId, qty: 0.5 }],
+  } });
+  const partialDoc = await db.collection('storesalesreturn').findOne({ _id: new mongoose.Types.ObjectId(partial.id) });
+  assert.equal(partialDoc.profitShareAmount, 20);
+  assert.equal(await balance(buyerStore, code), 2.75);
+  assert.equal(await balance(src, code), 1.5);
+  assert.equal((await invoices.findOne({ _id: invoiceId })).profitShareAdjustedAmount, 20);
+
+  const rest = await call(salesReturn.POST, { ...buy, data: {
+    salesInvoiceId: first.id, returnDate: now,
+    lines: [{ lineId: invoice.items[0].lineId, qty: 0.75 }, { lineId: invoice.items[1].lineId, qty: 2 }],
+  } });
+  const restDoc = await db.collection('storesalesreturn').findOne({ _id: new mongoose.Types.ObjectId(rest.id) });
+  assert.equal(restDoc.profitShareAmount, 150);
+  assert.equal(Math.round((restDoc.netValue + partialDoc.netValue) * 100), 311850);
+  assert.equal(await balance(buyerStore, code), 0);
+  assert.equal(await balance(src, code), 4.25);
+  const list = await call(si.GET, null, null, '?' + new URLSearchParams(scope));
+  assert.equal(list.summary.profitShareAmount, 170);
+  assert.equal(list.summary.profitShareAdjustedAmount, 170);
+
+  const another = await createDc();
+  const nextDc = await challans.findOne({ _id: new mongoose.Types.ObjectId(another.id) });
+  await db.collection('businesscontact').updateOne({}, { $set: { [`pairs.${buyerBusiness}`]: String(buyerBusiness) } });
+  const next = await call(si.POST, { ...scope, data: {
+    ...payload.data, postingKey: crypto.randomUUID(), deliveryChallanIds: [another.id],
+    lines: [{ challanId: another.id, lineId: nextDc.items[0].lineId, qty: 1.25 }],
+  } });
+  assert.equal((await invoices.findOne({ _id: new mongoose.Types.ObjectId(next.id) })).profitSharingPercent, 90);
+  await call(reversal.DELETE, null, next.id, '', 'DELETE');
+  assert.equal(await journals.countDocuments({ sourceRefId: new mongoose.Types.ObjectId(next.id) }), 2);
+  assert.equal(await balance(buyerStore, code), 0);
+  assert.equal(await balance(src, code), 4.25);
+  console.log('Customer Profit Sharing assertions passed for pricing, journals, retries, returns and cancellation.');
+
+  const workbookCode = `WORKBOOK-${src}`;
+  await db.collection('barcodeLabel').insertOne({
+    barcodeNo: workbookCode, itemCode: 'WORKBOOK', hsn: '1234', uomType: 'PCS',
+    purRate: 1000, disc: 7, retailPrice: 1800, rspOfferPct: 10,
+    qty: '2', qtyNum: 2, businessId: String(biz), locationId: String(src), currentBusinessId: biz,
+    currentLocationId: src, currentStockPointId: sp, status: 'IN_STOCK',
+  });
+  for (const sample of [
+    { pct: 25, share: 153, rawShare: 153.21, rate: 1083, gst: 54.15, total: 1137.15 },
+    { pct: 35, share: 215, rawShare: 214.5, rate: 1145, gst: 57.25, total: 1202.25 },
+  ]) {
+    await db.collection('contact').updateOne({ _id: customerId }, { $set: { profitSharingPercent: sample.pct } });
+    const challan = await call(dc.POST, { ...scope, data: {
+      stockPointId: sp, toStockPointId: buyerPoint, toLocationId: buyerStore, dcDate: now,
+      items: [{ barcodeNo: workbookCode, qty: 1, discountPct: 10 }],
+    } });
+    const { doc: preview } = await call(detail.GET, null, challan.id, '?invoicePreview=1');
+    const quote = quotedStoreShareLines(preview.items[0]);
+    assert.equal(quote.complete, true);
+    assert.equal(quote.items[0].discountPct, 0);
+    assert.equal(applyStoreTotals(quote.items, { mode: preview.gstMode, roundInvoice: false }).netValue, sample.total);
+
+    const posted = await call(si.POST, { ...scope, data: {
+      deliveryChallanIds: [challan.id], invoiceDate: now, postingKey: crypto.randomUUID(),
+      lines: [{ challanId: challan.id, lineId: preview.items[0].lineId, qty: 1 }],
+    } });
+    const postedId = new mongoose.Types.ObjectId(posted.id);
+    const actual = await invoices.findOne({ _id: postedId });
+    assert.equal(actual.items[0].unitRate, sample.rate);
+    assert.equal(actual.items[0].profitSharing.profitShare, sample.rawShare);
+    assert.equal(actual.profitShareAmount, sample.share);
+    assert.equal(actual.taxableValue, sample.rate);
+    assert.equal(actual.igstTotal, sample.gst);
+    assert.equal(actual.netValue, sample.total);
+    assert.equal((await journals.findOne({ sourceRefId: postedId })).totalDebit, sample.total);
+    const dcView = await call(detail.GET, null, challan.id, '?documentView=1');
+    assert.deepEqual(dcView.salesInvoices.map(row => [row._id, row.netValue]), [[posted.id, sample.total]]);
+  }
+  console.log('Workbook examples match the invoice preview, posted invoice, journal and linked Delivery Challan.');
+}
 
 async function browserWorkflow() {
   const require = createRequire(import.meta.url);

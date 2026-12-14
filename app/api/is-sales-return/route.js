@@ -8,6 +8,7 @@ import { groupBusinessIds, businessOfLocation } from '@/lib/storeLocations';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { returnStoreStock, StoreStockError } from '@/lib/storeStock';
+import { postStoreShareAdjustment } from '@/lib/storeProfitSharing';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
@@ -154,6 +155,15 @@ export async function POST(req) {
     scope: { businessId: body.business, locationId: invoice.toLocationId, finYear: doc.finYear },
     pad: 4,
   });
+
+  if (invoice.profitSharingPercent != null) {
+    try {
+      const created = await postStoreShareAdjustment({ Model: StoreSalesReturn, doc, lines, user: session, isReturn: true });
+      return json({ ok: true, id: String(created._id), returnNo: created.returnNo });
+    } catch (err) {
+      return json({ error: err.message || 'Could not post the return.' }, err.status || 409);
+    }
+  }
 
   const created = await StoreSalesReturn.create(doc);
 

@@ -137,7 +137,7 @@ function buildLine({ row, challan, posLine, sale = null }) {
 async function joins(rows, senderBusinessId) {
   const challanIds = [...new Set(rows.map((r) => String(r.icChallanId || '')).filter(isValidObjectId))];
   const challans = challanIds.length
-    ? await IcDeliveryChallan.find({ _id: { $in: challanIds }, businessId: senderBusinessId })
+    ? await IcDeliveryChallan.find({ _id: { $in: challanIds }, businessId: senderBusinessId, transactionType: { $ne: 'consignment' } })
       .select('dcNo toBusinessId toLocationId items businessId').lean()
     : [];
   const challanById = new Map(challans.map((c) => [String(c._id), c]));
@@ -241,6 +241,7 @@ export async function GET(req) {
   const finYear = sp.get('finYear');
   const challanFilter = {
     businessId: business,
+    transactionType: { $ne: 'consignment' },
     ...(scope.locationFilter ? { locationId: scope.locationFilter } : {}),
     ...(finYear ? { finYear } : {}),
   };

@@ -9,6 +9,7 @@ import StoreDebitNote from '@/models/StoreDebitNote';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
 import { withTransaction } from '@/lib/inventory';
 import { reverseStoreInvoiceLine } from '@/lib/storeStock';
+import { reverseStoreSharingJournal } from '@/lib/storeProfitSharing';
 import { storeDisplayLines, storeDocumentParties, storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
 import { r2 } from '@/lib/storeSell';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
@@ -76,7 +77,7 @@ export async function DELETE(req, { params }) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const [note, ret] = await Promise.all([
-    StoreDebitNote.exists({ salesInvoiceId: invoice._id }),
+    StoreDebitNote.exists({ salesInvoiceId: invoice._id, status: { $ne: 'cancelled' } }),
     StoreSalesReturn.exists({ salesInvoiceId: invoice._id }),
   ]);
 
@@ -94,12 +95,13 @@ export async function DELETE(req, { params }) {
         const removed = await StoreSalesInvoice.findOneAndDelete({ _id: id, postingKey: invoice.postingKey }, { session: dbSession });
         if (!removed) return;
         if (removed.items.some(l => l.debitedQty > 0 || l.returnedQty > 0)) throw new Error('A debit note or return has claimed this invoice.');
+        await reverseStoreSharingJournal(removed.journalId, dbSession);
         await StoreInvoiceReversal.create([{
           _id: removed._id, businessId: removed.businessId, locationId: removed.locationId,
           postingKey: removed.postingKey, invoice: removed.toObject(), reversedBy: session.name || session.email,
         }], { session: dbSession });
-        for (const line of invoice.items) {
-          await reverseStoreInvoiceLine(invoice, line, dbSession, session);
+        for (const line of removed.items) {
+          await reverseStoreInvoiceLine(removed, line, dbSession, session);
           const dc = await StoreDeliveryChallan.findOneAndUpdate({
             _id: line.challanId, items: { $elemMatch: { lineId: line.challanLineId, billedQty: { $gte: line.qty } } },
           }, { $inc: { 'items.$.billedQty': -line.qty } }, { new: true, session: dbSession }).lean();

@@ -15,6 +15,7 @@ import { storeDisplayLines } from '@/lib/storeDocumentView';
 import { resolveLineGst } from '@/lib/storeGst';
 import { withTransaction } from '@/lib/inventory';
 import { postStoreInvoiceLine } from '@/lib/storeStock';
+import { postStoreSharingJournal, priceStoreStock, sharedStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
 import { businessOfLocation } from '@/lib/storeLocations';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
@@ -44,8 +45,10 @@ export async function GET(req) {
     Model: StoreSalesInvoice,
     ...SCREEN,
     dateField: 'invoiceDate',
-    searchFields: ['invoiceNo', 'toLocationName', 'remarks'],
-    sortKeys: ['invoiceNo', 'invoiceDate', 'totalQty', 'netValue', 'status'],
+    searchFields: ['invoiceNo', 'toLocationName', 'customerName', 'remarks'],
+    sortKeys: ['invoiceNo', 'invoiceDate', 'totalQty', 'netValue', 'status', 'customerName',
+      'profitSharingPercent', 'profitShareAmount', 'profitShareAdjustedAmount'],
+    summaryMoneyKeys: ['profitShareAmount', 'profitShareAdjustedAmount'],
     refs: ['locationId', 'toLocationId'],
     /* raised BY the selling store, addressed TO the buying store - visible
        from either end of the transfer */
@@ -122,15 +125,24 @@ export async function POST(req) {
     return json({ error: 'Re-import the challan before posting.' }, 422);
   }
   const keyScope = { businessId: body.business, locationId: body.location, postingKey: data.postingKey };
+  const lineKey = (challanId, lineId) => `${challanId}|${lineId}`;
   function retryResponse(existing) {
-    const sameLines = data.lines.length === existing.items.length && data.lines.every(line =>
-      existing.items.some(saved => saved.challanId === line.challanId && saved.challanLineId === line.lineId && saved.qty === line.qty));
+    const savedQuantities = new Map();
+    for (const line of existing.items) {
+      const key = lineKey(line.challanId, line.challanLineId);
+      savedQuantities.set(key, r2((savedQuantities.get(key) || 0) + line.qty));
+    }
+    const sameLines = data.lines.length === savedQuantities.size && data.lines.every(line =>
+      savedQuantities.get(lineKey(line.challanId, line.lineId)) === line.qty);
     if (!sameLines) return json({ error: 'This posting key was used for another invoice.' }, 409);
     return json({ ok: true, id: String(existing._id), invoiceNo: existing.invoiceNo });
   }
   if (posting) {
     if (!Array.isArray(data.lines) || !data.lines.length || data.lines.some(l => !l || !Number.isFinite(l.qty) || l.qty <= 0 || l.qty !== r2(l.qty))) {
       return json({ error: 'Select valid invoice quantities.' }, 422);
+    }
+    if (new Set(data.lines.map(line => lineKey(line.challanId, line.lineId))).size !== data.lines.length) {
+      return json({ error: 'Each selected challan line must appear once.' }, 422);
     }
     if (data.intent !== 'draft') {
       if (await StoreInvoiceReversal.exists(keyScope)) return json({ error: 'This invoice was reversed. Re-import the DC to create a new invoice.' }, 409);
@@ -143,7 +155,7 @@ export async function POST(req) {
   const wanted = new Map();
   (Array.isArray(data.lines) ? data.lines : []).forEach((l) => {
     if (l && l.lineId && Number(l.qty) > 0) {
-      wanted.set(String(l.challanId) + '|' + String(l.lineId), r2(l.qty));
+      wanted.set(lineKey(l.challanId, l.lineId), r2(l.qty));
     }
   });
 
@@ -157,7 +169,7 @@ export async function POST(req) {
       const remaining = r2((Number(item.qty) || 0) - already);
       if (remaining <= 0) continue;
 
-      const key = String(challan._id) + '|' + String(item.lineId);
+      const key = lineKey(challan._id, item.lineId);
       const ask = wanted.size ? wanted.get(key) : remaining;
       if (!ask) continue;
 
@@ -252,6 +264,11 @@ export async function POST(req) {
       await withTransaction(async (dbSession) => {
         if (!dbSession) throw new Error('Invoice posting requires database transactions.');
         if (await StoreInvoiceReversal.exists(keyScope).session(dbSession)) throw new Error('This invoice was reversed. Re-import the DC.');
+        const customer = await storeCustomerPricing({ toBusinessId: invoice.toBusinessId, gstin: invoice.customerGstn }, dbSession);
+        const sharePct = customer?.sharePct ?? null;
+        const priceStock = sharePct === null ? undefined : (row) => priceStoreStock(row, {
+          businessId: invoice.businessId, sharePct,
+        });
         for (const challan of challans) {
           const sourcePoint = await StockPoint.exists({ _id: challan.stockPointId, businessId: challan.businessId, locationId: challan.locationId }).session(dbSession);
           const destinationPoint = await StockPoint.exists({ _id: challan.toStockPointId, businessId: destination.businessId, locationId: challan.toLocationId }).session(dbSession);
@@ -268,11 +285,32 @@ export async function POST(req) {
           const status = updated.items.every(l => r2(l.qty - l.billedQty) === 0) ? DC_STATUS.INVOICED : DC_STATUS.PARTIAL;
           await StoreDeliveryChallan.updateOne({ _id: updated._id }, { $set: { status } }, { session: dbSession });
         }
+        const billedItems = [];
         for (const line of invoice.items) {
           const challan = challans.find(c => String(c._id) === String(line.challanId));
-          line.stockMoves = await postStoreInvoiceLine({ invoice, challan, line, user: session, session: dbSession });
+          const moves = await postStoreInvoiceLine({ invoice, challan, line, user: session, session: dbSession, priceStock });
+          if (!priceStock) {
+            billedItems.push({ ...line, stockMoves: moves });
+            continue;
+          }
+          for (const move of moves) {
+            billedItems.push(sharedStoreInvoiceLine(line, move));
+          }
         }
-        await StoreSalesInvoice.create([invoice], { session: dbSession });
+        const posted = { ...invoice, items: billedItems };
+        if (customer) Object.assign(posted, { customerId: customer.customerId, customerName: customer.customerName });
+        if (priceStock) {
+          const { calc, headDiscount, ...sharedTotals } = applyStoreTotals(billedItems, { mode, roundInvoice: false });
+          Object.assign(posted, sharedTotals, {
+            profitSharingPercent: sharePct,
+            profitShareAmount: r2(billedItems.reduce((sum, line) => sum + line.lineProfitShare, 0)),
+            profitShareAdjustedAmount: 0,
+          });
+          posted.journalId = await postStoreSharingJournal({
+            invoice: posted, reference: posted.invoiceNo, date: posted.invoiceDate, user: session, session: dbSession,
+          });
+        }
+        await StoreSalesInvoice.create([posted], { session: dbSession });
         await StoreInvoiceDraft.deleteOne({ _id: draftId }, { session: dbSession });
       });
     } catch (err) {

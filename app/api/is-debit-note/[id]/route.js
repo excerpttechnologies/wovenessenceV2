@@ -6,6 +6,7 @@ import StoreDebitNote from '@/models/StoreDebitNote';
 import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import { r2 } from '@/lib/storeSell';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { cancelStoreShareDebitNote } from '@/lib/storeProfitSharing';
 
 /* /api/is-debit-note/<id> - read one, delete one.
 
@@ -59,6 +60,15 @@ export async function DELETE(req, { params }) {
     session, ...SCREEN, action: PERM.DELETE, businessId: doc.businessId,
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
+
+  if (doc.profitShareAmount != null) {
+    try {
+      await cancelStoreShareDebitNote(StoreDebitNote, id);
+      return json({ ok: true });
+    } catch (err) {
+      return json({ error: err.message || 'Could not reverse the debit note.' }, err.status || 409);
+    }
+  }
 
   /* Give the adjusted quantity back to the invoice line - guarded against
      going below zero, exactly like the invoice's own release. */

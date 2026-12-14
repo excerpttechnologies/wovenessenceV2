@@ -37,6 +37,13 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
     toLocationName: { type: String, default: '' },
     customerGstn: { type: String, default: '' },
     customerAddress: { type: String, default: '' },
+    customerId: { type: mongoose.Schema.Types.ObjectId },
+    customerName: { type: String },
+    profitSharingPercent: { type: Number, min: 0, max: 100 },
+    profitShareAmount: { type: Number },
+    profitShareAdjustedAmount: { type: Number },
+    journalId: { type: mongoose.Schema.Types.ObjectId, ref: 'journalEntry' },
+    profitSharingAccounts: { type: mongoose.Schema.Types.Mixed },
 
     invoiceNo: { type: String, default: '', index: true },
     postingKey: { type: String },

@@ -11,8 +11,8 @@ const CONFIG = {
   scope: [],
   mapping: {
     "keyHeader": "Business",
-    "valueHeader": "Contact",
-    "ref": "business",
+    "valueHeader": "Customer",
+    "ref": "customer",
     "dynamicRowsFrom": "business"
   },
 };

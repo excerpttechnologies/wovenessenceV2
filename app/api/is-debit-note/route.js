@@ -8,6 +8,7 @@ import { groupBusinessIds, businessOfLocation } from '@/lib/storeLocations';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { listStoreDocs } from '@/lib/storeDocList';
+import { postStoreShareAdjustment } from '@/lib/storeProfitSharing';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 
 /* /api/is-debit-note - Received Debit Notes for Inter Store Sell.
@@ -38,6 +39,7 @@ export async function GET(req) {
        issued the invoice (`fromLocationId`) */
     fromField: 'fromLocationId',
     toField: 'locationId',
+    hooks: ({ filter }) => ({ filter: { ...filter, status: { $ne: 'cancelled' } } }),
   });
 }
 
@@ -154,6 +156,15 @@ export async function POST(req) {
     scope: { businessId: body.business, locationId: invoice.toLocationId, finYear: note.finYear },
     pad: 4,
   });
+
+  if (invoice.profitSharingPercent != null) {
+    try {
+      const created = await postStoreShareAdjustment({ Model: StoreDebitNote, doc: note, lines, user: session });
+      return json({ ok: true, id: String(created._id), debitNoteNo: created.debitNoteNo });
+    } catch (err) {
+      return json({ error: err.message || 'Could not post the debit note.' }, err.status || 409);
+    }
+  }
 
   const created = await StoreDebitNote.create(note);
 
