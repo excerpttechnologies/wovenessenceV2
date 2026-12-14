@@ -119,14 +119,28 @@ export async function GET(req) {
   const parentById = new Map(parents.map((g) => [String(g._id), g]));
 
   /* Group label = the GROUP (top-level) name when the subgroup has a parent,
-     else the subgroup's own name, else 'General' - matching the workbook's
-     group rows (SAREES, FABRICS, ...) without hardcoding any of them. */
+     else the subgroup's own name - matching the workbook's group rows
+     (SAREES, FABRICS, ...) without hardcoding any of them.
+
+     The bucket KEY is the canonical group id, not the display name, so two
+     groups that happen to share a name never merge and every row reconciles
+     with its individual filter.
+
+     A barcode whose item, subgroup or parent group cannot be resolved is
+     UNASSIGNED stock - real stock with a broken master link - and is NEVER
+     folded into 'General'. General is a real product group; only barcodes
+     genuinely mapped to it may land there. */
+  const UNASSIGNED = { key: 'unassigned', label: 'Unassigned' };
   const groupOf = (row) => {
     const item = itemById.get(String(row.itemId || ''));
     const sub = item ? subById.get(String(item.subGroupId || '')) : null;
-    if (!sub) return 'General';
-    if (sub.parentId) return parentById.get(String(sub.parentId))?.name || sub.name || 'General';
-    return sub.name || 'General';
+    if (!sub) return UNASSIGNED;
+    if (sub.parentId) {
+      const parent = parentById.get(String(sub.parentId));
+      if (!parent) return UNASSIGNED;
+      return { key: 'group:' + String(sub.parentId), label: parent.name || 'Unassigned' };
+    }
+    return { key: 'group:' + String(item.subGroupId), label: sub.name || 'Unassigned' };
   };
   const subGroupOf = (row) => {
     const item = itemById.get(String(row.itemId || ''));
@@ -158,17 +172,17 @@ export async function GET(req) {
     const unitCost = costOf(row);
     const value = r2(qty * unitCost);
     const g = groupOf(row);
-    const b = buckets.get(g) || { group: g, qty: 0, value: 0 };
+    const b = buckets.get(g.key) || { group: g.label, qty: 0, value: 0 };
     b.qty = r2(b.qty + qty);
     b.value = r2(b.value + value);
-    buckets.set(g, b);
+    buckets.set(g.key, b);
 
     if (wantDetail) {
       detail.push({
         barcodeNo: row.barcodeNo || row.barcodeGenerated || '',
         itemCode: row.itemCode || '',
         itemName: row.itemName || '',
-        group: g,
+        group: g.label,
         subGroup: subGroupOf(row),
         supplierId: row.supplierId ? String(row.supplierId) : '',
         locationId: row.currentLocationId ? String(row.currentLocationId) : (row.locationId ? String(row.locationId) : ''),
