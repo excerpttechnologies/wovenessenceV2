@@ -16,6 +16,7 @@ import { restoreDespatchedStock } from '@/lib/storeStock';
 import { quoteStoreShareLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
 import CompanyLocation from '@/models/CompanyLocation';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
 
 /* /api/is-delivery-challan/<id> - read one, edit its header, delete one. */
 
@@ -74,15 +75,30 @@ export async function GET(req, { params }) {
       })));
     }
   }
-  if (query.get('documentView') === '1') {
+  if (query.get('documentView') === '1' || query.get('dispatch') === '1') {
     const invoiceDenied = await screenDenial({ session, screen: SCREENS.IS_SALES_INVOICE, action: PERM.READ, businessId: doc.businessId });
-    const [items, parties, salesInvoices] = await Promise.all([
-      storeDisplayLines(doc, { challan: true }), storeDocumentParties(doc, { challan: true }),
-      invoiceDenied ? [] : StoreSalesInvoice.find({ deliveryChallanIds: doc._id, businessId: doc.businessId,
+    const [items, parties, invoices, registration] = await Promise.all([
+      query.get('dispatch') === '1' ? [] : storeDisplayLines(doc, { challan: true }),
+      query.get('dispatch') === '1' ? null : storeDocumentParties(doc, { challan: true }),
+      StoreSalesInvoice.find({ deliveryChallanIds: doc._id, businessId: doc.businessId,
         locationId: doc.locationId, toLocationId: doc.toLocationId, module: 'interStoreSell' })
-        .select('invoiceNo invoiceDate taxableValue igstTotal cgstTotal sgstTotal netValue profitShareAmount').sort({ invoiceDate: 1, _id: 1 }).lean(),
+        .select('invoiceNo invoiceDate taxableValue igstTotal cgstTotal sgstTotal netValue profitShareAmount gstzen.provider gstzen.environment einvoice.required einvoice.status ewayBill.required ewayBill.status ewayBill.validTill')
+        .sort({ invoiceDate: 1, _id: 1 }).lean(),
+      doc.postingStage === 'invoice' && process.env.GSTZEN_ENABLED === 'true'
+        ? loadInvoiceParties(doc).then(parties => parties.registration) : null,
     ]);
-    return json({ doc: { ...doc, items }, parties, salesInvoices });
+    const incomplete = invoices.some(invoice => invoice.gstzen?.provider && (
+      !invoice.einvoice?.status || !invoice.ewayBill?.status
+      || (invoice.einvoice.required && (invoice.einvoice.status !== 'GENERATED' || invoice.gstzen.environment !== 'production'))
+      || (invoice.ewayBill.required && (invoice.ewayBill.status !== 'GENERATED' || invoice.gstzen.environment !== 'production'
+        || !invoice.ewayBill.validTill || +invoice.ewayBill.validTill <= Date.now()))
+    ));
+    const dispatchHold = registration?.enabled && (doc.status !== DC_STATUS.INVOICED || !invoices.length)
+      ? 'Post the sales invoice for all challan quantities before dispatch.'
+      : incomplete ? 'Complete statutory registration and obtain any required valid E-Way Bill before dispatch.' : '';
+    if (query.get('dispatch') === '1') return dispatchHold ? json({ error: dispatchHold }, 409) : json({ ok: true });
+    const salesInvoices = invoiceDenied ? [] : invoices.map(({ gstzen, einvoice, ewayBill, ...invoice }) => invoice);
+    return json({ doc: { ...doc, items }, parties, salesInvoices, dispatchHold });
   }
   return json({ doc: { ...doc, _id: String(doc._id) } });
 }

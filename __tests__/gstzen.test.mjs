@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { test } from 'node:test';
+import { applyStoreTotals } from '../lib/storeSell.js';
+import { buildINV01, gstDate, validGstin } from '../lib/gstzen/buildINV01.js';
+import { gstzenRequest } from '../lib/gstzen/client.js';
+import { invoiceEligibility } from '../lib/gstzen/eligibility.js';
+import { readInvoiceResponse, recoveredInvoiceResponse, readEwbResponse } from '../lib/gstzen/responses.js';
+
+const seller = { gstin: '29AADCG4992P1ZP', legalName: 'Test seller', city: 'Bengaluru', address: 'Demo Road', pin: 560001, stateCode: '29' };
+const buyer = { gstin: '29AAFCC9980M1ZR', legalName: 'Test buyer', city: 'Bengaluru', address: 'Test Road', pin: 560077, stateCode: '29' };
+const line = { itemName: 'Cotton fabric', hsn: '520811', uom: 'MTR', qty: 2.5, unitRate: 2003, gstPct: 5, discountPct: 15.03 };
+const fixture = (items = [line], mode = 'cgst_sgst') => ({
+  invoiceNo: 'INV/100', invoiceDate: new Date(), gstMode: mode, toLocationId: 'test',
+  ...applyStoreTotals(items, { mode }),
+});
+
+test('keeps ERP totals, decimal quantities, discount precision, and GST UQC', () => {
+  const invoice = fixture([line, { ...line, hsn: '62052000', uom: 'PC', qty: 2, unitRate: 200, discountPct: 0 }]);
+  const payload = buildINV01(invoice, { seller, buyer });
+  assert.equal(payload.ItemList[0].Qty, 2.5);
+  assert.equal(payload.ItemList[0].Discount, 752.62);
+  assert.equal(payload.ItemList[0].CgstAmt, 106.37);
+  assert.equal(payload.ItemList[0].SgstAmt, 106.37);
+  assert.equal(payload.ItemList[1].Unit, 'PCS');
+  assert.equal(payload.ValDtls.TotInvVal, invoice.netValue);
+  assert.equal(payload.ValDtls.RndOffAmt, invoice.roundOff);
+});
+
+test('supports the saved display-key line shape used by the Sales Invoice form', () => {
+  const invoice = fixture();
+  invoice.items = [{ 'Item Name': 'Cotton fabric', 'HSN Code': '520811', UOM: 'MTR', QTY: 2.5,
+    'GST Slab': '5%', 'Unit Rate': 2003, 'Before Tax': 4254.88, 'CGST Amount': 106.37, 'SGST Amount': 106.37, 'Net Amount': 4467.62 }];
+  assert.equal(buildINV01(invoice, { seller, buyer }).ItemList[0].AssAmt, 4254.88);
+});
+
+test('validates an inclusive RSP without adding GST twice', () => {
+  const invoice = { ...fixture(), items: [{ ...line, qty: 1, unitRate: 105, beforeTax: 100,
+    cgst: 2.5, sgst: 2.5, igst: 0, netAmount: 105, taxInclusive: true }],
+  taxableValue: 100, cgstTotal: 2.5, sgstTotal: 2.5, igstTotal: 0, roundOff: 0, netValue: 105 };
+  const payload = buildINV01(invoice, { seller, buyer });
+  assert.equal(payload.ItemList[0].UnitPrice, 100);
+  assert.equal(payload.ValDtls.TotInvVal, 105);
+});
+
+test('rejects invoice totals and provider-specific GST and HSN discrepancies', () => {
+  assert.throws(() => buildINV01({ ...fixture(), netValue: 1 }, { seller, buyer }), /Invoice total is 1 in ERP/);
+  assert.throws(() => buildINV01(fixture([{ ...line, unitRate: 2000 }]), { seller, buyer }), /CGST \(106.22\).*SGST \(106.21\)/);
+  assert.throws(() => buildINV01(fixture([{ ...line, hsn: '5208' }]), { seller, buyer }), /six digits/);
+  assert.equal(validGstin('29AADCG4992P1ZX'), false);
+});
+
+test('evaluates IRN and E-Way Bill independently and flags unknown registration rules', () => {
+  assert.deepEqual((({ required, ewbRequired }) => [required, ewbRequired])(
+    invoiceEligibility(fixture(), { seller, buyer, registration: { turnoverCrore: 8 } })), [true, false]);
+  const remote = { ...buyer, gstin: '07AADCG4992P1ZV', stateCode: '07', pin: 110001, city: 'Delhi' };
+  const invoice = fixture([{ ...line, unitRate: 28000 }], 'igst');
+  assert.deepEqual((({ required, ewbRequired }) => [required, ewbRequired])(
+    invoiceEligibility(invoice, { seller, buyer: remote, registration: { turnoverCrore: 2 } })), [false, true]);
+  assert.equal(buildINV01(invoice, { seller, buyer: remote }).ItemList[0].IgstAmt, 2973.95);
+  assert.match(invoiceEligibility(fixture(), { seller, buyer, registration: {} }).invoiceError, /turnover/);
+});
+
+test('checks registered identity, environment and signature for imported responses', t => {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const previous = process.env.GSTZEN_IRP_SIGNING_PUBLIC_KEYS;
+  process.env.GSTZEN_IRP_SIGNING_PUBLIC_KEYS = JSON.stringify({ demo: publicKey.export({ format: 'pem', type: 'spki' }) });
+  t.after(() => {
+    if (previous === undefined) delete process.env.GSTZEN_IRP_SIGNING_PUBLIC_KEYS;
+    else process.env.GSTZEN_IRP_SIGNING_PUBLIC_KEYS = previous;
+  });
+  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const token = value => {
+    const body = encode({ alg: 'RS256', kid: 'demo' }) + '.' + encode({ data: JSON.stringify(value), iss: 'NIC Sandbox' });
+    return body + '.' + sign('RSA-SHA256', Buffer.from(body), privateKey).toString('base64url');
+  };
+  const payload = buildINV01(fixture(), { seller, buyer });
+  const Irn = 'e'.repeat(64);
+  const invoiceData = { Irn, AckNo: 112610280786170, AckDt: '2026-12-15 13:56:00' };
+  const qrData = { Irn, DocNo: payload.DocDtls.No, DocDt: payload.DocDtls.Dt, DocTyp: 'INV',
+    SellerGstin: seller.gstin, BuyerGstin: buyer.gstin, TotInvVal: payload.ValDtls.TotInvVal };
+  const result = recoveredInvoiceResponse({ SignedInvoice: token(invoiceData), SignedQRCode: token(qrData) });
+  assert.equal(readInvoiceResponse(result, payload, 'sandbox').ackNo, '112610280786170');
+  assert.throws(() => readInvoiceResponse(result, payload, 'production'), /environment/);
+  assert.throws(() => recoveredInvoiceResponse({ ...result, SignedQRCode: result.SignedQRCode.replace(/\.[^.]+$/, '.tampered') }), /could not be verified/);
+});
+
+test('parses GSTZen E-Way Bill validity in India time and rejects Part A without validity', () => {
+  assert.equal(gstDate('26/12/2026 11:59:00 PM').toISOString(), '2026-12-26T18:29:00.000Z');
+  assert.equal(readEwbResponse({ EwbStatus: 'GEN', EwbNo: 111013006425, EwbValidTill: '2026-12-26 23:59:00' }).ewbNo, '111013006425');
+  assert.throws(() => readEwbResponse({ EwbStatus: 'GEN', EwbNo: 111013006425 }), /Part B/);
+});
+
+test('blocks a production label and marks uncertain network outcomes for reconciliation', async t => {
+  const original = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+    Object.assign(process.env, original);
+  });
+  Object.assign(process.env, { GSTZEN_ENABLED: 'true', GSTZEN_ENV: 'production', GSTZEN_PRODUCTION_ENABLED: 'false',
+    GSTZEN_BASE_URL: 'https://my.gstzen.in', GSTZEN_API_TOKEN: 'test', GSTZEN_SANDBOX_GSTINS: seller.gstin });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('socket closed'); });
+  await assert.rejects(gstzenRequest('invoice', { sellerGstin: seller.gstin }), /disabled/);
+  assert.equal(fetch.mock.callCount(), 0);
+  process.env.GSTZEN_ENV = 'sandbox';
+  await assert.rejects(gstzenRequest('invoice', { sellerGstin: seller.gstin, data: { BuyerDtls: { Gstin: buyer.gstin } } }), /sandbox test set/);
+  await assert.rejects(gstzenRequest('invoice', { sellerGstin: seller.gstin }), { kind: 'RECONCILIATION_REQUIRED' });
+  assert.equal(fetch.mock.callCount(), 1);
+});

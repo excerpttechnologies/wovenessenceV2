@@ -249,6 +249,12 @@ export const NAV = [
         href: '/admin/setting/invoice-layout-setting',
       },
       {
+        label: 'GSTZen',
+        icon: LuShieldCheck,
+        href: '/admin/setting/gstzen',
+        adminOnly: true,
+      },
+      {
         label: 'General Setting (Location)',
         icon: LuMapPinned,
         href: '/admin/setting/location-setting',

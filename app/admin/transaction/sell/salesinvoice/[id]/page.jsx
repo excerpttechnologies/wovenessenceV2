@@ -1,6 +1,7 @@
 'use client';
 import { use } from 'react';
 import TransactionFormView from '@/components/TransactionFormView';
+import GstzenInvoiceStatus from '@/components/GstzenInvoiceStatus';
 import { FORM } from '../form';
 
 /* Edit Sales Invoices */
@@ -9,6 +10,8 @@ export default function EditTransactionSellSalesinvoicePage({ params }) {
   const { id } = use(params);
 
   return (
+    <>
+    <GstzenInvoiceStatus kind="sales" id={id} />
     <TransactionFormView
       id={id}
       cfg={{
@@ -22,5 +25,6 @@ export default function EditTransactionSellSalesinvoicePage({ params }) {
         form: FORM,
       }}
     />
+    </>
   );
 }

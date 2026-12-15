@@ -18,6 +18,8 @@ import { postStoreInvoiceLine } from '@/lib/storeStock';
 import { postStoreSharingJournal, priceStoreStock, sharedStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
 import { businessOfLocation } from '@/lib/storeLocations';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { gstzenQueueFields, makeInvoiceReady, statutorySummary } from '@/lib/gstzen/service';
+import { startGstzenAfterPosting } from '@/lib/autoEinvoice';
 
 /* /api/is-sales-invoice - list + raise.
 
@@ -50,6 +52,9 @@ export async function GET(req) {
       'profitSharingPercent', 'profitShareAmount', 'profitShareAdjustedAmount'],
     summaryMoneyKeys: ['profitShareAmount', 'profitShareAdjustedAmount'],
     refs: ['locationId', 'toLocationId'],
+    mapRow: ({ gstzen, einvoice, ewayBill, ...row }) => ({
+      ...row, statutory: statutorySummary({ gstzen, einvoice, ewayBill }),
+    }),
     /* raised BY the selling store, addressed TO the buying store - visible
        from either end of the transfer */
     fromField: 'locationId',
@@ -310,7 +315,7 @@ export async function POST(req) {
             invoice: posted, reference: posted.invoiceNo, date: posted.invoiceDate, user: session, session: dbSession,
           });
         }
-        await StoreSalesInvoice.create([posted], { session: dbSession });
+        await StoreSalesInvoice.create([{ ...posted, ...gstzenQueueFields() }], { session: dbSession });
         await StoreInvoiceDraft.deleteOne({ _id: draftId }, { session: dbSession });
       });
     } catch (err) {
@@ -318,10 +323,11 @@ export async function POST(req) {
       if (existing) return retryResponse(existing);
       return json({ error: err.message || 'Invoice posting failed.' }, 409);
     }
+    startGstzenAfterPosting('interstore', invoice._id);
     return json({ ok: true, id: String(invoice._id), invoiceNo: invoice.invoiceNo });
   }
 
-  const created = await StoreSalesInvoice.create(invoice);
+  const created = await StoreSalesInvoice.create({ ...invoice, ...gstzenQueueFields({ ready: false }) });
 
   /* Claim each challan line. A compare-and-set on the billedQty we read: if it
      moved, this invoice was built on stale numbers and must not stand. */
@@ -378,5 +384,7 @@ export async function POST(req) {
     return json({ error: err.message || 'Could not raise the invoice.' }, 409);
   }
 
+  await makeInvoiceReady(StoreSalesInvoice, created);
+  startGstzenAfterPosting('interstore', created._id);
   return json({ ok: true, id: String(created._id), invoiceNo: created.invoiceNo });
 }

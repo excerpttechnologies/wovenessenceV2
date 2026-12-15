@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { addGstzenInvoiceFields } from '../lib/gstzen/invoiceFields.js';
 
 /* Sales Invoices
    Collection name pinned lowercase - Mongoose would pluralise it otherwise
@@ -29,6 +30,7 @@ const SalesInvoiceSchema = new mongoose.Schema(
       index: true,
     },
     deliveryChallanNo: { type: String, default: '' },
+    deliveryChallanIds: { type: [mongoose.Schema.Types.ObjectId], default: undefined },
 
     /* line items are free-form per document type */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
@@ -39,6 +41,7 @@ const SalesInvoiceSchema = new mongoose.Schema(
 /* Sales invoices have no business date column; createdAt is the authoritative
    report date, so it is the indexed range field. */
 SalesInvoiceSchema.index({ businessId: 1, createdAt: 1 });
+addGstzenInvoiceFields(SalesInvoiceSchema);
 SalesInvoiceSchema.index({ businessId: 1, locationId: 1, createdAt: 1 });
 SalesInvoiceSchema.index({ businessId: 1, salesInvoiceNo: 1 });
 SalesInvoiceSchema.index({ businessId: 1, salesChannel: 1, createdAt: 1 });

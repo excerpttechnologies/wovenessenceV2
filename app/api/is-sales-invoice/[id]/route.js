@@ -13,6 +13,7 @@ import { reverseStoreSharingJournal } from '@/lib/storeProfitSharing';
 import { storeDisplayLines, storeDocumentParties, storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
 import { r2 } from '@/lib/storeSell';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { statutoryMutationFilter, statutorySummary } from '@/lib/gstzen/service';
 
 /* /api/is-sales-invoice/<id> - read one, delete one.
 
@@ -45,14 +46,15 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  const statutory = statutorySummary(doc);
+  const { gstzen, einvoice, ewayBill, ...invoice } = doc;
   if (new URL(req.url).searchParams.get('documentView') === '1') {
     const [items, parties, acknowledgement] = await Promise.all([
-      storeDisplayLines(doc), storeDocumentParties(doc), storeInvoiceAcknowledgement(doc.einvoice),
+      storeDisplayLines(doc), storeDocumentParties(doc), storeInvoiceAcknowledgement(einvoice, gstzen?.environment),
     ]);
-    const { einvoice, ...invoice } = doc;
-    return json({ doc: { ...invoice, items }, parties, acknowledgement });
+    return json({ doc: { ...invoice, items }, parties, acknowledgement, statutory });
   }
-  return json({ doc: { ...doc, _id: String(doc._id) } });
+  return json({ doc: { ...invoice, _id: String(doc._id), statutory } });
 }
 
 export async function DELETE(req, { params }) {
@@ -92,8 +94,8 @@ export async function DELETE(req, { params }) {
     try {
       await withTransaction(async (dbSession) => {
         if (!dbSession) throw new Error('Invoice reversal requires database transactions.');
-        const removed = await StoreSalesInvoice.findOneAndDelete({ _id: id, postingKey: invoice.postingKey }, { session: dbSession });
-        if (!removed) return;
+        const removed = await StoreSalesInvoice.findOneAndDelete({ _id: id, postingKey: invoice.postingKey, ...statutoryMutationFilter }, { session: dbSession });
+        if (!removed) throw new Error('Statutory registration blocks reversing this invoice, or the invoice changed.');
         if (removed.items.some(l => l.debitedQty > 0 || l.returnedQty > 0)) throw new Error('A debit note or return has claimed this invoice.');
         await reverseStoreSharingJournal(removed.journalId, dbSession);
         await StoreInvoiceReversal.create([{
@@ -124,6 +126,9 @@ export async function DELETE(req, { params }) {
      would let the same unit be billed a second time. If any line no longer
      matches, the ones already released are put back and nothing is deleted. */
   const released = [];
+  const legacyLock = await StoreSalesInvoice.findOneAndUpdate({ _id: id, ...statutoryMutationFilter, 'gstzen.ready': { $ne: false } },
+    { $set: { 'gstzen.ready': false } }, { new: true }).lean();
+  if (!legacyLock) return json({ error: 'Statutory registration blocks deleting this invoice.' }, 409);
 
   for (const line of (invoice.items || [])) {
     if (!line.challanId || !line.challanLineId) continue;
@@ -147,6 +152,7 @@ export async function DELETE(req, { params }) {
           { arrayFilters: [{ 'l.lineId': String(undo.lineId) }] }
         );
       }
+      if (invoice.gstzen?.ready !== false) await StoreSalesInvoice.updateOne({ _id: id }, { $unset: { 'gstzen.ready': 1 } });
       return json(
         {
           error: 'Challan ' + (line.dcNo || '') + ' no longer records this invoice quantity. '

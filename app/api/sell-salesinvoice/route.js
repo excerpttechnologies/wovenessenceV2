@@ -9,6 +9,10 @@ import { nextDocNumber } from '@/lib/docnumber';
 import { FORM } from '@/app/admin/transaction/sell/salesinvoice/form';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { gstzenQueueFields, makeInvoiceReady, statutorySummary } from '@/lib/gstzen/service';
+import { startGstzenAfterPosting } from '@/lib/autoEinvoice';
+import { withTransaction } from '@/lib/inventory';
+import { r2 } from '@/lib/storeSell';
 
 /* header fields AND the totals rows - the totals card holds real stored
    numbers (taxable value, round off, net value, the editable discounts).
@@ -77,7 +81,9 @@ export async function GET(req) {
     .lean();
 
   return json({
-    rows: rows.map((r) => ({ ...r, _id: String(r._id) })),
+    rows: rows.map(({ gstzen, einvoice, ewayBill, ...r }) => ({
+      ...r, _id: String(r._id), statutory: statutorySummary({ gstzen, einvoice, ewayBill }),
+    })),
     labels: await resolveRefLabels(rows),
     total,
     page,
@@ -120,12 +126,40 @@ export async function POST(req) {
     });
   }
 
-  const created = await SalesInvoice.create(doc);
-
   /* stamp the upstream document so it stops appearing as unconverted */
   const sourceIds = Array.isArray(body.data?.sourceIds)
     ? body.data.sourceIds
     : (body.data?.sourceIds ? [body.data.sourceIds] : []);
+  const queue = gstzenQueueFields({ ready: false });
+  if (queue.gstzen && sourceIds.length) {
+    const ids = [...new Set(sourceIds.map(String))];
+    if (!ids.every(isValidObjectId)) return json({ error: 'One or more delivery challans are invalid.' }, 422);
+    const filter = { _id: { $in: ids }, businessId: doc.businessId, locationId: doc.locationId,
+      customerId: doc.customerId, salesInvoiceId: null };
+    try {
+      const posted = await withTransaction(async dbSession => {
+        if (!dbSession) throw new Error('Posting invoices from delivery challans requires a database transaction.');
+        const challans = await Upstream.find(filter).session(dbSession).lean();
+        if (challans.length !== ids.length) throw new Error('One or more delivery challans have already been billed or belong to another customer or location.');
+        const values = Object.fromEntries(['taxableValue', 'roundOff', 'netValue'].flatMap(field =>
+          doc[field] == null && challans.every(challan => typeof challan[field] === 'number')
+            ? [[field, r2(challans.reduce((sum, challan) => sum + challan[field], 0))]] : []));
+        const [created] = await SalesInvoice.create([{
+          ...doc, ...values, ...gstzenQueueFields(), deliveryChallanIds: ids,
+          deliveryChallanNo: challans.map(challan => challan.deliveryChallanNo).filter(Boolean).join(', '),
+          items: doc.items?.length ? doc.items : challans.flatMap(challan => challan.items || []),
+        }], { session: dbSession });
+        const claim = await Upstream.updateMany(filter, { $set: { salesInvoiceId: created._id } }, { session: dbSession });
+        if (claim.modifiedCount !== ids.length) throw new Error('A delivery challan was changed while the invoice was posting.');
+        return created;
+      });
+      startGstzenAfterPosting('sales', posted._id);
+      return json({ ok: true, id: String(posted._id) });
+    } catch (error) {
+      return json({ error: error.message }, 409);
+    }
+  }
+  const created = await SalesInvoice.create({ ...doc, ...queue });
 
   if (sourceIds.length) {
     await Upstream.updateMany(
@@ -134,5 +168,7 @@ export async function POST(req) {
     );
   }
 
+  await makeInvoiceReady(SalesInvoice, created);
+  startGstzenAfterPosting('sales', created._id);
   return json({ ok: true, id: String(created._id) });
 }

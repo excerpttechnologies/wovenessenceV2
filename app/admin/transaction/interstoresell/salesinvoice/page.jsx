@@ -1,6 +1,7 @@
 'use client';
 import ListView from '@/components/ListView';
 import StoreTradeDocument from '@/components/StoreTradeDocument';
+import { invoiceStatusColumns } from '@/components/GstzenInvoiceStatus';
 
 /* Inter Store Sell > Sales Invoice - list.
 
@@ -34,6 +35,7 @@ const CONFIG = {
     { k: 'endDate', label: 'End Date', type: 'date' },
   ],
   columns: [
+    ...invoiceStatusColumns,
     { k: 'invoiceNo', t: 'Invoice No' },
     { k: 'invoiceDate', t: 'Invoice Date', f: 'date' },
     { k: 'locationId', t: 'From Store', f: 'ref' },

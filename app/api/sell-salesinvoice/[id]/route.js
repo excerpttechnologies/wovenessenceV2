@@ -4,6 +4,10 @@ import { requireSession } from '@/lib/session';
 import { validate } from '@/lib/validate';
 import { FORM } from '@/app/admin/transaction/sell/salesinvoice/form';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { statutoryMutationFilter, statutorySummary } from '@/lib/gstzen/service';
+import { savedInvoiceLines } from '@/lib/gstzen/buildINV01';
+import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
+import { storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
 
 /* header fields AND the totals rows - the totals card holds real stored
    numbers (taxable value, round off, net value, the editable discounts).
@@ -34,7 +38,24 @@ export async function GET(req, { params }) {
   if (!doc) return json({ doc: null }, 404);
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
-  return json({ doc: { ...doc, _id: String(doc._id) } });
+  const { gstzen, einvoice, ewayBill, ...invoice } = doc;
+  const statutory = statutorySummary(doc);
+  if (new URL(req.url).searchParams.get('documentView') === '1') {
+    try {
+      const { seller, buyer } = await loadInvoiceParties(doc);
+      const items = savedInvoiceLines(doc.items).map(line => ({
+        ...line, gstMode: Number(line.igst ?? line.igstAmount) > 0 ? 'igst' : 'cgst_sgst',
+      }));
+      const party = row => ({ name: row.legalName, businessPrintName: row.tradeName,
+        addressLine1: row.address, addressLine2: row.address2, city: row.city, zipCode: row.pin, gstin: row.gstin });
+      return json({ doc: { ...invoice, items, invoiceNo: doc.salesInvoiceNo, invoiceDate: doc.createdAt,
+        deliveryChallanNos: [doc.deliveryChallanNo].filter(Boolean) }, parties: { seller: party(seller), buyer: party(buyer) },
+      acknowledgement: await storeInvoiceAcknowledgement(einvoice, gstzen?.environment), statutory });
+    } catch {
+      return json({ error: 'The saved invoice business or location could not be resolved for printing.' }, 422);
+    }
+  }
+  return json({ doc: { ...invoice, _id: String(doc._id), statutory } });
 }
 
 export async function PUT(req, { params }) {
@@ -58,8 +79,8 @@ export async function PUT(req, { params }) {
   /* never overwrite the document number on edit */
   delete doc.salesInvoiceNo;
 
-  const updated = await SalesInvoice.findByIdAndUpdate(id, doc, { new: true, runValidators: true });
-  if (!updated) return json({ error: 'Not found' }, 404);
+  const updated = await SalesInvoice.findOneAndUpdate({ _id: id, ...statutoryMutationFilter }, doc, { new: true, runValidators: true });
+  if (!updated) return json({ error: 'Statutory registration blocks editing this invoice.' }, 409);
 
   return json({ ok: true, id });
 }
@@ -77,6 +98,7 @@ export async function DELETE(req, { params }) {
     if (locDenied) return locDenied;
   }
 
-  await SalesInvoice.findByIdAndDelete(id);
+  const removed = await SalesInvoice.findOneAndDelete({ _id: id, ...statutoryMutationFilter });
+  if (existing && !removed) return json({ error: 'Statutory registration blocks deleting this invoice.' }, 409);
   return json({ ok: true });
 }

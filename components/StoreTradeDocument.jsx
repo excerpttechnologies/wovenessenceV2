@@ -3,17 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { FallbackImg } from './ProductImage';
 import StoreChallanPrintSheet from './StoreChallanPrintSheet';
 import { amountInWords } from '@/lib/amountWords';
 import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { GST_MODE } from '@/lib/storeSell';
+import GstzenInvoiceStatus from './GstzenInvoiceStatus';
 import styles from './StoreTradeDocument.module.css';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const quantity = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 const inr = (value) => value == null ? '—' : currency.format(value);
-const date = (value) => value ? new Date(value).toLocaleDateString('en-GB') : '—';
+const date = (value) => value ? new Date(value).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—';
 const businessName = (business) => business?.businessPrintName || business?.name;
 const address = (site) => [site?.addressLine1, site?.addressLine2, site?.city, site?.state].filter(Boolean).join(', ');
 const quantities = (lines) => lines.map(line => [quantity.format(line.qty), line.uom].filter(Boolean).join(' ')).join(' · ');
@@ -39,16 +39,23 @@ function Party({ business, location, billingAddress, gstin }) {
   </>;
 }
 
-function InvoiceSheet({ doc, parties, acknowledgement, model }) {
+function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }) {
   const { rows, taxRows, showIgst, showLocal, gross, discount } = model;
   const amountColumns = [...(showLocal ? ['CGST', 'SGST'] : []), ...(showIgst ? ['IGST'] : [])];
   return <article className={styles.sheet}>
-    <header className="relative border border-line p-3 text-center">
+    <header className={`border border-line p-3 text-center ${acknowledgement?.qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
+      <div>
       <h2 className="text-base font-bold uppercase">Tax Invoice</h2>
+      {acknowledgement?.sandbox || statutory?.environment === 'sandbox' ? <p className="font-bold">SANDBOX TEST DOCUMENT</p> : null}
+      {(statutory?.queued && !acknowledgement || (statutory?.einvoice?.required || statutory?.einvoice?.status === 'FAILED') && !acknowledgement?.qrCode)
+        && <p className="font-bold">STATUTORY REGISTRATION INCOMPLETE</p>}
+      {statutory?.ewayBill?.required && (statutory.ewayBill.status !== 'GENERATED' || Date.parse(statutory.ewayBill.validTill) <= Date.now())
+        && <p className="font-bold">E-WAY BILL REQUIRED BEFORE DISPATCH</p>}
       <div className="mt-1">
         <Party business={parties.seller} location={parties.source} />
       </div>
-      {acknowledgement?.qrCode && <FallbackImg src={acknowledgement.qrCode} alt="Signed e-invoice QR code" className="mx-auto mt-2 size-20" />}
+      </div>
+      {acknowledgement?.qrCode && <img src={acknowledgement.qrCode} width="148" height="148" alt="Signed e-invoice QR code" className="size-[148px] [image-rendering:pixelated]" />}
     </header>
     <div className={styles.details + ' border-x border-b border-line p-3'}>
       <div>
@@ -60,8 +67,12 @@ function InvoiceSheet({ doc, parties, acknowledgement, model }) {
         <Detail label="Invoice Date">{date(doc.invoiceDate)}</Detail>
         <Detail label="DC Reference">{(doc.deliveryChallanNos || []).join(', ')}</Detail>
         {acknowledgement?.ackNo && <Detail label="Acknowledgement No">{acknowledgement.ackNo}</Detail>}
-        {acknowledgement?.ackDate && <Detail label="Acknowledgement Date">{acknowledgement.ackDate}</Detail>}
+        {acknowledgement?.ackDate && <Detail label="Acknowledgement Date">{date(acknowledgement.ackDate)}</Detail>}
         {acknowledgement?.irn && <Detail label="IRN">{acknowledgement.irn}</Detail>}
+        {statutory?.ewayBill?.status === 'GENERATED' && <>
+          <Detail label="E-Way Bill">{statutory.ewayBill.ewbNo}</Detail>
+          <Detail label="Valid until">{new Date(statutory.ewayBill.validTill).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</Detail>
+        </>}
       </dl>
     </div>
     <div className={styles.scrollTable}>
@@ -135,19 +146,20 @@ function InvoiceSheet({ doc, parties, acknowledgement, model }) {
   </article>;
 }
 
-export default function StoreTradeDocument({ kind, id, onClose, printPreview = false }) {
+export default function StoreTradeDocument({ kind, id, onClose, printPreview = false, sales = false }) {
   const challan = kind === 'challan';
   const route = challan ? 'deliverychallan' : 'salesinvoice';
   const printContent = useRef(null);
   const [data, setData] = useState(null);
   const [problem, setProblem] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     setData(null);
     setProblem('');
-    const endpoint = challan ? 'is-delivery-challan' : 'is-sales-invoice';
+    const endpoint = challan ? 'is-delivery-challan' : sales ? 'sell-salesinvoice' : 'is-sales-invoice';
     fetch('/api/' + endpoint + '/' + id + '?documentView=1', { cache: 'no-store', signal: controller.signal })
       .then(async response => {
         const payload = await response.json();
@@ -156,9 +168,23 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       })
       .catch(error => { if (!controller.signal.aborted) setProblem(error.message); });
     return () => controller.abort();
-  }, [challan, id]);
+  }, [challan, id, revision, sales]);
+
+  useEffect(() => {
+    if (!data?.statutory?.queued && !data?.dispatchHold) return;
+    const timer = setTimeout(() => setRevision(value => value + 1), 8000);
+    return () => clearTimeout(timer);
+  }, [data]);
 
   async function print() {
+    if (challan) {
+      const response = await fetch('/api/is-delivery-challan/' + id + '?dispatch=1', { cache: 'no-store' });
+      if (!response.ok) {
+        const result = await response.json();
+        setProblem(result.error || 'Dispatch clearance could not be verified.');
+        return;
+      }
+    }
     const images = Array.from(printContent.current?.querySelectorAll('img') || []);
     await Promise.race([
       Promise.allSettled(images.map(img => img.decode())),
@@ -183,13 +209,15 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       <span className="flex-1" />
       {model && <button type="button" className="btn btn-outline" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide Barcode Details' : 'View Barcode Details'}</button>}
-      {data && <button type="button" className="btn btn-primary" onClick={print}>Print</button>}
+      {data && <button type="button" className="btn btn-primary" disabled={Boolean(data.dispatchHold)} onClick={print}>Print</button>}
       {onClose
         ? <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
-        : <Link className="btn btn-ghost" href={'/admin/transaction/interstoresell/' + route}>Back</Link>}
+        : <Link className="btn btn-ghost" href={'/admin/transaction/' + (sales ? 'sell/' : 'interstoresell/') + route}>Back</Link>}
     </div>
     <div className={printPreview ? 'overflow-x-auto' : 'card-body'}>
       {data ? screenSheet : <p role={problem ? 'alert' : 'status'}>{problem || 'Loading document…'}</p>}
+      {data && (data.dispatchHold || problem) && <p role="alert" className="mt-2 font-semibold">{data.dispatchHold || problem}</p>}
+      {!challan && !printPreview && data && <GstzenInvoiceStatus kind={sales ? 'sales' : 'interstore'} id={id} onChange={() => setRevision(value => value + 1)} />}
       {challan && !printPreview && data?.salesInvoices?.length > 0 && <section className="mt-4" aria-label="Sales Invoices">
         <h3 className="mb-2 font-bold">Sales Invoices</h3>
         <div className="overflow-x-auto">
@@ -219,7 +247,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
         </details>)}
       </section>}
     </div>
-    {data && createPortal(
+    {data && !data.dispatchHold && createPortal(
       <div className={'print-doc ' + styles.printCopy} ref={printContent}>{printSheet}</div>,
       document.body,
     )}

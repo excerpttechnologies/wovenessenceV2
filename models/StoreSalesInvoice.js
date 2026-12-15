@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { addGstzenInvoiceFields } from '../lib/gstzen/invoiceFields.js';
 
 /* Inter Store Sell - Sales Invoice (GST enabled).
 
@@ -76,6 +77,7 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
 );
 
 StoreSalesInvoiceSchema.index({ businessId: 1, invoiceDate: 1 });
+addGstzenInvoiceFields(StoreSalesInvoiceSchema);
 
 StoreSalesInvoiceSchema.index({ businessId: 1, locationId: 1, postingKey: 1 }, { unique: true, partialFilterExpression: { postingKey: { $type: 'string' } } });
 

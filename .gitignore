@@ -1,6 +1,8 @@
 # Dependencies and environment
 /node_modules/
 /.env
+/.env.local
+/.env.backup.*
 /.next/
 /.next-dev/
 
