@@ -64,7 +64,8 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
   }
 
   if (!data && !message) return null;
-  const { einvoice, ewayBill, acknowledgement, canManage, queued, environment, lastAttemptAt } = data || {};
+  const { einvoice, ewayBill, acknowledgement, canManage, queued, environment, lastAttemptAt, readiness } = data || {};
+  const blockedReason = readiness?.blockedReason || '';
   const rows = [
     ['E-Invoice', einvoice?.status || (queued ? 'PENDING' : '—')], ['IRN', einvoice?.irn],
     ['Acknowledgement', einvoice?.ackNo], ['Acknowledged at', timestamp(einvoice?.ackDate)],
@@ -72,7 +73,8 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
     ['Valid until', timestamp(ewayBill?.validTill)], ['Last GSTZen request', timestamp(lastAttemptAt)],
   ];
   return <section className="my-3 rounded border border-line p-3 print:hidden" aria-label="GSTZen registration">
-    <h3 className="font-semibold">GSTZen registration {environment === 'sandbox' && '· TEST DOCUMENT'}</h3>
+    <h3 className="font-semibold">GSTZen registration {environment === 'sandbox' && (einvoice?.irn || ewayBill?.ewbNo)
+      ? '· TEST DOCUMENT' : readiness?.environment === 'sandbox' ? '· Sandbox mode' : ''}</h3>
     <dl className="grid gap-1 text-sm">
       {rows.filter(([, value]) => value).map(([label, value]) => <div key={label} className="flex gap-2">
         <dt className="font-medium">{label}</dt><dd className="break-all">{value}</dd>
@@ -81,10 +83,11 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
     {kind === 'sales' && acknowledgement?.qrCode && <img src={acknowledgement.qrCode} width="155" height="155" alt="Signed e-invoice QR code" />}
     {einvoice?.errorMessage && <p role="status">E-Invoice · {einvoice.errorMessage}</p>}
     {ewayBill?.errorMessage && <p role="status">E-Way Bill · {ewayBill.errorMessage}</p>}
+    {blockedReason && !einvoice?.irn && <p role="status" className="mt-1 text-amber-700">{blockedReason}</p>}
     {message && <p role="alert">{message}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
       {canManage && !einvoice?.irn && (!einvoice?.status || ['PENDING', 'FAILED'].includes(einvoice.status)) &&
-        <button disabled={busy} className="btn btn-outline" type="button" onClick={() => submit('invoice')}>{einvoice?.status === 'FAILED' ? 'Retry E-Invoice' : 'Generate E-Invoice'}</button>}
+        <button disabled={busy || Boolean(blockedReason)} className="btn btn-outline" type="button" onClick={() => submit('invoice')}>{einvoice?.status === 'FAILED' ? 'Retry E-Invoice' : 'Generate E-Invoice'}</button>}
       {canManage && data?.ewayBillNeedsReview &&
         <button disabled={busy} className="btn btn-outline" type="button" onClick={() => setReview(true)}>Review E-Way Bill applicability</button>}
       {canManage && !data?.ewayBillNeedsReview && ewayBill?.required && ['PENDING', 'FAILED'].includes(ewayBill.status) && (!einvoice?.required || einvoice.status === 'GENERATED') &&

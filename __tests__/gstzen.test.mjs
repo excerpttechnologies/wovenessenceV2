@@ -16,13 +16,20 @@ const fixture = (items = [line], mode = 'cgst_sgst') => ({
 });
 
 test('keeps ERP totals, decimal quantities, discount precision, and GST UQC', () => {
-  const invoice = fixture([line, { ...line, hsn: '62052000', uom: 'PC', qty: 2, unitRate: 200, discountPct: 0 }]);
+  const invoice = fixture([
+    line,
+    { ...line, hsn: '62052000', uom: 'PC', qty: 2, unitRate: 200, discountPct: 0 },
+    { ...line, hsn: '62052000', uom: 'Pc(s)', qty: 1, unitRate: 200, discountPct: 0 },
+    { ...line, hsn: '520811', uom: 'Mts', qty: 2, unitRate: 200, discountPct: 0 },
+  ]);
   const payload = buildINV01(invoice, { seller, buyer });
   assert.equal(payload.ItemList[0].Qty, 2.5);
   assert.equal(payload.ItemList[0].Discount, 752.62);
   assert.equal(payload.ItemList[0].CgstAmt, 106.37);
   assert.equal(payload.ItemList[0].SgstAmt, 106.37);
   assert.equal(payload.ItemList[1].Unit, 'PCS');
+  assert.equal(payload.ItemList[2].Unit, 'PCS');
+  assert.equal(payload.ItemList[3].Unit, 'MTR');
   assert.equal(payload.ValDtls.TotInvVal, invoice.netValue);
   assert.equal(payload.ValDtls.RndOffAmt, invoice.roundOff);
 });

@@ -4,7 +4,7 @@ import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { screenDenial, SCREENS, ACTIONS } from '@/lib/screenPermission';
 import { fetchEwayBillPdf } from '@/lib/gstzen/client';
-import { invoiceModels, processGstzenInvoice, statutorySummary } from '@/lib/gstzen/service';
+import { gstzenReadiness, invoiceModels, processGstzenInvoice, statutorySummary } from '@/lib/gstzen/service';
 import { storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
 
 export const runtime = 'nodejs';
@@ -47,6 +47,7 @@ export async function GET(request, { params }) {
     }
   }
   return json({ ...statutorySummary(doc), canManage,
+    readiness: await gstzenReadiness(doc),
     acknowledgement: await storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment),
   });
 }

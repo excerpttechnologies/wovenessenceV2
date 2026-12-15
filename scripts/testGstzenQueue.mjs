@@ -3,10 +3,10 @@ import mongoose from 'mongoose';
 import dbConnect from '@/lib/db';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
-import Customer from '@/models/Customer';
 import GstzenRegistration from '@/models/GstzenRegistration';
+import { Customer } from '@/lib/contacts';
 import { applyStoreTotals } from '@/lib/storeSell';
-import { gstzenQueueFields, invoiceModels, processGstzenInvoice, runGstzenQueue } from '@/lib/gstzen/service';
+import { gstzenQueueFields, gstzenReadiness, invoiceModels, processGstzenInvoice, runGstzenQueue } from '@/lib/gstzen/service';
 
 const uri = new URL(process.env.MONGODB_URI);
 assert.equal(uri.protocol, 'mongodb:');
@@ -27,7 +27,7 @@ try {
     gstin: sellerGstin, addressLine1: 'Demo Road', zipCode: '560001', city: 'Bengaluru', state: 'Karnataka' });
   const destination = await CompanyLocation.create({ name: 'Demo destination', businessId: buyer._id,
     gstin: remoteGstin, addressLine1: 'Demo Road', zipCode: '110001', city: 'Delhi', state: 'Delhi' });
-  const localCustomer = await Customer.create({ contactType2: 'Business', businessName: 'Demo local buyer', gstNo: localGstin,
+  const localCustomer = await Customer.create({ contactKind: 'Customer', contactType2: 'Business', businessName: 'Demo local buyer', gstNo: localGstin,
     billingAddressLine1: 'Demo buyer road', billingZipCode: '560077', billingCity: 'Bengaluru', billingState: 'Karnataka' });
   for (const [gstin, city, pin] of [[sellerGstin, 'Bengaluru', '560001'], [remoteGstin, 'Delhi', '110001']]) {
     await GstzenRegistration.create({ _id: gstin, enabled: true, turnoverCrore: 8, address: 'Demo Road',
@@ -56,6 +56,16 @@ try {
     statements.push({ path: new URL(url).pathname, docNo });
     return realFetch(url, init);
   };
+  const unlistedBuyer = await invoiceModels.sales.create({
+    ...local, ...domestic, ...gstzenQueueFields(), customerGstn: '36AADCG4992P1ZU', salesInvoiceNo: nextNo('X'),
+  });
+  const readiness = await gstzenReadiness(unlistedBuyer.toObject());
+  assert.match(readiness.blockedReason, /Buyer GSTIN.*sandbox test set/);
+  await processGstzenInvoice('sales', unlistedBuyer._id);
+  const blocked = await invoiceModels.sales.findById(unlistedBuyer._id).lean();
+  assert.equal(blocked.einvoice.errorMessage, readiness.blockedReason);
+  assert.equal(blocked.gstzen.lastRequestAt, undefined);
+  assert.equal(statements.length, 0);
   await Promise.all([processGstzenInvoice('sales', sales._id), processGstzenInvoice('sales', sales._id)]);
   const issued = await invoiceModels.sales.findById(sales._id).lean();
   assert.equal(issued.einvoice.status, 'GENERATED', issued.einvoice.errorMessage);
