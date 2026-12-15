@@ -8,7 +8,8 @@ import StoreInvoiceDraft from '@/models/StoreInvoiceDraft';
 import StoreSalesInvoice, { MODULE } from '@/models/StoreSalesInvoice';
 import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import CompanyLocation from '@/models/CompanyLocation';
-import { nextSeriesNumber } from '@/lib/docnumber';
+import DocSetup from '@/models/DocSetup';
+import { nextDocNumber, nextSeriesNumber } from '@/lib/docnumber';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { storeDisplayLines } from '@/lib/storeDocumentView';
@@ -254,10 +255,20 @@ export async function POST(req) {
     createdBy: session.name || session.email || '',
   };
 
-  invoice.invoiceNo = await nextSeriesNumber(StoreSalesInvoice, 'invoiceNo', 'ISSI/', {
-    scope: { businessId: body.business, locationId: body.location, finYear: body.finYear || '' },
-    pad: 4,
+  const hasDocSetup = await DocSetup.exists({
+    documentType: 'Inter Store Sales Invoice',
+    ...(body.business ? { $or: [{ businessId: body.business }, { companyId: body.business }] } : {}),
+    ...(body.finYear ? { finYear: body.finYear } : {}),
+    status: { $ne: false },
   });
+  invoice.invoiceNo = hasDocSetup
+    ? await nextDocNumber(StoreSalesInvoice, 'invoiceNo', 'Inter Store Sales Invoice', {
+      businessId: body.business, locationId: body.location, finYear: body.finYear || '',
+    })
+    : await nextSeriesNumber(StoreSalesInvoice, 'invoiceNo', 'ISSI/', {
+      scope: { businessId: body.business, locationId: body.location, finYear: body.finYear || '' },
+      pad: 4,
+    });
 
   if (posting) {
     if (lines.length !== data.lines.length) return json({ error: 'Some selected DC lines are no longer eligible.' }, 409);

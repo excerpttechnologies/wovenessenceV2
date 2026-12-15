@@ -187,7 +187,7 @@ export const POST = handler(async (req) => {
     async () => withTransaction(async (dbSession) => {
       /* Re-read the barcodes INSIDE the transaction and the lock. The list the
          browser holds was assembled scan by scan and may be seconds old. */
-      const units = await loadUnits(codes, { businessId: business, session: dbSession });
+      const units = await loadUnits(codes, { businessId: business, locationId: fromLocationId, session: dbSession });
 
       /* a code may be any spelling the unit answers to - its own number, its
          composed value, its old barcode */
