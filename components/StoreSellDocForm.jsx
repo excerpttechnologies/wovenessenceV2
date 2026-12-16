@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Icon from './Icon';
 import ProductImage from './ProductImage';
-import StoreChallanImport from './StoreChallanImport';
+import StoreChallanImport, { multiDcCompatibilityError } from './StoreChallanImport';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
 import { applyStoreTotals, computeStoreLine, computeStoreTotals, GST_MODE, num, quotedStoreInvoiceLines, r2 } from '@/lib/storeSell';
@@ -68,7 +68,10 @@ export default function StoreSellDocForm({ kind }) {
     if (kind === 'invoice') setRequestedDc(new URLSearchParams(window.location.search).get('dc') || '');
   }, [kind]);
   const [upstreamDoc, setUpstreamDoc] = useState(null);
+  const [importedDocs, setImportedDocs] = useState([]);
   const [loadingUpstream, setLoadingUpstream] = useState(false);
+  const [showTransport, setShowTransport] = useState(false);
+  const [transport, setTransport] = useState({});
 
   useEffect(() => {
     if (kind !== 'challan') return;
@@ -216,44 +219,112 @@ export default function StoreSellDocForm({ kind }) {
       : upstreamAll
   ), [kind, header.toLocationId, upstreamAll]);
 
-  const pickUpstream = useCallback(async (id) => {
+  const pickUpstream = useCallback(async (input) => {
     const request = ++importRequest.current;
     postingKey.current = kind === 'invoice' ? crypto.randomUUID() : null;
+
+    if (kind === 'invoice') {
+      const ids = [...new Set((Array.isArray(input) ? input : input ? [input] : []).map((x) => String(x || '').trim()).filter(Boolean))];
+      if (!ids.length) {
+        setUpstreamId('');
+        setUpstreamDoc(null);
+        setImportedDocs([]);
+        setLines([]);
+        return;
+      }
+
+      try {
+        const loaded = await Promise.all(ids.map(async (dcId) => {
+          const r = await fetch('/api/is-delivery-challan/' + dcId + '?invoicePreview=1', { cache: 'no-store' });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok || !d.doc) throw new Error(d.error || 'Could not load Delivery Challan.');
+          return d.doc;
+        }));
+        if (request !== importRequest.current) return;
+
+        const compatErr = multiDcCompatibilityError(loaded);
+        if (compatErr) {
+          setFlash({ type: 'err', msg: compatErr });
+          return;
+        }
+
+        const first = loaded[0];
+        setImportedDocs(loaded);
+        setUpstreamDoc(first);
+        setUpstreamId(String(first._id));
+        setHeader((h) => ({ ...h, toLocationId: String(first.toLocationId) }));
+
+        const rows = loaded.flatMap((doc) =>
+          (doc.items || [])
+            .map((l) => {
+              const remaining = r2(num(l.qty) - num(l.billedQty));
+              return {
+                ...l,
+                challanId: String(doc._id),
+                dcNo: doc.dcNo || '',
+                lineId: String(l.lineId || l.challanLineId || ''),
+                qty: remaining,
+                maxQty: remaining,
+              };
+            })
+            .filter((l) => l.maxQty > 0)
+        );
+
+        if (loaded.length === 1 && first.draft) {
+          const draft = first.draft;
+          setHeader((h) => ({ ...h, invoiceDate: String(draft.invoiceDate).slice(0, 10), remarks: draft.remarks || '' }));
+          setLines(rows.map((l) => ({ ...l, qty: Math.min(l.maxQty, draft.lines.find((saved) => saved.lineId === l.lineId)?.qty || 0) })));
+        } else {
+          setLines(rows);
+        }
+        setFlash(null);
+      } catch (err) {
+        if (request === importRequest.current) {
+          setFlash({ type: 'err', msg: err?.message || 'Could not load selected Delivery Challans.' });
+        }
+      }
+      return;
+    }
+
+    const id = String(input || '');
     setUpstreamId(id);
     setUpstreamDoc(null);
+    setImportedDocs([]);
     setLines([]);
     if (!id) return;
 
-    const url = (kind === 'invoice' ? '/api/is-delivery-challan/' : '/api/is-sales-invoice/') + id + (kind === 'invoice' ? '?invoicePreview=1' : '');
+    const url = '/api/is-sales-invoice/' + id;
     try {
       const r = await fetch(url, { cache: 'no-store' });
       const d = await r.json();
       if (request !== importRequest.current) return;
       if (!r.ok || !d.doc) { setFlash({ type: 'err', msg: d.error || 'Could not load that document.' }); return; }
       setUpstreamDoc(d.doc);
-      if (kind === 'invoice') setHeader(h => ({ ...h, toLocationId: String(d.doc.toLocationId) }));
 
       const rows = (d.doc.items || []).map((l) => {
-        const remaining = kind === 'invoice'
-          ? r2(num(l.qty) - num(l.billedQty))
-          : r2(num(l.qty) - num(l.returnedQty) - num(l.debitedQty));
+        const remaining = r2(num(l.qty) - num(l.returnedQty) - num(l.debitedQty));
         return {
           ...l,
           lineId: String(l.lineId || l.challanLineId || ''),
-          qty: kind === 'invoice' ? remaining : 0,
+          qty: 0,
           maxQty: remaining,
         };
       }).filter((l) => l.maxQty > 0);
-
-      if (kind === 'invoice' && d.doc.draft) {
-        const draft = d.doc.draft;
-        setHeader(h => ({ ...h, invoiceDate: String(draft.invoiceDate).slice(0,10), remarks: draft.remarks }));
-        setLines(rows.map(l => ({ ...l, qty: Math.min(l.maxQty, draft.lines.find(saved => saved.lineId === l.lineId)?.qty || 0) })));
-      } else setLines(rows);
+      setLines(rows);
     } catch {
       setFlash({ type: 'err', msg: 'Could not reach the server.' });
     }
   }, [kind]);
+
+  const removeImportedDc = useCallback((dcId) => {
+    const key = String(dcId);
+    postingKey.current = crypto.randomUUID();
+    const next = importedDocs.filter((doc) => String(doc._id) !== key);
+    setImportedDocs(next);
+    setUpstreamDoc(next[0] || null);
+    setUpstreamId(next[0] ? String(next[0]._id) : '');
+    setLines((prev) => prev.filter((l) => String(l.challanId) !== key));
+  }, [importedDocs]);
 
   useEffect(() => {
     if (kind === 'invoice') {
@@ -329,6 +400,7 @@ export default function StoreSellDocForm({ kind }) {
     setHeader((h) => ({ ...h, toLocationId: next }));
     setUpstreamId('');
     setUpstreamDoc(null);
+    setImportedDocs([]);
     setLines([]);
   };
 
@@ -385,10 +457,10 @@ export default function StoreSellDocForm({ kind }) {
     return a === b ? GST_MODE.CGST_SGST : GST_MODE.IGST;
   }, [kind, upstreamDoc, sourceStore, destStore]);
 
-  const usesInvoiceRates = kind === 'invoice' && Boolean(upstreamDoc?.usesInvoiceRates);
+  const usesInvoiceRates = kind === 'invoice' && importedDocs.some((d) => Boolean(d.usesInvoiceRates));
   const invoiceQuotes = useMemo(() => usesInvoiceRates ? lines.map(quotedStoreInvoiceLines) : null, [usesInvoiceRates, lines]);
   const unpriced = invoiceQuotes?.find(quote => !quote.complete);
-  const pricingProblem = kind === 'invoice' && (upstreamDoc?.invoicePricingError ||
+  const pricingProblem = kind === 'invoice' && (importedDocs.find((d) => d.invoicePricingError)?.invoicePricingError || upstreamDoc?.invoicePricingError ||
     (unpriced && (unpriced.error || 'Reduce the selected quantity to the available source stock.')));
   const pricedLines = invoiceQuotes ? invoiceQuotes.flatMap(quote => quote.items) : lines;
   const quotedTotals = (items, roundInvoice) => {
@@ -463,7 +535,7 @@ export default function StoreSellDocForm({ kind }) {
         };
       } else if (kind === 'invoice') {
         if (!header.toLocationId) { setFlash({ type: 'err', msg: 'Select the Buying Store.' }); setBusy(false); return; }
-        if (!upstreamId) { setFlash({ type: 'err', msg: 'Select the Delivery Challan to invoice.' }); setBusy(false); return; }
+        if (!importedDocs.length) { setFlash({ type: 'err', msg: 'Select at least one Delivery Challan to invoice.' }); setBusy(false); return; }
 
         /* PARTIAL INVOICING. Each line defaults to what is still unbilled, and
            the operator may lower it. Only lines with a quantity are sent; the
@@ -471,7 +543,7 @@ export default function StoreSellDocForm({ kind }) {
            a reduced line here cannot become an over-bill there. */
         const picked = lines
           .filter((l) => num(l.qty) > 0)
-          .map((l) => ({ challanId: upstreamId, lineId: l.lineId, qty: num(l.qty) }));
+          .map((l) => ({ challanId: l.challanId || upstreamId, lineId: l.lineId, qty: num(l.qty) }));
 
         if (!picked.length) {
           setFlash({ type: 'err', msg: 'Enter a quantity on at least one line.' });
@@ -479,6 +551,7 @@ export default function StoreSellDocForm({ kind }) {
           return;
         }
 
+        const transportEntered = Object.values(transport || {}).some((v) => String(v || '').trim());
         url = '/api/is-sales-invoice';
         payload = {
           business: scope.business,
@@ -487,10 +560,11 @@ export default function StoreSellDocForm({ kind }) {
           data: {
             toLocationId: header.toLocationId,
             postingKey: postingKey.current, intent: draft === true ? 'draft' : 'post',
-            deliveryChallanIds: [upstreamId],
+            deliveryChallanIds: importedDocs.map((doc) => String(doc._id)),
             invoiceDate: header.invoiceDate,
             remarks: header.remarks,
             lines: picked,
+            ...(transportEntered ? { transport } : {}),
           },
         };
       } else {
@@ -706,8 +780,30 @@ export default function StoreSellDocForm({ kind }) {
                 <span className="f-req">*</span>
               </label>
               {kind === 'invoice' ? (
-                <StoreChallanImport rows={upstream} disabled={loadingUpstream || busy}
-                  importedNumber={upstreamDoc?.dcNo} onImport={pickUpstream} />
+                <div className="space-y-2">
+                  <StoreChallanImport rows={upstream} disabled={loadingUpstream || busy}
+                    importedIds={importedDocs.map((d) => String(d._id))}
+                    importedNumber={importedDocs.length ? importedDocs.map((d) => d.dcNo).filter(Boolean).join(', ') : ''}
+                    onImport={pickUpstream} />
+                  {importedDocs.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[12px]">
+                      <span className="font-semibold text-inkmuted">Delivery Challan References:</span>
+                      {importedDocs.map((doc) => (
+                        <span key={doc._id} className="inline-flex items-center gap-1 rounded border border-line bg-slate-50 px-2 py-0.5 font-medium">
+                          {doc.dcNo}
+                          <button
+                            type="button"
+                            className="ml-0.5 text-inkmuted hover:text-danger"
+                            aria-label={'Remove ' + doc.dcNo}
+                            onClick={() => removeImportedDc(doc._id)}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ) : (
               <select
                 className="f-input"
@@ -736,10 +832,68 @@ export default function StoreSellDocForm({ kind }) {
 
             {upstreamDoc && (
               <div className="text-[13px] text-inkmuted">
-                <div><b>Date</b> : {fmtDate(upstreamDoc.dcDate || upstreamDoc.invoiceDate)}</div>
+                <div><b>Date</b> : {importedDocs.length > 1 ? importedDocs.map((d) => fmtDate(d.dcDate)).join(', ') : fmtDate(upstreamDoc.dcDate || upstreamDoc.invoiceDate)}</div>
                 <div><b>Financial Year</b> : {upstreamDoc.finYear || '-'}</div>
                 <div><b>GST</b> : {upstreamDoc.gstMode === 'igst' ? 'IGST' : 'CGST + SGST'}</div>
                 {pricingProblem && <div role="alert" className="text-danger">{pricingProblem}</div>}
+              </div>
+            )}
+          </div>
+        )}
+
+        {kind === 'invoice' && (
+          <div className="rounded border border-line/70 px-3 py-2">
+            <button
+              type="button"
+              className="text-[13px] font-medium text-ink hover:underline"
+              onClick={() => setShowTransport((v) => !v)}
+            >
+              {showTransport ? '▾ Hide Transport / E-Way Bill Details (Optional)' : '▸ Add Transport / E-Way Bill Details (Optional)'}
+            </button>
+            {showTransport && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 md:grid-cols-4">
+                <div>
+                  <label className="f-label">Transport Mode</label>
+                  <select className="f-input" value={transport.mode || ''} onChange={(e) => setTransport((t) => ({ ...t, mode: e.target.value }))}>
+                    <option value="">Select</option>
+                    <option value="1">Road</option>
+                    <option value="2">Rail</option>
+                    <option value="3">Air</option>
+                    <option value="4">Ship</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="f-label">Distance (km)</label>
+                  <input type="number" className="f-input" value={transport.distance || ''} onChange={(e) => setTransport((t) => ({ ...t, distance: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="f-label">Vehicle Number</label>
+                  <input className="f-input" value={transport.vehicleNo || ''} onChange={(e) => setTransport((t) => ({ ...t, vehicleNo: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="f-label">Vehicle Type</label>
+                  <select className="f-input" value={transport.vehicleType || ''} onChange={(e) => setTransport((t) => ({ ...t, vehicleType: e.target.value }))}>
+                    <option value="">Select</option>
+                    <option value="R">Regular</option>
+                    <option value="O">Over-dimensional</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="f-label">Transporter ID</label>
+                  <input className="f-input" value={transport.transporterId || ''} onChange={(e) => setTransport((t) => ({ ...t, transporterId: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="f-label">Transporter Name</label>
+                  <input className="f-input" value={transport.transporterName || ''} onChange={(e) => setTransport((t) => ({ ...t, transporterName: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="f-label">Transport Doc No</label>
+                  <input className="f-input" value={transport.documentNo || ''} onChange={(e) => setTransport((t) => ({ ...t, documentNo: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="f-label">Transport Doc Date</label>
+                  <input type="date" className="f-input" value={transport.documentDate || ''} onChange={(e) => setTransport((t) => ({ ...t, documentDate: e.target.value }))} />
+                </div>
               </div>
             )}
           </div>
@@ -806,9 +960,12 @@ export default function StoreSellDocForm({ kind }) {
                 const c = quoted ? { beforeTax: quoted.taxableValue, igst: quoted.igstTotal, cgst: quoted.cgstTotal,
                   sgst: quoted.sgstTotal, netAmount: r2(quoted.netValue - quoted.roundOff) }
                   : kind === 'invoice' ? totals.items[i] : computeStoreLine(l, { mode });
-                const showLineMoney = (amount) => (quote && !quote.complete) || upstreamDoc?.invoicePricingError ? '—' : money(amount);
+                const lineDocError = kind === 'invoice' && l.challanId
+                  ? importedDocs.find((d) => String(d._id) === String(l.challanId))?.invoicePricingError
+                  : upstreamDoc?.invoicePricingError;
+                const showLineMoney = (amount) => (quote && !quote.complete) || lineDocError || upstreamDoc?.invoicePricingError ? '—' : money(amount);
                 return (
-                  <tr key={l.lineId || l.barcodeNo || i}>
+                  <tr key={(l.challanId ? l.challanId + '-' : '') + (l.lineId || l.barcodeNo || i)}>
                     <td className="text-center">{i + 1}</td>
                     {kind === 'challan' && (
                       <td>
@@ -899,7 +1056,7 @@ export default function StoreSellDocForm({ kind }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-3 border-t border-line pt-3">
-          {kind === 'invoice' && upstreamDoc?.postingStage === 'invoice' && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => save(true)}>Save draft</button>}
+          {kind === 'invoice' && importedDocs.length === 1 && upstreamDoc?.postingStage === 'invoice' && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => save(true)}>Save draft</button>}
           <button type="button" className="btn btn-primary" disabled={busy || !scope.business || Boolean(pricingProblem)} onClick={() => save(false)}>
             {busy ? <span className="spin" /> : <Icon name="save" size={14} />} {kind === 'invoice' ? 'Post Sales Invoice' : 'Save'}
           </button>

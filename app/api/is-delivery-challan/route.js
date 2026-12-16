@@ -43,9 +43,18 @@ export async function GET(req) {
       if (query.get('finYear')) filter.finYear = query.get('finYear');
       const rows = await StoreDeliveryChallan.find(filter).sort({ dcDate: -1, _id: -1 }).lean();
       const source = await CompanyLocation.findById(scope.locationId).select('name').lean();
+      const destIds = [...new Set(rows.map((r) => r.toLocationId).filter(Boolean).map(String))];
+      const destLocs = destIds.length
+        ? await CompanyLocation.find({ _id: { $in: destIds } }).select('businessId').lean()
+        : [];
+      const destBizByLoc = new Map(destLocs.map((d) => [String(d._id), String(d.businessId || '')]));
       return json({ rows: rows
         .filter(row => (row.items || []).some(line => line.qty > (line.billedQty || 0)))
-        .map(row => ({ ...row, sourceLocationName: source?.name || '' })) });
+        .map(row => ({
+          ...row,
+          sourceLocationName: source?.name || '',
+          toBusinessId: row.toBusinessId ? String(row.toBusinessId) : (destBizByLoc.get(String(row.toLocationId || '')) || ''),
+        })) });
     }
     return json(await destinationStores(scope.businessId, { excludeLocationId: scope.locationId }));
   }

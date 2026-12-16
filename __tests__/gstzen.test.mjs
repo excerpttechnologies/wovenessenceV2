@@ -200,3 +200,36 @@ test('blocks a production label and marks uncertain network outcomes for reconci
   await assert.rejects(gstzenRequest('invoice', { sellerGstin: seller.gstin }), { kind: 'RECONCILIATION_REQUIRED' });
   assert.equal(fetch.mock.callCount(), 1);
 });
+
+test('consolidates matching barcode lines in buildINV01 when consolidate is true without altering totals', () => {
+  const qtys = [11.4, 11.2, 10.9, 11.5, 11.1, 11.6, 11.3, 11.0, 11.2, 11.4, 11.1, 11.3, 11.5, 11.2, 11.0, 11.4, 11.3, 11.1, 11.2, 11.4];
+  const baseLine = { itemCode: '10.CTNSLK-SL', itemName: '10.CTNSLK-SL', hsn: '500790', uom: 'MTR', unitRate: 349, gstPct: 5 };
+  const rawItems = qtys.map((qty, idx) => ({ ...baseLine, barcodeNo: `12A${1000 + idx}`, qty }));
+  const totals = applyStoreTotals(rawItems, { mode: 'cgst_sgst', roundInvoice: true });
+  const inv = {
+    invoiceNo: 'TFW/26/0209',
+    invoiceDate: new Date('2026-12-16'),
+    gstMode: 'cgst_sgst',
+    ...totals,
+    ...salesInvoiceRounding({ ...totals, invoiceNo: 'TFW/26/0209', gstMode: 'cgst_sgst' }, { allocateLineRoundOff: true })?.fields,
+  };
+  const consolidated = buildINV01(inv, { seller, buyer, consolidate: true });
+  assert.equal(consolidated.ItemList.length, 1);
+  assert.equal(consolidated.ItemList[0].Qty, 225.1);
+  assert.equal(consolidated.ItemList[0].UnitPrice, 349);
+  assert.equal(consolidated.ItemList[0].AssAmt, inv.taxableValue);
+  assert.equal(consolidated.ValDtls.CgstVal, inv.cgstTotal);
+  assert.equal(consolidated.ValDtls.SgstVal, inv.sgstTotal);
+  assert.equal(consolidated.ValDtls.TotInvVal, inv.netValue);
+  // Distinct rates or HSN remain split cleanly
+  const mixedRaw = [rawItems[0], { ...rawItems[1], unitRate: 399 }];
+  const mixedTotals = applyStoreTotals(mixedRaw, { mode: 'cgst_sgst', roundInvoice: true });
+  const mixed = {
+    invoiceNo: 'TFW/26/0210',
+    invoiceDate: new Date('2026-12-16'),
+    gstMode: 'cgst_sgst',
+    ...mixedTotals,
+    ...salesInvoiceRounding({ ...mixedTotals, invoiceNo: 'TFW/26/0210', gstMode: 'cgst_sgst' }, { allocateLineRoundOff: true })?.fields,
+  };
+  assert.equal(buildINV01(mixed, { seller, buyer, consolidate: true }).ItemList.length, 2);
+});

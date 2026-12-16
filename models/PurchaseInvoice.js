@@ -96,6 +96,8 @@ const PurchaseInvoiceSchema = new mongoose.Schema(
     toLocationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation', default: null },
     deliveryChallanId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeDeliveryChallan', default: null, index: true },
     deliveryChallanNo: { type: String, default: '' },
+    deliveryChallanIds: { type: [mongoose.Schema.Types.ObjectId], default: [], index: true },
+    deliveryChallanNos: { type: [String], default: [] },
     salesInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesInvoice', default: null, index: true },
     salesInvoiceNo: { type: String, default: '' },
     gstMode: { type: String, default: 'cgst_sgst' },
@@ -110,7 +112,7 @@ const PurchaseInvoiceSchema = new mongoose.Schema(
 );
 
 PurchaseInvoiceSchema.index(
-  { sourceType: 1, salesInvoiceId: 1, deliveryChallanId: 1 },
+  { sourceType: 1, salesInvoiceId: 1 },
   {
     unique: true,
     partialFilterExpression: {

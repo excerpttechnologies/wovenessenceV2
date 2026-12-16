@@ -49,6 +49,8 @@ export async function POST(req, { params }) {
     return json({
       ok: true,
       alreadyAccepted: Boolean(result.alreadyAccepted),
+      awaitingAllChallans: Boolean(result.awaitingAllChallans),
+      pendingSiblingDcs: result.pendingSiblingDcs || [],
       challan: {
         _id: String(result.challan._id),
         dcNo: result.challan.dcNo,

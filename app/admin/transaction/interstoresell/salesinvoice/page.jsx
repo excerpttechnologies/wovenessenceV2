@@ -1,7 +1,7 @@
 'use client';
 import ListView from '@/components/ListView';
 import StoreTradeDocument from '@/components/StoreTradeDocument';
-import { invoiceStatusColumns } from '@/components/GstzenInvoiceStatus';
+import InterStoreStatutoryActions from '@/components/InterStoreStatutoryActions';
 
 /* Inter Store Sell > Sales Invoice - list.
 
@@ -33,7 +33,16 @@ const CONFIG = {
     { k: 'endDate', label: 'End Date', type: 'date' },
   ],
   columns: [
-    ...invoiceStatusColumns,
+    {
+      k: 'statutory',
+      t: 'Statutory Docs',
+      value: (r) => {
+        const einv = r.statutory?.einvoice?.irn || r.statutory?.einvoice?.status || 'PENDING';
+        const ewb = r.statutory?.ewayBill?.ewbNo || r.statutory?.ewayBill?.status || 'PENDING';
+        return `E-Inv: ${einv} | EWB: ${ewb}`;
+      },
+      render: (r) => <InterStoreStatutoryActions id={r._id} initialSummary={r.statutory} compact />,
+    },
     { k: 'invoiceNo', t: 'Invoice No' },
     { k: 'invoiceDate', t: 'Invoice Date', f: 'date' },
     { k: 'locationId', t: 'From Store', f: 'ref' },

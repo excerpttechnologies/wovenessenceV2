@@ -6,6 +6,7 @@ import { SCREENS, ACTIONS } from '../lib/screenPermission.js';
 import { actionsForResource } from '../app/admin/staff-management/roles-permissions/fields.js';
 import { effectiveGstinOf } from '../lib/storeLocations.js';
 import { deriveReceivingStatus, deriveInvoiceStatus } from '../lib/interStoreWorkflow.js';
+import { multiDcCompatibilityError } from '../lib/storeSell.js';
 
 function findInterStoreChildren(mode) {
   const visible = filterNavItems(NAV, {
@@ -67,4 +68,14 @@ test('deriveReceivingStatus and deriveInvoiceStatus keep statuses separated clea
   assert.equal(deriveInvoiceStatus({ status: 'pending_invoice', items: [{ qty: 2, billedQty: 0 }] }, []), 'awaiting_sales_invoice');
   assert.equal(deriveInvoiceStatus({ status: 'invoiced', items: [{ qty: 2, billedQty: 2 }] }, [{ _id: '1' }]), 'invoiced');
   assert.equal(deriveInvoiceStatus({ dcType: 'return', status: 'dispatched' }, []), 'return_challan');
+});
+
+test('multiDcCompatibilityError validates matching seller, buyer, GSTIN, GST mode, FY, and stage', () => {
+  const dcA = { businessId: 'b1', locationId: 'l1', toLocationId: 'l2', toBusinessId: 'b2', customerGstn: '29AAA', gstMode: 'cgst_sgst', finYear: '2026-2027', postingStage: 'invoice' };
+  const dcB = { ...dcA, customerGstn: '29aaa' };
+  assert.equal(multiDcCompatibilityError([dcA, dcB]), '');
+  assert.match(multiDcCompatibilityError([dcA, { ...dcB, toLocationId: 'l3' }]), /destination store/);
+  assert.match(multiDcCompatibilityError([dcA, { ...dcB, gstMode: 'igst' }]), /GST \/ place-of-supply/);
+  assert.match(multiDcCompatibilityError([dcA, { ...dcB, finYear: '2025-2026' }]), /financial year/);
+  assert.match(multiDcCompatibilityError([dcA, { ...dcB, postingStage: 'challan' }]), /legacy received/);
 });

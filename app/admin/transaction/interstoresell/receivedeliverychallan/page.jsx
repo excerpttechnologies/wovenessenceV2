@@ -106,9 +106,11 @@ export default function DeliveryChallanReceivedPage() {
       if (!res.ok) throw new Error(data.error || 'Could not accept Delivery Challan.');
       const msg = data.purchaseInvoice?.purchaseInvoiceNo
         ? `Accepted ${acceptTarget.dcNo}. Purchase Invoice ${data.purchaseInvoice.purchaseInvoiceNo} created.`
-        : data.purchaseReturn?.returnNo
-          ? `Accepted return ${acceptTarget.dcNo}. Return ${data.purchaseReturn.returnNo} linked.`
-          : `Accepted ${acceptTarget.dcNo}.`;
+        : data.awaitingAllChallans && data.pendingSiblingDcs?.length
+          ? `Accepted ${acceptTarget.dcNo}. Consolidated Purchase Invoice will finalize once ${data.pendingSiblingDcs.join(', ')} are accepted.`
+          : data.purchaseReturn?.returnNo
+            ? `Accepted return ${acceptTarget.dcNo}. Return ${data.purchaseReturn.returnNo} linked.`
+            : `Accepted ${acceptTarget.dcNo}.`;
       showToast('ok', msg);
       setAcceptTarget(null);
       setViewRow(null);

@@ -68,7 +68,7 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
     status: { type: String, default: INVOICE_STATUS.CONFIRMED, index: true },
     receivingStatus: {
       type: String,
-      enum: ['pending', 'accepted', 'rejected'],
+      enum: ['pending', 'partially_accepted', 'accepted', 'rejected'],
       default: 'pending',
       index: true,
     },

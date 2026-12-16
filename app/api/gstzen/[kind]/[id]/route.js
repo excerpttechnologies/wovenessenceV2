@@ -103,7 +103,8 @@ export async function GET(request, { params }) {
     try {
       const pdf = await fetchEwayBillPdf(doc.ewayBill.pdfUrl, doc.gstzen.sellerGstin, doc.gstzen.environment);
       const number = String(doc.ewayBill.ewbNo).replace(/\D/g, '');
-      return new Response(pdf, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline; filename="ewb-' + number + '.pdf"', 'Cache-Control': 'private, no-store' } });
+      const disposition = new URL(request.url).searchParams.get('download') === '1' ? 'attachment' : 'inline';
+      return new Response(pdf, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `${disposition}; filename="ewb-${number}.pdf"`, 'Cache-Control': 'private, no-store' } });
     } catch {
       return json({ error: 'Unable to retrieve the E-Way Bill PDF from GSTZen.' }, 502);
     }
@@ -112,6 +113,7 @@ export async function GET(request, { params }) {
   const requiresStoreReconciliation = canManage && kind === 'interstore' && doc.einvoice?.status === 'FAILED'
     && /saved CGST .* and SGST .* differ/i.test(doc.einvoice.errorMessage || '') && interstoreHasDownstreamRecords(doc);
   return json({ ...statutorySummary(doc), canManage,
+    ...(doc.gstzen?.transport ? { transport: doc.gstzen.transport } : {}),
     ...(correction ? { gstRounding: { ...correction.preview, updatedAt: doc.updatedAt.toISOString() } } : {}),
     ...(requiresStoreReconciliation ? { gstRoundingBlockedReason: 'Reconcile the receiving or adjustment records before correcting GST on this invoice.' } : {}),
     readiness: await gstzenReadiness(doc),

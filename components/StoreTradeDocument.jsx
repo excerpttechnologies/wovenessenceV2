@@ -9,6 +9,7 @@ import { amountInWords } from '@/lib/amountWords';
 import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { GST_MODE } from '@/lib/storeSell';
 import GstzenInvoiceStatus from './GstzenInvoiceStatus';
+import InterStoreStatutoryActions from './InterStoreStatutoryActions';
 import styles from './StoreTradeDocument.module.css';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
@@ -40,7 +41,7 @@ function Party({ business, location, billingAddress, gstin }) {
   </>;
 }
 
-function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }) {
+export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }) {
   const { rows, taxRows, showIgst, showLocal, gross, discount } = model;
   const amountColumns = [...(showLocal ? ['CGST', 'SGST'] : []), ...(showIgst ? ['IGST'] : [])];
   return <article className={styles.sheet}>
@@ -219,6 +220,13 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       <span className="flex-1" />
       {model && <button type="button" className="btn btn-outline" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide Barcode Details' : 'View Barcode Details'}</button>}
+      {!challan && !sales && !printPreview && data && (
+        <InterStoreStatutoryActions
+          id={id}
+          initialSummary={data.statutory}
+          onChange={() => setRevision(value => value + 1)}
+        />
+      )}
       {data && <button type="button" className="btn btn-primary" disabled={!challan && Boolean(data.dispatchHold)} onClick={print}>Print</button>}
       {onClose
         ? <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
@@ -227,7 +235,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
     <div className={printPreview ? 'overflow-x-auto' : 'card-body'}>
       {data ? screenSheet : <p role={problem ? 'alert' : 'status'}>{problem || 'Loading document…'}</p>}
       {data && (data.dispatchHold || problem) && <p role="alert" className="mt-2 font-semibold">{data.dispatchHold || problem}</p>}
-      {!challan && !printPreview && data && <GstzenInvoiceStatus kind={sales ? 'sales' : 'interstore'} id={id} onChange={() => setRevision(value => value + 1)} />}
+      {!challan && sales && !printPreview && data && <GstzenInvoiceStatus kind="sales" id={id} onChange={() => setRevision(value => value + 1)} />}
       {challan && !printPreview && data?.doc && (
         <div className="mt-4 space-y-3">
           {(data.doc.dcType === 'return' || data.doc.receivingStatus === 'accepted' || data.doc.receivingStatus === 'rejected' || data.doc.linkedPurchaseInvoice || data.doc.sourcePurchaseInvoice) && (

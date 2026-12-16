@@ -20,8 +20,8 @@ import { postStoreSharingJournal, priceStoreStock, sharedStoreInvoiceLine, store
 import { businessOfLocation } from '@/lib/storeLocations';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
-import { gstzenQueueFields, makeInvoiceReady, statutorySummary } from '@/lib/gstzen/service';
-import { startGstzenAfterPosting } from '@/lib/autoEinvoice';
+import { transportDetails } from '@/lib/gstzen/invoiceMapper';
+import { gstzenQueueFields, isGstzenEnabled, makeInvoiceReady, processGstzenInvoice, statutorySummary } from '@/lib/gstzen/service';
 
 /* /api/is-sales-invoice - list + raise.
 
@@ -82,12 +82,26 @@ export async function POST(req) {
 
   const data = body.data || {};
   if ((data.intent && !['draft','post'].includes(data.intent)) || data.status) return json({ error: 'Invalid invoice action.' }, 422);
-  const challanIds = (Array.isArray(data.deliveryChallanIds) ? data.deliveryChallanIds : []).filter(isValidObjectId);
+  const challanIds = [...new Set((Array.isArray(data.deliveryChallanIds) ? data.deliveryChallanIds : []).filter(isValidObjectId).map(String))];
 
   if (!isValidObjectId(body.business)) return json({ error: 'Select a business in the top bar first.' }, 422);
   if (!isValidObjectId(body.location)) return json({ error: 'Select the selling store.' }, 422);
   if (!challanIds.length) return json({ error: 'Select at least one Delivery Challan to invoice.' }, 422);
   if (!data.invoiceDate || !Number.isFinite(new Date(data.invoiceDate).valueOf())) return json({ error: 'Invoice Date is required.' }, 422);
+
+  let validatedTransport = null;
+  if (data.transport && typeof data.transport === 'object' && Object.values(data.transport).some((v) => String(v ?? '').trim() !== '')) {
+    try {
+      const cleanTransport = Object.fromEntries(
+        ['mode', 'distance', 'transporterId', 'transporterName', 'vehicleNo', 'vehicleType', 'documentNo', 'documentDate']
+          .map((key) => [key, String(data.transport[key] ?? '').trim().slice(0, 100)])
+      );
+      transportDetails(cleanTransport);
+      validatedTransport = cleanTransport;
+    } catch (err) {
+      return json({ error: err.message || 'Check transport details for E-Way Bill.' }, 422);
+    }
+  }
 
   /* the selling store must belong to the business named in the top bar */
   const sellerBranch = await businessOfLocation(body.location);
@@ -123,9 +137,22 @@ export async function POST(req) {
   }
 
   const posting = challans[0].postingStage === 'invoice';
+  const baseMode = challans[0].gstMode || GST_MODE.CGST_SGST;
+  const baseFinYear = String(challans[0].finYear || '');
+  const baseGstin = String(challans[0].customerGstn || '').trim().toUpperCase();
+
+  if (challans.some((c) => c.dcType === 'return')) {
+    return json({ error: 'Return Delivery Challans cannot be converted into a Sales Invoice.' }, 422);
+  }
   if (challans.some(c => String(c.toLocationId) !== String(challans[0].toLocationId)
-    || (c.postingStage === 'invoice') !== posting || c.status === DC_STATUS.CANCELLED
-    || (!posting && !c.receivedAt))) return json({ error: 'Select eligible challans for one destination.' }, 422);
+    || (c.postingStage === 'invoice') !== posting
+    || c.status === DC_STATUS.CANCELLED
+    || (c.gstMode || GST_MODE.CGST_SGST) !== baseMode
+    || (baseFinYear && c.finYear && String(c.finYear) !== baseFinYear)
+    || (baseGstin && c.customerGstn && String(c.customerGstn).trim().toUpperCase() !== baseGstin)
+    || (!posting && !c.receivedAt))) {
+    return json({ error: 'Selected challans must belong to the same destination store, GST mode, financial year, and dispatch stage.' }, 422);
+  }
   if (posting && (typeof data.postingKey !== 'string' || !/^[a-zA-Z0-9-]{16,80}$/.test(data.postingKey))) {
     return json({ error: 'Re-import the challan before posting.' }, 422);
   }
@@ -332,20 +359,34 @@ export async function POST(req) {
             invoice: posted, reference: posted.invoiceNo, date: posted.invoiceDate, user: session, session: dbSession,
           });
         }
-        await StoreSalesInvoice.create([{ ...posted, ...gstzenQueueFields() }], { session: dbSession });
-        await StoreInvoiceDraft.deleteOne({ _id: draftId }, { session: dbSession });
+        const queueFields = gstzenQueueFields();
+        if (validatedTransport && queueFields.gstzen) {
+          queueFields.gstzen.transport = validatedTransport;
+        }
+        await StoreSalesInvoice.create([{ ...posted, ...queueFields }], { session: dbSession });
+        await StoreInvoiceDraft.deleteMany({ _id: { $in: challans.map((c) => String(session.id) + '/' + String(c._id)) } }, { session: dbSession });
       });
     } catch (err) {
       const existing = await StoreSalesInvoice.findOne(keyScope).lean();
       if (existing) return retryResponse(existing);
       return json({ error: err.message || 'Invoice posting failed.' }, 409);
     }
-    startGstzenAfterPosting('interstore', invoice._id);
+    if (isGstzenEnabled()) {
+      try {
+        await processGstzenInvoice('interstore', invoice._id);
+      } catch {
+        // Error/RETRY status is recorded by processGstzenInvoice; never roll back the posted Sales Invoice.
+      }
+    }
     return json({ ok: true, id: String(invoice._id), invoiceNo: invoice.invoiceNo });
   }
 
   const correction = salesInvoiceRounding(invoice, { allocateLineRoundOff: true });
-  const created = await StoreSalesInvoice.create({ ...invoice, ...correction?.fields, ...gstzenQueueFields({ ready: false }) });
+  const legacyQueueFields = gstzenQueueFields({ ready: false });
+  if (validatedTransport && legacyQueueFields.gstzen) {
+    legacyQueueFields.gstzen.transport = validatedTransport;
+  }
+  const created = await StoreSalesInvoice.create({ ...invoice, ...correction?.fields, ...legacyQueueFields });
 
   /* Claim each challan line. A compare-and-set on the billedQty we read: if it
      moved, this invoice was built on stale numbers and must not stand. */
@@ -403,6 +444,12 @@ export async function POST(req) {
   }
 
   await makeInvoiceReady(StoreSalesInvoice, created);
-  startGstzenAfterPosting('interstore', created._id);
+  if (isGstzenEnabled()) {
+    try {
+      await processGstzenInvoice('interstore', created._id);
+    } catch {
+      // Status persisted on the invoice for safe retry without duplicating invoice/stock.
+    }
+  }
   return json({ ok: true, id: String(created._id), invoiceNo: created.invoiceNo });
 }
