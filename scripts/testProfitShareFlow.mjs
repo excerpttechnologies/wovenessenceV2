@@ -152,7 +152,7 @@ async function main() {
       qtyNum: 1,
       purRate: '1000',
       finalNet: '930',
-      retailPrice: '1800',
+      retailPrice: '',
       offerPrice: '',
       gst: '5',
       status: 'IN_STOCK',

@@ -141,11 +141,20 @@ describe('Barcode pricing extraction & GST resolution', () => {
     assert.equal(out.offerPrice, 1620);
   });
 
-  it('returns null when netCost or offerPrice is missing (never silently falls back to retailPrice)', () => {
-    const missingOffer = extractBarcodePricingInputs({
+  it('falls back offerPrice to retailPrice when RSP Offer % is blank, and returns null when both offerPrice and retailPrice are missing', () => {
+    const fallbackOffer = extractBarcodePricingInputs({
       barcodeNo: '9A1003',
       finalNet: '930',
       retailPrice: '1800',
+      offerPrice: '',
+    });
+    assert.equal(fallbackOffer.netCost, 930);
+    assert.equal(fallbackOffer.offerPrice, 1800);
+
+    const missingOffer = extractBarcodePricingInputs({
+      barcodeNo: '9A1003B',
+      finalNet: '930',
+      retailPrice: '',
       offerPrice: '',
     });
     assert.equal(missingOffer.netCost, 930);
