@@ -2,6 +2,7 @@ import mongoose, { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { POS_BILLS_SCREEN, roleScreenDenial } from '@/lib/roles';
 
 /* POST /api/sell-pos/<id>/archive  (21-10-2026)
 
@@ -14,13 +15,15 @@ import { assertDocumentLocationAccess } from '@/lib/locationAccess';
    Deliberately NOTHING else changes: the barcodes on the bill stay as they
    are (SOLD), and loyalty / payments / returns are not touched.
 
-   Any logged-in user may delete (user, 21-10-2026). */
+   Archiving uses the same role restriction as deleting a live bill. */
 
 const json = (d, s = 200) => Response.json(d, { status: s });
 
 export async function POST(req, { params }) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
+  const restriction = roleScreenDenial(session.role, POS_BILLS_SCREEN, 'delete');
+  if (restriction) return json({ error: restriction.message, code: restriction.code }, 403);
 
   const { id } = await params;
   if (!isValidObjectId(id)) return json({ error: 'Bill not found' }, 404);

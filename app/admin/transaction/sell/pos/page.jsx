@@ -4,8 +4,6 @@ import ListView from '@/components/ListView';
 import Icon from '@/components/Icon';
 import PosInvoiceView from '@/components/PosInvoiceView';
 import PosPaymentsView from '@/components/PosPaymentsView';
-import { useScope } from '@/components/ScopeContext';
-import { ROLES } from '@/lib/roles';
 
 /* Pos - list. Columns declared here, not fetched from a registry. */
 
@@ -179,7 +177,7 @@ const CONFIG = {
     /* Edit reopens the bill in the till (?invoice=<id>); the till saves back
        through PUT /api/sell-pos/<id>, which now supports full item editing
        with stock reconciliation. */
-    { label: "Edit", icon: "pencil", to: (row) => `/admin/pos/add?invoice=${row._id}` },
+    { label: "Edit", icon: "pencil", need: "update", to: (row) => `/admin/pos/add?invoice=${row._id}` },
     { label: "Print Invoice", icon: "printer", to: (row) => `/admin/transaction/sell/pos/print/${row._id}` },
     /* Archive and Delete are added dynamically in the page component based on
        SHOW_ARCHIVE / SHOW_DELETE flags and permissions. */
@@ -274,10 +272,6 @@ const CONFIG = {
 };
 
 export default function TransactionSellPosListPage() {
-  const { session } = useScope();
-  const userRole = String(session?.role || '').trim();
-  const isCashier = userRole === ROLES.CASHIER;
-
   /* the invoice open in a popup, and which one: 'view' or 'payments' */
   const [popup, setPopup] = useState(null);   // { id, kind }
   /* bumped after a payment is edited, so Paid / Sell Due and the cards
@@ -316,21 +310,16 @@ export default function TransactionSellPosListPage() {
     ...CONFIG,
     actionMenu: [
       ...CONFIG.actionMenu
-        .filter((m) => {
-          /* CASHIER RESTRICTION: Cashiers cannot edit completed POS invoices */
-          if (m.label === 'Edit' && isCashier) return false;
-          return true;
-        })
         .map((m) => {
           if (m.label === 'View') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'view' }) };
           if (m.label === 'View Payments') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'payments' }) };
           return m;
         }),
-      ...(SHOW_ARCHIVE ? [{ label: 'Archive', icon: 'archive', tone: 'act-amber', onClick: archiveBill }] : []),
-      ...(SHOW_DELETE ? [{ label: 'Delete', icon: 'trash', tone: 'act-red', onClick: deleteBill }] : []),
+      ...(SHOW_ARCHIVE ? [{ label: 'Archive', icon: 'archive', tone: 'act-amber', need: 'delete', onClick: archiveBill }] : []),
+      ...(SHOW_DELETE ? [{ label: 'Delete', icon: 'trash', tone: 'act-red', need: 'delete', onClick: deleteBill }] : []),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [isCashier]);
+  }), []);
 
   const close = () => setPopup(null);
 

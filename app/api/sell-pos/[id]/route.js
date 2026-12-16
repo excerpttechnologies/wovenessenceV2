@@ -14,7 +14,7 @@ import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import PosReturn from '@/models/PosReturn';
 import StockMovement from '@/models/StockMovement';
 import { withTransaction, returnSoldUnits, loadUnits, sellUnits, BARCODE_STATUS, InventoryError } from '@/lib/inventory';
-import { ROLES } from '@/models/User';
+import { roleScreenDenial } from '@/lib/roles';
 import { roundRupee } from '@/lib/posRounding';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
@@ -125,6 +125,8 @@ export async function GET(req, { params }) {
 export async function PUT(req, { params }) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
+  const restriction = roleScreenDenial(session.role, POS.screen, PERM.UPDATE);
+  if (restriction) return json({ error: restriction.message, code: restriction.code }, 403);
 
   const { id } = await params;
   if (!isValidObjectId(id)) return json({ error: 'Invalid POS invoice ID.' }, 400);
@@ -139,14 +141,6 @@ export async function PUT(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, target);
   if (locDenied) return locDenied;
-
-  /* CASHIER RESTRICTION: Cashiers cannot edit completed POS transactions */
-  if (String(session.role || '').trim() === ROLES.CASHIER) {
-    return json({
-      error: 'Cashier accounts are not allowed to edit POS invoices.',
-      code: 'CASHIER_NO_EDIT',
-    }, 403);
-  }
 
   const denied = await screenDenial({
     session, ...POS, action: PERM.UPDATE, businessId: target.businessId,
@@ -180,25 +174,6 @@ export async function PUT(req, { params }) {
        - Reductions/removals: returnSoldUnits (credit back to stock)
        - Increases/additions: sellUnits (deduct from stock)
        All inside a transaction to keep stock ledger and invoice consistent. */
-
-    /* Cashier discount guard on edit: a cashier may correct an invoice but
-       must not CHANGE any discount - existing discountPct values have to
-       match the stored bill line-for-line, and a line the bill did not have
-       must carry none. */
-    if (String(session.role || '').trim() === ROLES.CASHIER) {
-      const key = (l) => `${String(l.barcodeNo || l.barcode || l.itemCode || l.code || '').trim()}|${Number(l.qty) || 0}`;
-      const before = new Map((target.items || []).map((l) => [key(l), { pct: Number(l.discountPct || 0), amt: Number(l.discountAmt || 0) }]));
-      const tampered = (body.data.items || []).some((l) => {
-        const k = key(l);
-        const pct = Number(l.discountPct || 0);
-        const amt = Number(l.discountAmt || 0);
-        const b = before.get(k);
-        return b ? (pct !== b.pct || amt !== b.amt) : (pct !== 0 || amt !== 0);
-      });
-      if (tampered) {
-        return json({ error: 'Cashier accounts cannot change discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
-      }
-    }
 
     /* Re-derive each line's netAmount from the edited qty/rate/discount -
        the stored value is from the ORIGINAL sale, so a price or discount
@@ -433,14 +408,7 @@ export async function PUT(req, { params }) {
   if (body.data?.exempted !== undefined) doc.exempted = String(body.data.exempted || 'NO');
   if (body.data?.date) {
     const d = new Date(body.data.date);
-    if (!Number.isNaN(d.getTime())) {
-      const targetYmd = target.date ? new Date(target.date).toISOString().slice(0, 10) : '';
-      const nextYmd = d.toISOString().slice(0, 10);
-      if (String(session.role || '').trim() === ROLES.CASHIER && nextYmd !== targetYmd) {
-        return json({ error: 'Cashier accounts cannot change the invoice date.', code: 'CASHIER_DATE_LOCKED' }, 403);
-      }
-      if (String(session.role || '').trim() !== ROLES.CASHIER) doc.date = d;
-    }
+    if (!Number.isNaN(d.getTime())) doc.date = d;
   }
   /* Attribution can be corrected after the sale - a bill rung up as a store
      sale and later confirmed as an Instagram order, or the reverse. */
@@ -460,6 +428,8 @@ export async function PUT(req, { params }) {
 export async function DELETE(req, { params }) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
+  const restriction = roleScreenDenial(session.role, POS.screen, PERM.DELETE);
+  if (restriction) return json({ error: restriction.message, code: restriction.code }, 403);
 
   const { id } = await params;
   if (!isValidObjectId(id)) return json({ error: 'Invalid POS invoice ID.' }, 400);

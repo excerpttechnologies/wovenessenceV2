@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import MultiplePayDialog from '@/components/MultiplePayDialog';
+import { useScope } from '@/components/ScopeContext';
+import { POS_BILLS_SCREEN } from '@/lib/roles';
 import { round2, roundRupee } from '@/lib/posRounding';
 
 /* POS Payments - the payments of one POS invoice, with Edit Payment.
@@ -20,6 +22,8 @@ const money = (value) => {
 };
 
 export default function PosPaymentsView({ id, onBack, backLabel = 'Back', onSaved }) {
+  const { can } = useScope();
+  const mayEdit = can(POS_BILLS_SCREEN, 'update');
   const [doc, setDoc] = useState(null);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -68,14 +72,14 @@ export default function PosPaymentsView({ id, onBack, backLabel = 'Back', onSave
       <div className="mb-5 flex items-center justify-between gap-2">
         <h1 className="text-xl font-bold">POS Payments</h1>
         <div className="flex items-center gap-2">
-          <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>Edit Payment</button>
+          {mayEdit && <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>Edit Payment</button>}
           {onBack && <button type="button" className="btn" onClick={onBack}>{backLabel}</button>}
         </div>
       </div>
       <div className="grid gap-4 md:grid-cols-3"><section className="card p-4"><h2 className="border-b border-line pb-3 font-semibold">Invoice Info</h2><div className="space-y-1 pt-3 text-[13px]"><div><b>Business:</b> {doc.businessName || '-'}</div><div><b>Location:</b> {doc.locationName || '-'}</div><div><b>Invoice:</b> {doc.invoiceNo || '-'}</div><div><b>Billing Type:</b> {doc.billingType || '-'}</div><div><b>Sales Channel:</b> {doc.salesChannel === 'instagram' ? 'Instagram' : 'Offline Store'}</div><div><b>Counter:</b> {doc.counterName || '-'}</div></div></section><section className="card p-4"><h2 className="border-b border-line pb-3 font-semibold">Payment Info</h2><div className="space-y-1 pt-3 text-[13px]"><div><b>Net Amount:</b> {money(netAmount)}</div><div><b>Paid:</b> {money(doc.paid)}</div><div><b>Cash Return:</b> {money(changeReturn)}</div><div className="text-danger"><b>Due:</b> {money(doc.sellDue)}</div><div><b>Status:</b> {doc.paymentStatus || '-'}</div></div></section><section className="card p-4"><h2 className="border-b border-line pb-3 font-semibold">Customer Info</h2><div className="space-y-1 pt-3 text-[13px]"><div><b>Name:</b> {doc.customerName || 'Walk-in Customer'}</div><div><b>Contact:</b> {doc.customerContact || '-'}</div><div><b>Email:</b> {doc.customerEmail || '-'}</div><div><b>Address:</b> {doc.customerAddress || '-'}</div></div></section></div>
       <div className="card mt-5 overflow-x-auto p-0"><table className="dt"><thead><tr>{['Sl No', 'Date', 'Reference', 'Amount', 'Cash Return', 'Payment Method', 'Payment Note', 'File'].map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody>{displayedPayments.length ? displayedPayments.map((p, i) => <tr key={i}><td>{i + 1}</td><td>{doc.date ? new Date(doc.date).toLocaleDateString('en-GB') : '-'}</td><td>{doc.invoiceNo || '-'}</td><td>{money(p.amount)}</td><td>{money(i === changeRow ? changeReturn : 0)}</td><td>{p.method || '-'}</td><td>{p.note || '-'}</td><td>-</td></tr>) : <tr><td colSpan="8" className="dt-empty">No payments recorded.</td></tr>}</tbody></table></div>
 
-      {editing && (
+      {mayEdit && editing && (
         <MultiplePayDialog
           totalItems={(doc.items || []).length}
           totalPayable={netAmount}

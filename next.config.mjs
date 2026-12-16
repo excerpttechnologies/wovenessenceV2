@@ -27,6 +27,7 @@ for (const candidate of [
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  experimental: { authInterrupts: true },
   /* Keep the hot-reload bundle separate from production builds. Running
      `next build` while `next dev` is open otherwise lets both processes write
      `.next`, leaving the dev server referencing chunks the build has removed. */

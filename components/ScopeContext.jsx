@@ -83,6 +83,7 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { isScreenVisibleInNavbar } from '@/lib/navRegistry';
+import { isPosBillMutation, roleScreenDenial } from '@/lib/roles';
 
 /* The three top-bar selectors scope every query in the app:
    business -> location -> financial year. */
@@ -320,11 +321,13 @@ export function ScopeProvider({ children }) {
      the button going missing looks like a bug, while a button that turns out
      to be refused at least explains itself. */
   const can = useCallback((screen, action) => {
+    if (isPosBillMutation(screen, action) && !user && !Object.hasOwn(perms, 'role')) return false;
+    if (roleScreenDenial(perms.role ?? user?.role, screen, action)) return false;
     if (!perms.governed) return true;
     if (!screen) return true;
     const held = perms.screens?.[screen];
     return Array.isArray(held) && held.includes(action);
-  }, [perms]);
+  }, [perms, user]);
 
   const canNavbar = useCallback((screen) => isScreenVisibleInNavbar(perms, screen), [perms]);
 
