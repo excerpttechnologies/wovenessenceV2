@@ -7,7 +7,7 @@ import ProductImage from './ProductImage';
 import StoreChallanImport, { multiDcCompatibilityError } from './StoreChallanImport';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
-import { applyStoreTotals, computeStoreLine, computeStoreTotals, GST_MODE, num, quotedStoreInvoiceLines, r2 } from '@/lib/storeSell';
+import { applyStoreTotals, computeStoreLine, computeStoreTotals, finalPayableRounding, GST_MODE, num, quotedStoreInvoiceLines, r2 } from '@/lib/storeSell';
 import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { uomBucketOf, uomTypeOf } from '@/lib/barcodeUnits';
 
@@ -468,7 +468,9 @@ export default function StoreSellDocForm({ kind }) {
   const pricedLines = invoiceQuotes ? invoiceQuotes.flatMap(quote => quote.items) : lines;
   const quotedTotals = (items, roundInvoice) => {
     const saved = applyStoreTotals(items, { mode, roundInvoice });
-    return { ...saved, ...salesInvoiceRounding(saved)?.fields };
+    const corrected = { ...saved, ...salesInvoiceRounding(saved)?.fields };
+    const payable = finalPayableRounding(corrected.netValue);
+    return { ...corrected, payableRounding: payable.adjustment, netValue: payable.payableAmount };
   };
   const totals = kind === 'invoice'
     ? quotedTotals(pricedLines, !usesInvoiceRates)
@@ -1052,6 +1054,7 @@ export default function StoreSellDocForm({ kind }) {
               </>
             ))}
             {(!usesInvoiceRates || totals.roundOff !== 0) && <div className="flex justify-between gap-6"><span>Round Off</span><span>{invoiceAmount(totals.roundOff)}</span></div>}
+            {num(totals.payableRounding) !== 0 && <div className="flex justify-between gap-6"><span>Final Rounding</span><span>{invoiceAmount(totals.payableRounding)}</span></div>}
             <div className="mt-1 flex justify-between gap-6 border-t border-line pt-1 text-[14px] font-bold">
               <span>Net Value</span><span>{invoiceAmount(totals.netValue)}</span>
             </div>
