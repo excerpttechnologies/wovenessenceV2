@@ -88,6 +88,7 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
     {einvoice?.errorMessage && <p role="status">E-Invoice · {einvoice.errorMessage}</p>}
     {ewayBill?.errorMessage && <p role="status">E-Way Bill · {ewayBill.errorMessage}</p>}
     {blockedReason && !einvoice?.irn && <p role="status" className="mt-1 text-amber-700">{blockedReason}</p>}
+    {data?.gstRoundingBlockedReason && <p role="status">{data.gstRoundingBlockedReason}</p>}
     {message && <p role="alert">{message}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
       {canManage && data?.gstRounding && !gstRounding &&

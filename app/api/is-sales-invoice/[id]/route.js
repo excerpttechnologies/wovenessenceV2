@@ -105,6 +105,7 @@ export async function DELETE(req, { params }) {
         if (!removed) throw new Error('Statutory registration blocks reversing this invoice, or the invoice changed.');
         if (removed.items.some(l => l.debitedQty > 0 || l.returnedQty > 0)) throw new Error('A debit note or return has claimed this invoice.');
         await reverseStoreSharingJournal(removed.journalId, dbSession);
+        await reverseStoreSharingJournal(removed.gstzen?.roundingJournalId, dbSession);
         await StoreInvoiceReversal.create([{
           _id: removed._id, businessId: removed.businessId, locationId: removed.locationId,
           postingKey: removed.postingKey, invoice: removed.toObject(), reversedBy: session.name || session.email,

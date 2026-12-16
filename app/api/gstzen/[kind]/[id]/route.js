@@ -1,4 +1,6 @@
 import { isValidObjectId } from 'mongoose';
+import StoreDebitNote from '@/models/StoreDebitNote';
+import StoreSalesReturn from '@/models/StoreSalesReturn';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
@@ -8,19 +10,67 @@ import { fetchEwayBillPdf } from '@/lib/gstzen/client';
 import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
 import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { gstzenReadiness, invoiceModels, processGstzenInvoice, statutoryMutationFilter, statutorySummary } from '@/lib/gstzen/service';
+import { withTransaction } from '@/lib/inventory';
 import { storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
+import { postStoreGstRoundingJournal } from '@/lib/storeProfitSharing';
+import { r2 } from '@/lib/storeSell';
 
 export const runtime = 'nodejs';
 const json = (data, status = 200) => Response.json(data, { status });
 const actions = new Set(['invoice', 'ewayBill', 'refreshEwb', 'reviewEwb', 'reconcileInvoice', 'cancelInvoice', 'cancelEwb', 'applyGstRounding']);
 const unregisteredStatuses = [null, 'PENDING', 'FAILED'];
+const pendingReceiving = { $in: [null, '', 'pending'] };
+
+function interstoreHasDownstreamRecords(doc) {
+  return !pendingReceiving.$in.includes(doc.receivingStatus ?? null) || Boolean(doc.purchaseInvoiceId)
+    || doc.items?.some(line => line.debitedQty > 0 || line.returnedQty > 0);
+}
 
 function roundingCorrection(kind, doc) {
-  if (kind !== 'sales' || !doc.updatedAt || doc.gstzen?.lock || doc.gstzen?.ready === false
+  if (!doc.updatedAt || doc.gstzen?.lock || doc.gstzen?.ready === false
     || doc.einvoice?.irn || doc.ewayBill?.ewbNo
     || !unregisteredStatuses.includes(doc.einvoice?.status ?? null)
     || ![...unregisteredStatuses, 'NOT_APPLICABLE'].includes(doc.ewayBill?.status ?? null)) return null;
-  return salesInvoiceRounding(doc);
+  const interstore = kind === 'interstore';
+  if (interstore && (doc.status !== 'confirmed' || interstoreHasDownstreamRecords(doc)
+    || doc.gstzen?.roundingJournalId || (doc.profitSharingPercent != null && !doc.journalId))) return null;
+  const correction = salesInvoiceRounding(doc, { allocateLineRoundOff: interstore });
+  return interstore && correction && correction.fields.taxableValue !== r2(doc.taxableValue) ? null : correction;
+}
+
+async function applyRounding({ kind, id, doc, correction, session }) {
+  const { before, after, lineCount } = correction.preview;
+  const filter = {
+    _id: id, updatedAt: doc.updatedAt, ...statutoryMutationFilter,
+    'gstzen.ready': { $ne: false },
+    'einvoice.irn': { $in: [null, ''] }, 'ewayBill.ewbNo': { $in: [null, ''] },
+  };
+  const update = {
+    $set: { ...correction.fields, 'einvoice.status': 'PENDING' },
+    $unset: { 'einvoice.errorCode': 1, 'einvoice.errorMessage': 1, 'gstzen.nextAttemptAt': 1 },
+    $push: { 'gstzen.audit': { at: new Date(), operation: 'applyGstRounding', status: 'PENDING', actor: String(session.id),
+      reason: JSON.stringify({ lineCount, before, after }) } },
+  };
+  if (kind === 'sales') return (await invoiceModels.sales.updateOne(filter, update)).matchedCount > 0;
+
+  return withTransaction(async dbSession => {
+    if (!dbSession) throw new Error('Inter Store GST rounding requires a database transaction.');
+    const note = await StoreDebitNote.exists({ salesInvoiceId: id, status: { $ne: 'cancelled' } }).session(dbSession);
+    const returned = await StoreSalesReturn.exists({ salesInvoiceId: id }).session(dbSession);
+    if (note || returned) throw new Error('A Debit Note or Sales Return already uses this invoice. Reconcile it before correcting GST.');
+    const changed = await invoiceModels.interstore.updateOne({
+      ...filter, status: 'confirmed', receivingStatus: pendingReceiving, purchaseInvoiceId: null,
+      'gstzen.roundingJournalId': null,
+      items: { $not: { $elemMatch: { $or: [{ debitedQty: { $gt: 0 } }, { returnedQty: { $gt: 0 } }] } } },
+    }, update, { session: dbSession });
+    if (!changed.matchedCount) return false;
+    const journalId = await postStoreGstRoundingJournal(doc, correction.fields, session, dbSession);
+    if (journalId) {
+      await invoiceModels.interstore.updateOne({ _id: id },
+        { $set: { 'gstzen.roundingJournalId': journalId } }, { session: dbSession });
+    }
+    return true;
+  });
 }
 
 async function authorize(params, write) {
@@ -59,8 +109,11 @@ export async function GET(request, { params }) {
     }
   }
   const correction = canManage ? roundingCorrection(kind, doc) : null;
+  const requiresStoreReconciliation = canManage && kind === 'interstore' && doc.einvoice?.status === 'FAILED'
+    && /saved CGST .* and SGST .* differ/i.test(doc.einvoice.errorMessage || '') && interstoreHasDownstreamRecords(doc);
   return json({ ...statutorySummary(doc), canManage,
     ...(correction ? { gstRounding: { ...correction.preview, updatedAt: doc.updatedAt.toISOString() } } : {}),
+    ...(requiresStoreReconciliation ? { gstRoundingBlockedReason: 'Reconcile the receiving or adjustment records before correcting GST on this invoice.' } : {}),
     readiness: await gstzenReadiness(doc),
     acknowledgement: await storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment),
   });
@@ -89,18 +142,8 @@ export async function POST(request, { params }) {
       }
       const parties = await loadInvoiceParties(doc);
       buildINV01({ ...doc, ...correction.fields }, parties);
-      const { before, after, lineCount } = correction.preview;
-      const update = await invoiceModels.sales.updateOne({
-        _id: id, updatedAt: doc.updatedAt, ...statutoryMutationFilter,
-        'gstzen.ready': { $ne: false },
-        'einvoice.irn': { $in: [null, ''] }, 'ewayBill.ewbNo': { $in: [null, ''] },
-      }, {
-        $set: { ...correction.fields, 'einvoice.status': 'PENDING' },
-        $unset: { 'einvoice.errorCode': 1, 'einvoice.errorMessage': 1, 'gstzen.nextAttemptAt': 1 },
-        $push: { 'gstzen.audit': { at: new Date(), operation: 'applyGstRounding', status: 'PENDING', actor: String(session.id),
-          reason: JSON.stringify({ lineCount, before, after }) } },
-      });
-      if (!update.matchedCount) return json({ error: 'The invoice changed. Reload it and review the correction again.' }, 409);
+      const applied = await applyRounding({ kind, id, doc, correction, session });
+      if (!applied) return json({ error: 'The invoice changed. Reload it and review the correction again.' }, 409);
       return json({ ok: true });
     }
     const recovery = body.action === 'reconcileInvoice' ? {

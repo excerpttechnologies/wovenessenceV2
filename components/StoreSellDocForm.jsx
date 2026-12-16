@@ -7,7 +7,8 @@ import ProductImage from './ProductImage';
 import StoreChallanImport from './StoreChallanImport';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
-import { computeStoreLine, computeStoreTotals, GST_MODE, num, quotedStoreInvoiceLines, r2 } from '@/lib/storeSell';
+import { applyStoreTotals, computeStoreLine, computeStoreTotals, GST_MODE, num, quotedStoreInvoiceLines, r2 } from '@/lib/storeSell';
+import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { uomBucketOf, uomTypeOf } from '@/lib/barcodeUnits';
 
 const TITLES = {
@@ -390,7 +391,13 @@ export default function StoreSellDocForm({ kind }) {
   const pricingProblem = kind === 'invoice' && (upstreamDoc?.invoicePricingError ||
     (unpriced && (unpriced.error || 'Reduce the selected quantity to the available source stock.')));
   const pricedLines = invoiceQuotes ? invoiceQuotes.flatMap(quote => quote.items) : lines;
-  const totals = computeStoreTotals(pricedLines, { mode, roundInvoice: !usesInvoiceRates });
+  const quotedTotals = (items, roundInvoice) => {
+    const saved = applyStoreTotals(items, { mode, roundInvoice });
+    return { ...saved, ...salesInvoiceRounding(saved)?.fields };
+  };
+  const totals = kind === 'invoice'
+    ? quotedTotals(pricedLines, !usesInvoiceRates)
+    : computeStoreTotals(lines, { mode });
   const invoiceAmount = (amount) => pricingProblem ? '—' : money(amount);
 
   const qtyByUom = useMemo(() => {
@@ -795,9 +802,10 @@ export default function StoreSellDocForm({ kind }) {
               )}
               {lines.map((l, i) => {
                 const quote = invoiceQuotes?.[i];
-                const quoted = quote && computeStoreTotals(quote.items, { mode, roundInvoice: false });
+                const quoted = quote && quotedTotals(quote.items, false);
                 const c = quoted ? { beforeTax: quoted.taxableValue, igst: quoted.igstTotal, cgst: quoted.cgstTotal,
-                  sgst: quoted.sgstTotal, netAmount: quoted.netValue } : computeStoreLine(l, { mode });
+                  sgst: quoted.sgstTotal, netAmount: r2(quoted.netValue - quoted.roundOff) }
+                  : kind === 'invoice' ? totals.items[i] : computeStoreLine(l, { mode });
                 const showLineMoney = (amount) => (quote && !quote.complete) || upstreamDoc?.invoicePricingError ? '—' : money(amount);
                 return (
                   <tr key={l.lineId || l.barcodeNo || i}>

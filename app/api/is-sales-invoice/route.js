@@ -19,6 +19,7 @@ import { postStoreInvoiceLine } from '@/lib/storeStock';
 import { postStoreSharingJournal, priceStoreStock, sharedStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
 import { businessOfLocation } from '@/lib/storeLocations';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { gstzenQueueFields, makeInvoiceReady, statutorySummary } from '@/lib/gstzen/service';
 import { startGstzenAfterPosting } from '@/lib/autoEinvoice';
 
@@ -324,6 +325,9 @@ export async function POST(req) {
             profitShareAmount: r2(billedItems.reduce((sum, line) => sum + line.lineProfitShare, 0)),
             profitShareAdjustedAmount: 0,
           });
+        }
+        Object.assign(posted, salesInvoiceRounding(posted, { allocateLineRoundOff: true })?.fields);
+        if (priceStock) {
           posted.journalId = await postStoreSharingJournal({
             invoice: posted, reference: posted.invoiceNo, date: posted.invoiceDate, user: session, session: dbSession,
           });
@@ -340,7 +344,8 @@ export async function POST(req) {
     return json({ ok: true, id: String(invoice._id), invoiceNo: invoice.invoiceNo });
   }
 
-  const created = await StoreSalesInvoice.create({ ...invoice, ...gstzenQueueFields({ ready: false }) });
+  const correction = salesInvoiceRounding(invoice, { allocateLineRoundOff: true });
+  const created = await StoreSalesInvoice.create({ ...invoice, ...correction?.fields, ...gstzenQueueFields({ ready: false }) });
 
   /* Claim each challan line. A compare-and-set on the billedQty we read: if it
      moved, this invoice was built on stale numbers and must not stand. */

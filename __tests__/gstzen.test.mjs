@@ -125,6 +125,24 @@ test('rounding correction skips interstate GST and refuses inconsistent saved ta
   assert.equal(salesInvoiceRounding(fixture([{ ...line, unitRate: 2000 }], 'igst')), null);
 });
 
+test('keeps Inter Store line pricing, profit share and stock references while assigning the tax rounding difference', () => {
+  const items = [{ ...line, qty: 11.4, unitRate: 349, discountPct: 0,
+    lineProfitShare: 130, stockMoves: [{ qty: 11.4, barcodeId: 'fixture' }] }];
+  const original = { invoiceNo: 'TEST/0209', invoiceDate: new Date(), gstMode: 'cgst_sgst',
+    ...applyStoreTotals(items, { roundInvoice: false }) };
+  const { fields } = salesInvoiceRounding(original, { allocateLineRoundOff: true });
+  const [corrected] = fields.items;
+  assert.equal(corrected.beforeTax, 3978.6);
+  assert.equal(corrected.unitRate, 349);
+  assert.equal(corrected.cgst, 99.47);
+  assert.equal(corrected.sgst, 99.47);
+  assert.equal(corrected.lineProfitShare, 130);
+  assert.deepEqual(corrected.stockMoves, items[0].stockMoves);
+  assert.equal(corrected.invoiceRoundOff, -0.01);
+  assert.equal(fields.roundOff, -0.01);
+  assert.equal(buildINV01({ ...original, ...fields }, { seller, buyer }).ValDtls.TotInvVal, original.netValue);
+});
+
 test('evaluates IRN and E-Way Bill independently and flags unknown registration rules', () => {
   assert.deepEqual((({ required, ewbRequired }) => [required, ewbRequired])(
     invoiceEligibility(fixture(), { seller, buyer, registration: { turnoverCrore: 8 } })), [true, false]);
