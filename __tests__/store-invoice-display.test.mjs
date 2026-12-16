@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { amountInWords } from '../lib/amountWords.js';
 import { storeInvoicePresentation } from '../lib/storeInvoiceDisplay.js';
-import { applyStoreTotals, GST_MODE, r2 } from '../lib/storeSell.js';
+import { applyStoreTotals, finalPayableRounding, GST_MODE, r2 } from '../lib/storeSell.js';
 
 const item = { itemCode: 'CRB', hsn: '50072090', qty: 1, uom: 'PCS', unitRate: 1200, gstPct: 5 };
 const posted = (items, mode = GST_MODE.CGST_SGST) => ({ ...applyStoreTotals(items, { mode }), gstMode: mode });
@@ -73,6 +73,15 @@ test('reports a header discrepancy without changing the saved amount', () => {
     { label: 'Net amount', saved: 1261, subtotal: 1260 },
   ]);
   assert.equal(doc.netValue, 1261);
+});
+
+test('payable rounding reconciles the saved net amount in the display model', () => {
+  const doc = { ...applyStoreTotals([{ ...item, unitRate: 1200.4 }], { roundInvoice: false }), gstMode: GST_MODE.CGST_SGST };
+  const payable = finalPayableRounding(doc.netValue);
+  const stored = { ...doc, payableRounding: payable.adjustment, netValue: payable.payableAmount };
+  assert.equal(stored.payableRounding, -0.42);
+  assert.equal(stored.netValue, 1260);
+  assert.deepEqual(storeInvoicePresentation(stored).discrepancies, []);
 });
 
 test('saved taxable, split GST and net amounts reconcile after grouping, including paisa and final rounding', () => {

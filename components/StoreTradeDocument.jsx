@@ -7,7 +7,7 @@ import StoreChallanPrintSheet from './StoreChallanPrintSheet';
 import ProductImage from './ProductImage';
 import { amountInWords } from '@/lib/amountWords';
 import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
-import { GST_MODE } from '@/lib/storeSell';
+import { finalPayableRounding, GST_MODE, num, r2 } from '@/lib/storeSell';
 import GstzenInvoiceStatus from './GstzenInvoiceStatus';
 import InterStoreStatutoryActions from './InterStoreStatutoryActions';
 import styles from './StoreTradeDocument.module.css';
@@ -15,6 +15,8 @@ import styles from './StoreTradeDocument.module.css';
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const quantity = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 });
 const inr = (value) => value == null ? '—' : currency.format(value);
+const wholeCurrency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+const inrWhole = (value) => value == null ? '—' : wholeCurrency.format(value);
 const date = (value) => value ? new Date(value).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—';
 const businessName = (business) => business?.businessPrintName || business?.name;
 const address = (site) => [site?.addressLine1, site?.addressLine2, site?.city, site?.state].filter(Boolean).join(', ');
@@ -47,6 +49,14 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
   const summaryOnly = consolidated && Boolean(statutory?.einvoice?.irn || statutory?.ewayBill?.ewbNo);
   const qrCode = summaryOnly ? null : acknowledgement?.qrCode;
   const showDiscount = consolidated && rows.some(row => row.discount !== 0);
+  /* The consolidated summary presents the final whole-rupee payable. Stored
+     and statutory amounts stay untouched; the single Final Rounding row keeps
+     the printed column reconciling (round off + payable rounding + display
+     rounding combined). */
+  const netDisplay = consolidated ? finalPayableRounding(num(doc.netValue)).payableAmount : num(doc.netValue);
+  const finalRounding = consolidated
+    ? r2(netDisplay - num(doc.taxableValue) - num(doc.igstTotal) - num(doc.cgstTotal) - num(doc.sgstTotal))
+    : null;
   return <article className={styles.sheet}>
     <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
       <div>
@@ -109,7 +119,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
         <div className="font-semibold">Total Quantity</div>
         <div>{quantities(model.quantities)}</div>
         <div className="mt-3 font-semibold">Amount in Words</div>
-        <div>{amountInWords(doc.netValue)}</div>
+        <div>{amountInWords(netDisplay)}</div>
       </div>
       <dl>
         <Detail label="Gross Total">{inr(gross)}</Detail>
@@ -117,9 +127,15 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
         <Detail label="Subtotal">{inr(doc.taxableValue)}</Detail>
         {showLocal && <><Detail label="CGST">{inr(doc.cgstTotal)}</Detail><Detail label="SGST">{inr(doc.sgstTotal)}</Detail></>}
         {showIgst && <Detail label="IGST">{inr(doc.igstTotal)}</Detail>}
-        <Detail label="Round Off">{inr(doc.roundOff)}</Detail>
-        {Number(doc.payableRounding ?? 0) !== 0 && <Detail label="Final Rounding">{inr(doc.payableRounding)}</Detail>}
-        <div className="mt-2 border-t border-line pt-2 font-bold"><Detail label="Net Amount">{inr(doc.netValue)}</Detail></div>
+        {consolidated ? (
+          finalRounding !== 0 && <Detail label="Final Rounding">{inr(finalRounding)}</Detail>
+        ) : (
+          <>
+            <Detail label="Round Off">{inr(doc.roundOff)}</Detail>
+            {Number(doc.payableRounding ?? 0) !== 0 && <Detail label="Final Rounding">{inr(doc.payableRounding)}</Detail>}
+          </>
+        )}
+        <div className="mt-2 border-t border-line pt-2 font-bold"><Detail label="Net Amount">{consolidated ? inrWhole(netDisplay) : inr(doc.netValue)}</Detail></div>
       </dl>
     </div>
     <h3 className="mb-2 mt-4 font-bold">HSN-wise Tax Summary</h3>
@@ -147,14 +163,22 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
           {amountColumns.map(name => <td key={name} colSpan={2} className={styles.number}>{inr(doc[name.toLowerCase() + 'Total'])}</td>)}
           <td className={styles.number}>{inr(taxRows.reduce((sum, row) => sum + row.netAmount, 0))}</td>
         </tr>
-          {Number(doc.roundOff) !== 0 && <tr>
-            <td colSpan={3 + 2 * amountColumns.length + 1}>Round Off</td><td className={styles.number}>{inr(doc.roundOff)}</td>
-          </tr>}
-          {Number(doc.payableRounding ?? 0) !== 0 && <tr>
-            <td colSpan={3 + 2 * amountColumns.length + 1}>Final Rounding</td><td className={styles.number}>{inr(doc.payableRounding)}</td>
-          </tr>}
+          {consolidated ? (
+            finalRounding !== 0 && <tr>
+              <td colSpan={3 + 2 * amountColumns.length + 1}>Final Rounding</td><td className={styles.number}>{inr(finalRounding)}</td>
+            </tr>
+          ) : (
+            <>
+              {Number(doc.roundOff) !== 0 && <tr>
+                <td colSpan={3 + 2 * amountColumns.length + 1}>Round Off</td><td className={styles.number}>{inr(doc.roundOff)}</td>
+              </tr>}
+              {Number(doc.payableRounding ?? 0) !== 0 && <tr>
+                <td colSpan={3 + 2 * amountColumns.length + 1}>Final Rounding</td><td className={styles.number}>{inr(doc.payableRounding)}</td>
+              </tr>}
+            </>
+          )}
           <tr className="font-semibold">
-            <td colSpan={3 + 2 * amountColumns.length + 1}>Invoice Net Amount</td><td className={styles.number}>{inr(doc.netValue)}</td>
+            <td colSpan={3 + 2 * amountColumns.length + 1}>Invoice Net Amount</td><td className={styles.number}>{consolidated ? inrWhole(netDisplay) : inr(doc.netValue)}</td>
           </tr>
         </tfoot>
       </table>
