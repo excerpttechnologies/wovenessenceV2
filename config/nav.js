@@ -794,6 +794,11 @@ export const NAV = [
         icon: LuUserRound,
         href: '/admin/staff-management/staff/salesperson',
       },
+      {
+        label: 'Barcode Scan User',
+        icon: LuScanBarcode,
+        href: '/admin/staff-management/barcode-scan-user',
+      },
     ],
   },
   
