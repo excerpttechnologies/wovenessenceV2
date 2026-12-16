@@ -2,15 +2,19 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import StoreDeliveryChallan, { DC_STATUS, MODULE } from '@/models/StoreDeliveryChallan';
+import StoreDeliveryChallan, { DC_STATUS, MODULE, RECEIVING_STATUS } from '@/models/StoreDeliveryChallan';
+import Business from '@/models/Business';
+import PurchaseInvoice from '@/models/PurchaseInvoice';
+import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import StockPoint from '@/models/StockPoint';
 import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import CompanyLocation from '@/models/CompanyLocation';
 import { buildChallanLines } from '@/lib/isDeliveryChallan';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { gstModeForLocations } from '@/lib/storeGst';
-import { applyStoreTotals, GST_MODE } from '@/lib/storeSell';
-import { destinationStores, isDestinationStore, businessOfLocation } from '@/lib/storeLocations';
+import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
+import { destinationStores, isDestinationStore, businessOfLocation, effectiveGstinOf } from '@/lib/storeLocations';
+import { eligibleReturnableItems, InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { uomBucketOf } from '@/lib/barcodeUnits';
@@ -33,6 +37,7 @@ export async function GET(req) {
     if (invoiceImport) {
       if (!scope.businessId || !scope.locationId) return json({ error: 'Select a source business and location.' }, 422);
       const filter = { businessId: scope.businessId, locationId: scope.locationId, module: MODULE,
+        dcType: { $ne: 'return' },
         status: { $nin: [DC_STATUS.INVOICED, DC_STATUS.CANCELLED] },
         $or: [{ postingStage: 'invoice' }, { receivedAt: { $ne: null } }] };
       if (query.get('finYear')) filter.finYear = query.get('finYear');
@@ -157,6 +162,11 @@ export async function POST(req) {
   if (!source) return json({ error: 'The source store was not found.' }, 422);
   if (!destination) return json({ error: 'The destination store was not found.' }, 422);
 
+  const [sourceBiz, destBiz] = await Promise.all([
+    Business.findById(source.businessId || body.business).select('gstin').lean(),
+    Business.findById(destination.businessId).select('gstin').lean(),
+  ]);
+
   /* The source store must be a store of the business named in the top bar.
      Nothing used to check this, so a document could be filed under one branch
      while naming another branch's shop - its businessId/locationId pair then
@@ -180,11 +190,45 @@ export async function POST(req) {
   /* Same rule the picker offers: a destination registered under the source's
      own GSTIN is the same legal entity, so the document would bill itself.
      Two blank GSTINs are not a match. */
-  const normGstin = (v) => String(v || '').trim().toUpperCase();
-  const srcGstin = normGstin(source.gstin);
-  const dstGstin = normGstin(destination.gstin);
+  const srcGstin = effectiveGstinOf(source, sourceBiz);
+  const dstGstin = effectiveGstinOf(destination, destBiz);
   if (srcGstin && dstGstin && srcGstin === dstGstin) {
     return json({ error: 'The destination store has the same GSTIN as the source store.' }, 422);
+  }
+
+  const isReturnDc = data.dcType === 'return';
+  let sourcePurchaseInvoice = null;
+  let sourceSalesInvoice = null;
+  if (isReturnDc) {
+    if (!String(data.returnReason || '').trim()) {
+      return json({ errors: { returnReason: 'Return reason is required for a return Delivery Challan.' } }, 422);
+    }
+    if (isValidObjectId(data.sourcePurchaseInvoiceId)) {
+      const { purchaseInvoice, items: eligible } = await eligibleReturnableItems({
+        businessId: body.business,
+        locationId: body.location,
+        purchaseInvoiceId: data.sourcePurchaseInvoiceId,
+      });
+      if (!purchaseInvoice) {
+        return json({ error: 'Selected Purchase Invoice was not found for this store.' }, 404);
+      }
+      sourcePurchaseInvoice = purchaseInvoice;
+      if (isValidObjectId(purchaseInvoice.salesInvoiceId)) {
+        sourceSalesInvoice = await StoreSalesInvoice.findById(purchaseInvoice.salesInvoiceId).select('_id').lean();
+      }
+      const eligibleByBarcode = new Map(eligible.map((e) => [String(e.barcodeNo || '').trim(), e]));
+      for (const reqItem of items) {
+        const code = String(reqItem.barcodeNo || '').trim();
+        const q = r2(reqItem.qty);
+        const elig = eligibleByBarcode.get(code);
+        if (!elig) {
+          return json({ error: `Barcode ${code} was not part of Purchase Invoice ${purchaseInvoice.purchaseInvoiceNo}.` }, 422);
+        }
+        if (q <= 0 || q > elig.returnableQty) {
+          return json({ error: `Return quantity (${q}) for ${code} exceeds remaining returnable qty (${elig.returnableQty}).` }, 422);
+        }
+      }
+    }
   }
 
   /* intra-state (CGST + SGST) unless the two stores record different states */
@@ -214,13 +258,16 @@ export async function POST(req) {
 
   const doc = {
     module: MODULE,
+    dcType: isReturnDc ? 'return' : 'transfer',
     businessId: body.business,
+    fromBusinessId: body.business,
     locationId: body.location,
     finYear: body.finYear || '',
+    toBusinessId: destination.businessId || null,
     toLocationId: data.toLocationId,
     toStockPointId: data.toStockPointId,
     toLocationName: destination.name || '',
-    customerGstn: destination.gstin || '',
+    customerGstn: destination.gstin || dstGstin || '',
     customerAddress: addressOf(destination),
     dcDate: new Date(data.dcDate),
     stockPointId: isValidObjectId(data.stockPointId) ? data.stockPointId : null,
@@ -237,7 +284,14 @@ export async function POST(req) {
     netValue: totals.netValue,
     items: totals.items,
     postingStage: 'invoice',
-    status: DC_STATUS.PENDING,
+    status: isReturnDc ? DC_STATUS.DISPATCHED : DC_STATUS.PENDING,
+    receivingStatus: RECEIVING_STATUS.PENDING,
+    ...(isReturnDc ? {
+      returnReason: String(data.returnReason || '').trim(),
+      sourcePurchaseInvoiceId: sourcePurchaseInvoice?._id || null,
+      sourceSalesInvoiceId: sourceSalesInvoice?._id || sourcePurchaseInvoice?.salesInvoiceId || null,
+      sourceDeliveryChallanId: sourcePurchaseInvoice?.deliveryChallanId || null,
+    } : {}),
     createdBy: session.name || session.email || '',
   };
 

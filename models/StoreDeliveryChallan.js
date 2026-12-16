@@ -39,16 +39,25 @@ export const DC_STATUS = {
   CANCELLED: 'cancelled',
 };
 
+export const RECEIVING_STATUS = {
+  PENDING: 'pending',
+  ACCEPTED: 'accepted',
+  REJECTED: 'rejected',
+};
+
 const StoreDeliveryChallanSchema = new mongoose.Schema(
   {
     module: { type: String, default: MODULE, index: true },
+    dcType: { type: String, enum: ['transfer', 'return'], default: 'transfer', index: true },
 
     /* scope = the SOURCE store raising the challan */
     businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },
+    fromBusinessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null },
     locationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation', default: null, index: true },
     finYear: { type: String, default: '', index: true },
 
-    /* destination store, always inside the same business */
+    /* destination store */
+    toBusinessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },
     toLocationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation', default: null, index: true },
     /* copied at save time, so a later rename of the store does not rewrite
        a document that has already been issued */
@@ -87,6 +96,31 @@ const StoreDeliveryChallanSchema = new mongoose.Schema(
        invoiced merely because it exists - the user raises the invoice. */
     salesInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesInvoice', default: null, index: true },
 
+    /* Return DC links back to accepted Purchase / Sales Invoice */
+    sourcePurchaseInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'purchaseInvoice', default: null, index: true },
+    sourceSalesInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesInvoice', default: null, index: true },
+    sourceDeliveryChallanId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeDeliveryChallan', default: null },
+    returnReason: { type: String, default: '' },
+    returnStockMoved: { type: Boolean, default: false },
+    returnStockMovedAt: { type: Date, default: null },
+
+    /* Receiving store workflow (Pending -> Accepted / Rejected) */
+    receivingStatus: {
+      type: String,
+      enum: ['pending', 'accepted', 'rejected'],
+      default: 'pending',
+      index: true,
+    },
+    acceptedAt: { type: Date, default: null },
+    acceptedBy: { type: String, default: '' },
+    acceptedUserId: { type: String, default: '' },
+    rejectedAt: { type: Date, default: null },
+    rejectedBy: { type: String, default: '' },
+    rejectedUserId: { type: String, default: '' },
+    rejectionReason: { type: String, default: '' },
+    purchaseInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'purchaseInvoice', default: null, index: true },
+    purchaseReturnId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesReturn', default: null, index: true },
+
     /* lines are Mixed because a line carries both the trading fields and the
        stock allocation written by lib/storeStock.js (`stockMoves`). The shape
        is enforced by lib/storeSell.js + the API, not by Mongoose. */
@@ -99,6 +133,7 @@ const StoreDeliveryChallanSchema = new mongoose.Schema(
 );
 
 StoreDeliveryChallanSchema.index({ businessId: 1, locationId: 1, dcDate: 1 });
+StoreDeliveryChallanSchema.index({ toLocationId: 1, receivingStatus: 1, dcDate: -1 });
 
 export default mongoose.models.storeDeliveryChallan ||
   mongoose.model('storeDeliveryChallan', StoreDeliveryChallanSchema, 'storedeliverychallan');

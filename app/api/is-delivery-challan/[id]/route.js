@@ -12,10 +12,13 @@ import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import StoreSalesInvoice from '@/models/StoreSalesInvoice';
+import PurchaseInvoice from '@/models/PurchaseInvoice';
+import StoreSalesReturn from '@/models/StoreSalesReturn';
 import { restoreDespatchedStock } from '@/lib/storeStock';
 import { quoteStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
+import { deriveReceivingStatus, deriveInvoiceStatus } from '@/lib/interStoreWorkflow';
 import CompanyLocation from '@/models/CompanyLocation';
-import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertDocumentLocationAccess, getSessionLocationAccess } from '@/lib/locationAccess';
 import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
 
 /* /api/is-delivery-challan/<id> - read one, edit its header, delete one. */
@@ -39,9 +42,21 @@ export async function GET(req, { params }) {
   });
   if (locDenied) return locDenied;
 
-  const denied = await screenDenial({
-    session, ...SCREEN, action: PERM.READ, businessId: doc.businessId,
+  const access = await getSessionLocationAccess(session);
+  const docDestBiz = doc.toBusinessId || (await CompanyLocation.findById(doc.toLocationId).select('businessId').lean())?.businessId;
+  const isSenderAllowed = access.unrestricted || access.allowedBusinessIds.includes(String(doc.businessId || ''));
+  const isReceiverAllowed = docDestBiz && (access.unrestricted || access.allowedBusinessIds.includes(String(docDestBiz)));
+  const permCheckBiz = isSenderAllowed ? doc.businessId : docDestBiz;
+  const permCheckScreen = isSenderAllowed ? SCREEN.screen : SCREENS.IS_DELIVERY_CHALLAN_RECEIVED;
+
+  let denied = await screenDenial({
+    session, label: SCREEN.label, screen: permCheckScreen, action: PERM.READ, businessId: permCheckBiz,
   });
+  if (denied && isSenderAllowed && isReceiverAllowed) {
+    denied = await screenDenial({
+      session, label: SCREEN.label, screen: SCREENS.IS_DELIVERY_CHALLAN_RECEIVED, action: PERM.READ, businessId: docDestBiz,
+    });
+  }
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const query = new URL(req.url).searchParams;
@@ -77,15 +92,23 @@ export async function GET(req, { params }) {
   }
   if (query.get('documentView') === '1' || query.get('dispatch') === '1') {
     const invoiceDenied = await screenDenial({ session, screen: SCREENS.IS_SALES_INVOICE, action: PERM.READ, businessId: doc.businessId });
-    const [items, parties, invoices, registration] = await Promise.all([
+    const [items, parties, invoices, registration, purchaseInvoice, sourcePurchaseInvoice] = await Promise.all([
       query.get('dispatch') === '1' ? [] : storeDisplayLines(doc, { challan: true }),
       query.get('dispatch') === '1' ? null : storeDocumentParties(doc, { challan: true }),
-      StoreSalesInvoice.find({ deliveryChallanIds: doc._id, businessId: doc.businessId,
-        locationId: doc.locationId, toLocationId: doc.toLocationId, module: 'interStoreSell' })
-        .select('invoiceNo invoiceDate taxableValue igstTotal cgstTotal sgstTotal netValue gstzen.provider gstzen.environment einvoice.required einvoice.status ewayBill.required ewayBill.status ewayBill.validTill')
+      StoreSalesInvoice.find({
+        $or: [{ deliveryChallanIds: doc._id }, ...(doc.salesInvoiceId ? [{ _id: doc.salesInvoiceId }] : [])],
+        module: 'interStoreSell',
+      })
+        .select('invoiceNo invoiceDate taxableValue igstTotal cgstTotal sgstTotal netValue status receivingStatus gstzen.provider gstzen.environment einvoice.required einvoice.status ewayBill.required ewayBill.status ewayBill.validTill')
         .sort({ invoiceDate: 1, _id: 1 }).lean(),
       doc.postingStage === 'invoice' && process.env.GSTZEN_ENABLED === 'true'
         ? loadInvoiceParties(doc).then(parties => parties.registration) : null,
+      doc.purchaseInvoiceId
+        ? PurchaseInvoice.findById(doc.purchaseInvoiceId).select('purchaseInvoiceNo purchaseDate netPurchaseAmt status').lean()
+        : PurchaseInvoice.findOne({ sourceType: 'interStoreSell', deliveryChallanId: doc._id }).select('purchaseInvoiceNo purchaseDate netPurchaseAmt status').lean(),
+      doc.sourcePurchaseInvoiceId
+        ? PurchaseInvoice.findById(doc.sourcePurchaseInvoiceId).select('purchaseInvoiceNo vendorDocNo purchaseDate').lean()
+        : null,
     ]);
     const incomplete = invoices.some(invoice => invoice.gstzen?.provider && (
       !invoice.einvoice?.status || !invoice.ewayBill?.status
@@ -97,8 +120,20 @@ export async function GET(req, { params }) {
       ? 'Post the sales invoice for all challan quantities before dispatch.'
       : incomplete ? 'Complete statutory registration and obtain any required valid E-Way Bill before dispatch.' : '';
     if (query.get('dispatch') === '1') return dispatchHold ? json({ error: dispatchHold }, 409) : json({ ok: true });
-    const salesInvoices = invoiceDenied ? [] : invoices.map(({ gstzen, einvoice, ewayBill, ...invoice }) => invoice);
-    return json({ doc: { ...doc, items }, parties, salesInvoices, dispatchHold });
+    const salesInvoices = invoices.map(({ gstzen, einvoice, ewayBill, ...invoice }) => invoice);
+    return json({
+      doc: {
+        ...doc,
+        items,
+        derivedReceivingStatus: deriveReceivingStatus(doc),
+        derivedInvoiceStatus: deriveInvoiceStatus(doc, salesInvoices),
+        linkedPurchaseInvoice: purchaseInvoice || null,
+        sourcePurchaseInvoice: sourcePurchaseInvoice || null,
+      },
+      parties,
+      salesInvoices,
+      dispatchHold,
+    });
   }
   return json({ doc: { ...doc, _id: String(doc._id) } });
 }

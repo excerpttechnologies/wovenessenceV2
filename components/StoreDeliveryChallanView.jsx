@@ -41,12 +41,18 @@ const COLUMNS = [
 
 /* Display labels only - the stored status values are unchanged. 'invoiced'
    is reachable solely through a fully posted Sales Invoice. */
-const statusLabel = (r) => (r.status === 'invoiced' ? 'Completed DC'
-  : r.status === 'cancelled' ? 'Cancelled'
-  : 'Pending DC');
-const statusTone = (r) => (r.status === 'invoiced' ? 'green'
-  : r.status === 'cancelled' ? 'red'
-  : 'yellow');
+const statusLabel = (r) => {
+  if (r.receivingStatus === 'rejected') return 'Rejected';
+  if (r.dcType === 'return') return r.receivingStatus === 'accepted' ? 'Return Accepted' : 'Return Pending';
+  if (r.status === 'invoiced') return 'Completed DC';
+  if (r.status === 'cancelled') return 'Cancelled';
+  return 'Pending DC';
+};
+const statusTone = (r) => {
+  if (r.receivingStatus === 'rejected' || r.status === 'cancelled') return 'red';
+  if (r.status === 'invoiced' || r.receivingStatus === 'accepted') return 'green';
+  return 'yellow';
+};
 
 /* Same eligibility the listing always applied: an invoiced, received or
    cancelled challan keeps View and Print only. */
@@ -143,7 +149,19 @@ function DcGrid({
 
   const cell = (row, col) => {
     if (col.k === 'status') {
-      return <span className={'pill pill-' + statusTone(row)}>{statusLabel(row)}</span>;
+      return (
+        <div className="flex flex-col gap-0.5">
+          <span className={'pill pill-' + statusTone(row)}>{statusLabel(row)}</span>
+          {row.receivingStatus === 'rejected' && row.rejectionReason && (
+            <span className="max-w-[200px] truncate text-[11px] text-danger" title={row.rejectionReason}>
+              Reason: {row.rejectionReason}
+            </span>
+          )}
+          {row.dcType === 'return' && (
+            <span className="text-[11px] text-inkmuted">Return DC</span>
+          )}
+        </div>
+      );
     }
     return cellText(row, col);
   };
@@ -368,7 +386,9 @@ function DcGrid({
 }
 
 export default function StoreDeliveryChallanView() {
-  const { business, location, finYear, businessReady, locationReady, can } = useScope();
+  const { business, location, finYear, businessReady, locationReady, can, perms } = useScope();
+  const router = useRouter();
+  const interStoreMenuMode = perms?.capabilities?.interStoreMenuMode;
   const [applied, setApplied] = useState({ toLocationId: '', startDate: '', endDate: '' });
   const [summary, setSummary] = useState(null);
   const [viewRow, setViewRow] = useState(null);
@@ -440,6 +460,17 @@ export default function StoreDeliveryChallanView() {
       {!scopePending && !noBusiness && (
         <>
           <div className="mt-3">
+            {interStoreMenuMode === 'different_gstin' && mayCreate && (
+              <div className="mb-3 flex justify-end">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => router.push(BASE + '/add?mode=return')}
+                >
+                  <Icon name="plus" size={14} /> Return Delivery Challan to Warehouse
+                </button>
+              </div>
+            )}
             <DcGrid
               {...shared}
               tab="pending"

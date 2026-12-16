@@ -415,9 +415,11 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
     });
   }, [customFilters, activeFilterSlugs, BUILT_IN_FILTER_HREFS]);
 
+  const interStoreMenuMode = perms?.capabilities?.interStoreMenuMode;
+
   const visibleNav = useMemo(
-    () => (navReady ? filterNavItems(runtimeNavMain, { can, canNavbar, user, isAdminUser }) : []),
-    [navReady, runtimeNavMain, can, canNavbar, perms, user, isAdminUser]
+    () => (navReady ? filterNavItems(runtimeNavMain, { can, canNavbar, user, isAdminUser, interStoreMenuMode }) : []),
+    [navReady, runtimeNavMain, can, canNavbar, perms, user, isAdminUser, interStoreMenuMode]
   );
   const dashboardIdx = useMemo(
     () => visibleNav.findIndex((n) => n.href === '/admin'),

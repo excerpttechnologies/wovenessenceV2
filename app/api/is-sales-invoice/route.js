@@ -297,7 +297,11 @@ export async function POST(req) {
           { new: true, session: dbSession }).lean();
           if (!updated) throw new Error('The challan changed. Re-import it before posting.');
           const status = updated.items.every(l => r2(l.qty - l.billedQty) === 0) ? DC_STATUS.INVOICED : DC_STATUS.PARTIAL;
-          await StoreDeliveryChallan.updateOne({ _id: updated._id }, { $set: { status } }, { session: dbSession });
+          await StoreDeliveryChallan.updateOne(
+            { _id: updated._id },
+            { $set: { status, receivingStatus: 'pending', rejectedAt: null, rejectedBy: '', rejectedUserId: '', rejectionReason: '' } },
+            { session: dbSession }
+          );
         }
         const billedItems = [];
         for (const line of invoice.items) {

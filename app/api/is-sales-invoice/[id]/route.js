@@ -78,6 +78,13 @@ export async function DELETE(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  if (invoice.receivingStatus === 'accepted' || invoice.purchaseInvoiceId) {
+    return json(
+      { error: 'This invoice has already been accepted by the receiving business. Raise a Purchase Return or Sales Return instead.' },
+      409
+    );
+  }
+
   const [note, ret] = await Promise.all([
     StoreDebitNote.exists({ salesInvoiceId: invoice._id, status: { $ne: 'cancelled' } }),
     StoreSalesReturn.exists({ salesInvoiceId: invoice._id }),

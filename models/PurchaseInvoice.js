@@ -86,10 +86,38 @@ const PurchaseInvoiceSchema = new mongoose.Schema(
     netPurchaseAmt: { type: Number, default: 0 },
     totalPayable: { type: Number, default: 0 },
 
+    /* Interstore Sell linking fields (additive; unset on GRC Purchase Invoices) */
+    sourceType: { type: String, default: '', index: true },
+    fromBusinessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null },
+    fromLocationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation', default: null },
+    fromBusinessName: { type: String, default: '' },
+    fromLocationName: { type: String, default: '' },
+    toBusinessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null },
+    toLocationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation', default: null },
+    deliveryChallanId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeDeliveryChallan', default: null, index: true },
+    deliveryChallanNo: { type: String, default: '' },
+    salesInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesInvoice', default: null, index: true },
+    salesInvoiceNo: { type: String, default: '' },
+    gstMode: { type: String, default: 'cgst_sgst' },
+    acceptedAt: { type: Date, default: null },
+    acceptedBy: { type: String, default: '' },
+    status: { type: String, default: 'accepted' },
+
     /* line items are free-form per document type */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
   },
   { timestamps: true }
+);
+
+PurchaseInvoiceSchema.index(
+  { sourceType: 1, salesInvoiceId: 1, deliveryChallanId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      sourceType: 'interStoreSell',
+      salesInvoiceId: { $type: 'objectId' },
+    },
+  }
 );
 
 export default mongoose.models.purchaseInvoice ||

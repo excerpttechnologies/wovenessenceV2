@@ -201,7 +201,7 @@ export async function GET(req) {
   const page = Math.max(1, Number(sp.get('page') || 1));
   const perPage = Math.min(500, Number(sp.get('perPage') || PER_PAGE));
 
-  const filter = {};
+  const filter = { sourceType: { $ne: 'interStoreSell' } };
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
   const y = sp.get('finYear'); if (y) filter.finYear = y;

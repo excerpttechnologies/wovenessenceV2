@@ -260,11 +260,17 @@ export function ScopeProvider({ children }) {
 
   const refreshPermissions = useCallback(({ showLoading = false } = {}) => {
     if (!businessReady) return Promise.resolve();
+    if (business && locationsFor !== business) return Promise.resolve();
     const seq = ++permReqRef.current;
     if (showLoading) setPermsReady(false);
     lastPermFetchAt.current = Date.now();
 
-    return fetch('/api/my-permissions?business=' + encodeURIComponent(business || ''), { cache: 'no-store' })
+    const qs = new URLSearchParams({
+      business: business || '',
+      location: location || '',
+    }).toString();
+
+    return fetch('/api/my-permissions?' + qs, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { governed: false, screens: {} }))
       .then((d) => {
         if (permReqRef.current === seq) {
@@ -279,13 +285,14 @@ export function ScopeProvider({ children }) {
       .finally(() => {
         if (permReqRef.current === seq) setPermsReady(true);
       });
-  }, [business, businessReady]);
+  }, [business, businessReady, location, locationsFor]);
 
   useEffect(() => {
     if (!businessReady) return undefined;
+    if (business && locationsFor !== business) return undefined;
     refreshPermissions({ showLoading: true });
     return () => { permReqRef.current += 1; };
-  }, [businessReady, refreshPermissions]);
+  }, [businessReady, business, locationsFor, refreshPermissions]);
 
   /* Refresh effective permissions when returning to the tab so role changes
      saved by an administrator take effect without forcing re-login. */

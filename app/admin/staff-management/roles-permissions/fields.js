@@ -105,7 +105,20 @@ export const ACTIONS = [
   { k: 'download', label: 'Download' },
   { k: 'delete', label: 'Delete' },
   { k: 'adjustStock', label: 'Adjust Stock' },
+  { k: 'accept', label: 'Accept' },
+  { k: 'reject', label: 'Reject' },
 ];
+
+const STANDARD_ACTIONS = ACTIONS.filter((a) => a.k !== 'accept' && a.k !== 'reject');
+const RECEIVE_ACTIONS = ACTIONS.filter((a) => ['read', 'accept', 'reject'].includes(a.k));
+
+export function actionsForResource(resourceOrHref) {
+  const href = typeof resourceOrHref === 'string' ? resourceOrHref : (resourceOrHref?.k || resourceOrHref?.href || '');
+  if (href === '/admin/transaction/interstoresell/receivedeliverychallan') {
+    return RECEIVE_ACTIONS;
+  }
+  return STANDARD_ACTIONS;
+}
 
 /* ------------------------------------------------------------ resources --
 
@@ -170,7 +183,7 @@ export function resourceTitle(resource) {
     : resource.label;
 }
 
-export const TOTAL_GRANTS = RESOURCES.length * ACTIONS.length;
+export const TOTAL_GRANTS = RESOURCES.reduce((n, r) => n + actionsForResource(r).length, 0);
 
 /* --------------------------------------------------------------- matrix --
 
@@ -201,6 +214,7 @@ const RULES = {
       Sell: FULL,
       'Stock Transfers': FULL,
       'Inter Company Sell': WRITE,
+      'INTER STORE SELL': FULL,
       'Main Reports': READ_DL,
       Reports: READ_DL,
       'Staff Management': READ,
@@ -212,6 +226,8 @@ const RULES = {
       /* administering the system is not a branch manager's job */
       '/admin/setting/users': READ,
       '/admin/staff-management/roles-permissions': READ,
+      '/admin/transaction/interstoresell/receivedeliverychallan': ['read', 'accept', 'reject'],
+      '/admin/transaction/interstoresell/purchases': READ_DL,
     },
   },
 
@@ -230,6 +246,7 @@ const RULES = {
       Sell: READ,
       'Stock Transfers': ['read', 'update'],
       'Inter Company Sell': ['read', 'update'],
+      'INTER STORE SELL': READ,
       'Main Reports': READ,
       Reports: READ,
       'Cash Register': READ,
@@ -240,6 +257,10 @@ const RULES = {
       '/admin/transaction/sell/pos': WRITE,
       '/admin/transaction/sell/pos-return': WRITE,
       '/admin/transaction/sell/deliverychallan': WRITE,
+      '/admin/transaction/interstoresell/deliverychallan': WRITE,
+      '/admin/transaction/interstoresell/purchasereturn': WRITE,
+      '/admin/transaction/interstoresell/purchases': READ_DL,
+      '/admin/transaction/interstoresell/receivedeliverychallan': ['read', 'accept'],
       '/admin/setting/users': [],
       '/admin/staff-management/roles-permissions': [],
     },
@@ -262,13 +283,14 @@ const RULES = {
 };
 
 function grantsFor(role, resource) {
-  if (startsWithEverything(role)) return ALL;
+  if (startsWithEverything(role)) return actionsForResource(resource).map((a) => a.k);
   const rule = RULES[role];
   if (!rule) return [];
-  if (Object.prototype.hasOwnProperty.call(rule.resources || {}, resource.k)) {
-    return rule.resources[resource.k];
-  }
-  return (rule.groups || {})[resource.group] || [];
+  const list = Object.prototype.hasOwnProperty.call(rule.resources || {}, resource.k)
+    ? rule.resources[resource.k]
+    : ((rule.groups || {})[resource.group] || []);
+  const allowedKeys = new Set(actionsForResource(resource).map((a) => a.k));
+  return list.filter((a) => allowedKeys.has(a));
 }
 
 function buildMatrix() {
@@ -312,7 +334,7 @@ export const DEFAULT_MASTER_STOCK_FIELDS = ROLES.reduce(
 export function grantedCount(matrix, role) {
   const held = (matrix && matrix[role]) || {};
   return RESOURCES.reduce(
-    (n, r) => n + ACTIONS.filter((a) => held[r.k] && held[r.k][a.k]).length,
+    (n, r) => n + actionsForResource(r).filter((a) => held[r.k] && held[r.k][a.k]).length,
     0
   );
 }
@@ -341,17 +363,18 @@ export function groupTally(matrix, role, group, navbarMatrix = null) {
   const navHeld = (navbarMatrix && navbarMatrix[role]) || {};
   const resources = RESOURCE_GROUPS.find((g) => g.group === group)?.resources || [];
   const actionsOn = resources.reduce(
-    (n, r) => n + ACTIONS.filter((a) => held[r.k] && held[r.k][a.k]).length,
+    (n, r) => n + actionsForResource(r).filter((a) => held[r.k] && held[r.k][a.k]).length,
     0
   );
+  const actionsTotal = resources.reduce((n, r) => n + actionsForResource(r).length, 0);
   if (!navbarMatrix) {
-    return { on: actionsOn, total: resources.length * ACTIONS.length };
+    return { on: actionsOn, total: actionsTotal };
   }
   const navOn = resources.reduce(
     (n, r) => n + (held[r.k]?.read && navHeld[r.k] ? 1 : 0),
     0
   );
-  return { on: actionsOn + navOn, total: resources.length * (ACTIONS.length + 1) };
+  return { on: actionsOn + navOn, total: actionsTotal + resources.length };
 }
 
 /* ---------------------------------------------------------------- users --

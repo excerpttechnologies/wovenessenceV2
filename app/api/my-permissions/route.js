@@ -1,6 +1,7 @@
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { effectivePermissions } from '@/lib/screenPermission';
+import { storeMenuProfile } from '@/lib/storeLocations';
 
 /* /api/my-permissions?business=<id>
 
@@ -32,10 +33,16 @@ export async function GET(req) {
   const sp = new URL(req.url).searchParams;
   await dbConnect();
 
-  const perms = await effectivePermissions({
-    session,
-    businessId: sp.get('business'),
-  });
+  const businessId = sp.get('business');
+  const locationId = sp.get('location');
 
-  return json(perms);
+  const [perms, storeMenu] = await Promise.all([
+    effectivePermissions({ session, businessId }),
+    storeMenuProfile({ businessId, locationId }),
+  ]);
+
+  return json({
+    ...perms,
+    capabilities: storeMenu,
+  });
 }

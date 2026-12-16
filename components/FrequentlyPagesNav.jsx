@@ -157,9 +157,18 @@ export default function FrequentlyPagesNav({ collapsed, onExpandRail }) {
   }, [userReady, business, permsReady, tick]);
 
   /* ---------------------------------------------------------- view filter -- */
+  const interStoreMenuMode = perms?.capabilities?.interStoreMenuMode;
   const visible = items.filter((item) => {
     if (!isFrequentHref(item.href)) return false;
     if (isAdminOnlyHref(item.href) && !isAdmin) return false;
+    const entry = navEntry(item.href);
+    if (
+      Array.isArray(entry?.interStoreModes)
+      && interStoreMenuMode
+      && !entry.interStoreModes.includes(interStoreMenuMode)
+    ) {
+      return false;
+    }
     if (permsReady && !holdsScreen(perms, item.href)) return false;
     return true;
   });

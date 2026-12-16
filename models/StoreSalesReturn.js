@@ -33,7 +33,13 @@ const StoreSalesReturnSchema = new mongoose.Schema(
 
     salesInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesInvoice', default: null, index: true },
     salesInvoiceNo: { type: String, default: '' },
+    purchaseInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'purchaseInvoice', default: null, index: true },
+    purchaseInvoiceNo: { type: String, default: '' },
+    returnDeliveryChallanId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeDeliveryChallan', default: null, index: true },
+    returnDeliveryChallanNo: { type: String, default: '' },
     deliveryChallanIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    sourceType: { type: String, default: '', index: true },
+    stockMoved: { type: Boolean, default: true },
 
     reason: { type: String, default: '' },
     gstMode: { type: String, enum: ['cgst_sgst', 'igst'], default: 'cgst_sgst' },

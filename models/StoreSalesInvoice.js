@@ -66,6 +66,18 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
     netValue: { type: Number, default: 0 },
 
     status: { type: String, default: INVOICE_STATUS.CONFIRMED, index: true },
+    receivingStatus: {
+      type: String,
+      enum: ['pending', 'accepted', 'rejected'],
+      default: 'pending',
+      index: true,
+    },
+    acceptedAt: { type: Date, default: null },
+    acceptedBy: { type: String, default: '' },
+    rejectedAt: { type: Date, default: null },
+    rejectedBy: { type: String, default: '' },
+    rejectionReason: { type: String, default: '' },
+    purchaseInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'purchaseInvoice', default: null, index: true },
     remarks: { type: String, default: '' },
 
     /* free-form lines, as on the challan */

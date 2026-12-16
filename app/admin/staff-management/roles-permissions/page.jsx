@@ -5,7 +5,7 @@ import { useScope } from '@/components/ScopeContext';
 import { useClientTable } from '@/components/NumberedPager';
 import MasterDataScopePanel from './MasterDataScopePanel';
 import {
-  ROLES as BUILT_IN_ROLES, ACTIONS, RESOURCES, RESOURCE_GROUPS, DEFAULT_MATRIX,
+  ROLES as BUILT_IN_ROLES, ACTIONS, RESOURCES, RESOURCE_GROUPS, DEFAULT_MATRIX, actionsForResource,
   DEFAULT_NAVBAR, DEFAULT_MASTER_STOCK_FIELDS, MASTER_STOCK_PERMISSION_GROUPS, MASTER_STOCK_ALL_KEYS,
   isLockedRole, isOwnerRole, grantedCount, groupTally, navbarGroupTally, resourceTitle, TOTAL_GRANTS,
   initialsOf,
@@ -460,7 +460,7 @@ export default function RolesPermissionsPage() {
 
   const held = (resourceKey, actionKey) => Boolean(matrix[role]?.[resourceKey]?.[actionKey]);
   const navHeld = (resourceKey) => held(resourceKey, 'read') && Boolean(navbarMatrix[role]?.[resourceKey]);
-  const heldCount = (resourceKey) => ACTIONS.filter((a) => held(resourceKey, a.k)).length;
+  const heldCount = (resourceKey) => actionsForResource(resourceKey).filter((a) => held(resourceKey, a.k)).length;
 
   /* ------------------------------------------------------------- edit ---- */
 
@@ -492,9 +492,10 @@ export default function RolesPermissionsPage() {
 
   function toggleResource(resourceKey) {
     if (locked) return;
-    const all = heldCount(resourceKey) === ACTIONS.length && navHeld(resourceKey);
+    const resActions = actionsForResource(resourceKey);
+    const all = heldCount(resourceKey) === resActions.length && navHeld(resourceKey);
     const next = {};
-    if (!all) ACTIONS.forEach((a) => { next[a.k] = true; });
+    if (!all) resActions.forEach((a) => { next[a.k] = true; });
     setActions(resourceKey, next);
     setNavbarMatrix((cur) => ({
       ...cur,
@@ -511,7 +512,7 @@ export default function RolesPermissionsPage() {
       const next = { ...(cur[role] || {}) };
       resources.forEach((r) => {
         const row = {};
-        if (turningOn) ACTIONS.forEach((a) => { row[a.k] = true; });
+        if (turningOn) actionsForResource(r).forEach((a) => { row[a.k] = true; });
         next[r.k] = row;
       });
       return { ...cur, [role]: next };
@@ -1314,8 +1315,9 @@ export default function RolesPermissionsPage() {
                   const title = resourceTitle(res);
                   const canRead = locked ? true : held(res.k, 'read');
                   const navVisible = locked ? true : navHeld(res.k);
-                  const n = locked ? ACTIONS.length : heldCount(res.k);
-                  const allOn = locked ? true : (n === ACTIONS.length && navVisible);
+                  const resActions = actionsForResource(res);
+                  const n = locked ? resActions.length : heldCount(res.k);
+                  const allOn = locked ? true : (n === resActions.length && navVisible);
                   return (
                     <div
                       key={res.k}
@@ -1340,7 +1342,7 @@ export default function RolesPermissionsPage() {
                       </div>
 
                       <div className="flex flex-col gap-1.5">
-                        {ACTIONS.map((a) => (
+                        {resActions.map((a) => (
                           <label key={a.k} className="inline-flex cursor-pointer items-center gap-2 text-[13px]">
                             <input
                               type="checkbox"

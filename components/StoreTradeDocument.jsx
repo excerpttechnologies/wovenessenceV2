@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import StoreChallanPrintSheet from './StoreChallanPrintSheet';
+import ProductImage from './ProductImage';
 import { amountInWords } from '@/lib/amountWords';
 import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { GST_MODE } from '@/lib/storeSell';
@@ -227,6 +228,72 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       {data ? screenSheet : <p role={problem ? 'alert' : 'status'}>{problem || 'Loading document…'}</p>}
       {data && (data.dispatchHold || problem) && <p role="alert" className="mt-2 font-semibold">{data.dispatchHold || problem}</p>}
       {!challan && !printPreview && data && <GstzenInvoiceStatus kind={sales ? 'sales' : 'interstore'} id={id} onChange={() => setRevision(value => value + 1)} />}
+      {challan && !printPreview && data?.doc && (
+        <div className="mt-4 space-y-3">
+          {(data.doc.dcType === 'return' || data.doc.receivingStatus === 'accepted' || data.doc.receivingStatus === 'rejected' || data.doc.linkedPurchaseInvoice || data.doc.sourcePurchaseInvoice) && (
+            <div className="rounded border border-line bg-[#fafafa] p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-3">
+                <span>
+                  <strong>Receiving Status:</strong>{' '}
+                  <span className={'pill ' + (data.doc.receivingStatus === 'accepted' ? 'pill-green' : data.doc.receivingStatus === 'rejected' ? 'pill-red' : 'pill-yellow')}>
+                    {data.doc.receivingStatus === 'accepted' ? 'Accepted' : data.doc.receivingStatus === 'rejected' ? 'Rejected' : 'Pending'}
+                  </span>
+                </span>
+                {data.doc.dcType === 'return' && (
+                  <span className="pill pill-grey">Return Delivery Challan</span>
+                )}
+                {data.doc.linkedPurchaseInvoice?.purchaseInvoiceNo && (
+                  <span>
+                    <strong>Purchase Invoice:</strong>{' '}
+                    <Link className="text-brand underline" href={'/admin/transaction/interstoresell/purchases/' + data.doc.linkedPurchaseInvoice._id}>
+                      {data.doc.linkedPurchaseInvoice.purchaseInvoiceNo}
+                    </Link>
+                  </span>
+                )}
+                {data.doc.sourcePurchaseInvoice?.purchaseInvoiceNo && (
+                  <span>
+                    <strong>Against Purchase Invoice:</strong> {data.doc.sourcePurchaseInvoice.purchaseInvoiceNo}
+                  </span>
+                )}
+              </div>
+              {data.doc.returnReason && (
+                <div className="mt-1.5 text-xs text-ink">
+                  <strong>Return Reason:</strong> {data.doc.returnReason}
+                </div>
+              )}
+              {data.doc.rejectionReason && (
+                <div className="mt-1.5 text-xs text-danger">
+                  <strong>Rejection Reason:</strong> {data.doc.rejectionReason}
+                  {data.doc.rejectedBy ? ` — by ${data.doc.rejectedBy}` : ''}
+                </div>
+              )}
+            </div>
+          )}
+
+          {Array.isArray(data.doc.items) && data.doc.items.length > 0 && (
+            <details className="rounded border border-line p-3" open>
+              <summary className="cursor-pointer text-sm font-bold">Item &amp; Image Details ({data.doc.items.length})</summary>
+              <div className="mt-2 overflow-x-auto">
+                <table className="dt w-full">
+                  <Heads labels={['Image', 'Barcode', 'Item Code', 'Description', 'HSN', 'Qty', 'UOM', 'Remarks']} />
+                  <tbody>{data.doc.items.map((item, idx) => (
+                    <tr key={item.lineId || idx}>
+                      <td><ProductImage src={item.image} name={item.itemName || item.itemCode} size={34} /></td>
+                      <td className="font-semibold">{item.barcodeNo || '—'}</td>
+                      <td>{item.itemCode || '—'}</td>
+                      <td>{item.printDescription || item.itemName || '—'}</td>
+                      <td>{item.hsn || item.hsnCode || '—'}</td>
+                      <td>{quantity.format(item.qty || 0)}</td>
+                      <td>{item.uom || '—'}</td>
+                      <td>{item.remarks || '—'}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </details>
+          )}
+        </div>
+      )}
       {challan && !printPreview && data?.salesInvoices?.length > 0 && <section className="mt-4" aria-label="Sales Invoices">
         <h3 className="mb-2 font-bold">Sales Invoices</h3>
         <div className="overflow-x-auto">
