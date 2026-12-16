@@ -10,7 +10,7 @@ import StoreSalesReturn from '@/models/StoreSalesReturn';
 import { withTransaction } from '@/lib/inventory';
 import { reverseStoreInvoiceLine } from '@/lib/storeStock';
 import { reverseStoreSharingJournal } from '@/lib/storeProfitSharing';
-import { storeDisplayLines, storeDocumentParties, storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
+import { storeDisplayLines, storeDocumentParties, storeInvoiceAcknowledgement, storeInvoiceForDisplay } from '@/lib/storeDocumentView';
 import { r2 } from '@/lib/storeSell';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { statutoryMutationFilter, statutorySummary } from '@/lib/gstzen/service';
@@ -47,10 +47,10 @@ export async function GET(req, { params }) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const statutory = statutorySummary(doc);
-  const { gstzen, einvoice, ewayBill, ...invoice } = doc;
+  const invoice = storeInvoiceForDisplay(doc);
   if (new URL(req.url).searchParams.get('documentView') === '1') {
     const [items, parties, acknowledgement] = await Promise.all([
-      storeDisplayLines(doc), storeDocumentParties(doc), storeInvoiceAcknowledgement(einvoice, gstzen?.environment),
+      storeDisplayLines(invoice), storeDocumentParties(doc), storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment),
     ]);
     return json({ doc: { ...invoice, items }, parties, acknowledgement, statutory });
   }

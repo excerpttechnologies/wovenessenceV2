@@ -39,7 +39,7 @@ function Party({ business, location, billingAddress, gstin }) {
   </>;
 }
 
-function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, showProfitSharing }) {
+function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }) {
   const { rows, taxRows, showIgst, showLocal, gross, discount } = model;
   const amountColumns = [...(showLocal ? ['CGST', 'SGST'] : []), ...(showIgst ? ['IGST'] : [])];
   return <article className={styles.sheet}>
@@ -101,9 +101,6 @@ function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, showPro
         <Detail label="Gross Total">{inr(gross)}</Detail>
         <Detail label="Discount">{inr(discount)}</Detail>
         <Detail label="Subtotal">{inr(doc.taxableValue)}</Detail>
-        {showProfitSharing && doc.profitSharingPercent != null && (
-          <Detail label="Profit Share Included">{inr(doc.profitShareAmount)} ({doc.profitSharingPercent}%)</Detail>
-        )}
         {showLocal && <><Detail label="CGST">{inr(doc.cgstTotal)}</Detail><Detail label="SGST">{inr(doc.sgstTotal)}</Detail></>}
         {showIgst && <Detail label="IGST">{inr(doc.igstTotal)}</Detail>}
         <Detail label="Round Off">{inr(doc.roundOff)}</Detail>
@@ -203,7 +200,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
      what the operator sees is exactly what comes out of the printer. */
   const screenSheet = data && (challan
     ? <StoreChallanPrintSheet {...data} preview />
-    : <InvoiceSheet {...data} model={model} showProfitSharing={!sales} />);
+    : <InvoiceSheet {...data} model={model} />);
   const title = challan ? 'Delivery Challan' : 'Sales Invoice';
 
   return <section className={printPreview ? 'bg-white' : 'card'} aria-label={'View Interstore ' + title}>
@@ -225,13 +222,12 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
         <h3 className="mb-2 font-bold">Sales Invoices</h3>
         <div className="overflow-x-auto">
           <table className="dt w-full">
-            <Heads labels={['Invoice No', 'Invoice Date', 'Taxable Value', 'GST', 'Profit Share Included', 'Invoice Total']} />
+            <Heads labels={['Invoice No', 'Invoice Date', 'Taxable Value', 'GST', 'Invoice Total']} />
             <tbody>{data.salesInvoices.map(invoice => <tr key={invoice._id}>
               <td><Link className="text-brand underline" href={'/admin/transaction/interstoresell/salesinvoice/print/' + invoice._id}>{invoice.invoiceNo}</Link></td>
               <td>{date(invoice.invoiceDate)}</td>
               <td>{inr(invoice.taxableValue)}</td>
               <td>{inr((invoice.igstTotal || 0) + (invoice.cgstTotal || 0) + (invoice.sgstTotal || 0))}</td>
-              <td>{inr(invoice.profitShareAmount)}</td>
               <td className="font-semibold">{inr(invoice.netValue)}</td>
             </tr>)}</tbody>
           </table>

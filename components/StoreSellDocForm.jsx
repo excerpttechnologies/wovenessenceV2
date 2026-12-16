@@ -7,8 +7,7 @@ import ProductImage from './ProductImage';
 import StoreChallanImport from './StoreChallanImport';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
-import { computeStoreLine, computeStoreTotals, GST_MODE, num, r2 } from '@/lib/storeSell';
-import { quotedStoreShareLines } from '@/lib/storeSharingAmounts';
+import { computeStoreLine, computeStoreTotals, GST_MODE, num, quotedStoreInvoiceLines, r2 } from '@/lib/storeSell';
 import { uomBucketOf, uomTypeOf } from '@/lib/barcodeUnits';
 
 const TITLES = {
@@ -385,14 +384,13 @@ export default function StoreSellDocForm({ kind }) {
     return a === b ? GST_MODE.CGST_SGST : GST_MODE.IGST;
   }, [kind, upstreamDoc, sourceStore, destStore]);
 
-  const sharing = kind === 'invoice' && Boolean(upstreamDoc?.invoicePricing);
-  const shareQuotes = useMemo(() => sharing ? lines.map(quotedStoreShareLines) : null, [sharing, lines]);
-  const unpriced = shareQuotes?.find(quote => !quote.complete);
+  const usesInvoiceRates = kind === 'invoice' && Boolean(upstreamDoc?.usesInvoiceRates);
+  const invoiceQuotes = useMemo(() => usesInvoiceRates ? lines.map(quotedStoreInvoiceLines) : null, [usesInvoiceRates, lines]);
+  const unpriced = invoiceQuotes?.find(quote => !quote.complete);
   const pricingProblem = kind === 'invoice' && (upstreamDoc?.invoicePricingError ||
     (unpriced && (unpriced.error || 'Reduce the selected quantity to the available source stock.')));
-  const pricedLines = shareQuotes ? shareQuotes.flatMap(quote => quote.items) : lines;
-  const totals = computeStoreTotals(pricedLines, { mode, roundInvoice: !sharing });
-  const profitShare = r2(sharing ? pricedLines.reduce((sum, line) => sum + line.lineProfitShare, 0) : 0);
+  const pricedLines = invoiceQuotes ? invoiceQuotes.flatMap(quote => quote.items) : lines;
+  const totals = computeStoreTotals(pricedLines, { mode, roundInvoice: !usesInvoiceRates });
   const invoiceAmount = (amount) => pricingProblem ? '—' : money(amount);
 
   const qtyByUom = useMemo(() => {
@@ -543,7 +541,7 @@ export default function StoreSellDocForm({ kind }) {
     : 'salesreturn'
   );
 
-  const columns = (kind === 'challan' ? 11 : 16) + Number(sharing);
+  const columns = kind === 'challan' ? 11 : 16;
 
   return (
     <div className="card">
@@ -734,9 +732,6 @@ export default function StoreSellDocForm({ kind }) {
                 <div><b>Date</b> : {fmtDate(upstreamDoc.dcDate || upstreamDoc.invoiceDate)}</div>
                 <div><b>Financial Year</b> : {upstreamDoc.finYear || '-'}</div>
                 <div><b>GST</b> : {upstreamDoc.gstMode === 'igst' ? 'IGST' : 'CGST + SGST'}</div>
-                {upstreamDoc.invoicePricing && (
-                  <div>Profit Sharing · {upstreamDoc.invoicePricing.name} ({upstreamDoc.invoicePricing.sharePct}%)</div>
-                )}
                 {pricingProblem && <div role="alert" className="text-danger">{pricingProblem}</div>}
               </div>
             )}
@@ -778,7 +773,6 @@ export default function StoreSellDocForm({ kind }) {
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 80 }}>Disc %</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>GST %</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 100 }}>Taxable</th>}
-                {sharing && <th className="!text-right" style={{ width: 105 }}>Profit Share</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>IGST</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>CGST</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>SGST</th>}
@@ -800,12 +794,11 @@ export default function StoreSellDocForm({ kind }) {
                 </tr>
               )}
               {lines.map((l, i) => {
-                const quote = shareQuotes?.[i];
+                const quote = invoiceQuotes?.[i];
                 const quoted = quote && computeStoreTotals(quote.items, { mode, roundInvoice: false });
                 const c = quoted ? { beforeTax: quoted.taxableValue, igst: quoted.igstTotal, cgst: quoted.cgstTotal,
                   sgst: quoted.sgstTotal, netAmount: quoted.netValue } : computeStoreLine(l, { mode });
                 const showLineMoney = (amount) => (quote && !quote.complete) || upstreamDoc?.invoicePricingError ? '—' : money(amount);
-                const lineProfitShare = quote?.items.reduce((sum, line) => sum + line.lineProfitShare, 0);
                 return (
                   <tr key={l.lineId || l.barcodeNo || i}>
                     <td className="text-center">{i + 1}</td>
@@ -836,10 +829,9 @@ export default function StoreSellDocForm({ kind }) {
                         <span className="font-semibold">{money(l.unitRate)}</span>
                       ) : quote ? uniqueValues(quote.items, 'unitRate', money) : showLineMoney(l.unitRate)}
                     </td>
-                    {kind !== 'challan' && <td className="!text-right">{showLineMoney(sharing ? 0 : l.discountPct)}</td>}
+                    {kind !== 'challan' && <td className="!text-right">{showLineMoney(usesInvoiceRates ? 0 : l.discountPct)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{quote ? uniqueValues(quote.items, 'gstPct', value => `${value}%`) : upstreamDoc?.invoicePricingError ? '—' : `${num(l.gstPct)}%`}</td>}
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.beforeTax)}</td>}
-                    {sharing && <td className="!text-right">{showLineMoney(lineProfitShare)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.igst)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.cgst)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.sgst)}</td>}
@@ -882,10 +874,6 @@ export default function StoreSellDocForm({ kind }) {
         {/* ---------------------------------------------------- totals -- */}
         <div className="flex flex-wrap justify-end gap-4">
           <div className="min-w-[320px] rounded border border-line p-3 text-[13px]">
-            {sharing && <div className="flex justify-between gap-6">
-              <span>Profit Share Included ({upstreamDoc.invoicePricing.sharePct}%)</span>
-              <span>{invoiceAmount(profitShare)}</span>
-            </div>}
             <div className="flex justify-between gap-6"><span>Taxable Value</span><span>{invoiceAmount(totals.taxableValue)}</span></div>
             {kind !== 'challan' && (mode === GST_MODE.IGST ? (
               <div className="flex justify-between gap-6"><span>IGST</span><span>{invoiceAmount(totals.igstTotal)}</span></div>
@@ -895,9 +883,9 @@ export default function StoreSellDocForm({ kind }) {
                 <div className="flex justify-between gap-6"><span>SGST</span><span>{invoiceAmount(totals.sgstTotal)}</span></div>
               </>
             ))}
-            {(!sharing || totals.roundOff !== 0) && <div className="flex justify-between gap-6"><span>Round Off</span><span>{invoiceAmount(totals.roundOff)}</span></div>}
+            {(!usesInvoiceRates || totals.roundOff !== 0) && <div className="flex justify-between gap-6"><span>Round Off</span><span>{invoiceAmount(totals.roundOff)}</span></div>}
             <div className="mt-1 flex justify-between gap-6 border-t border-line pt-1 text-[14px] font-bold">
-              <span>{sharing ? 'Invoice Total' : 'Net Value'}</span><span>{invoiceAmount(totals.netValue)}</span>
+              <span>Net Value</span><span>{invoiceAmount(totals.netValue)}</span>
             </div>
           </div>
         </div>
