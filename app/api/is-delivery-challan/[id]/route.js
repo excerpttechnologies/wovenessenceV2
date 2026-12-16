@@ -13,7 +13,7 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import { restoreDespatchedStock } from '@/lib/storeStock';
-import { quoteStoreShareLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
+import { quoteStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
 import CompanyLocation from '@/models/CompanyLocation';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
@@ -60,13 +60,13 @@ export async function GET(req, { params }) {
       try {
         const pricing = await storeCustomerPricing({ toBusinessId: destination?.businessId, gstin: doc.customerGstn || destination?.gstin });
         if (pricing?.sharePct != null) {
-          doc.invoicePricing = { name: pricing.customerName, sharePct: pricing.sharePct };
-          doc.items = await Promise.all(doc.items.map(line => quoteStoreShareLine(doc, line, pricing.sharePct)));
+          doc.items = await Promise.all(doc.items.map(line => quoteStoreInvoiceLine(doc, line, pricing.sharePct)));
+          doc.usesInvoiceRates = true;
         }
       } catch (err) {
         doc.invoicePricingError = err.message;
       }
-      if (!doc.invoicePricing && !doc.invoicePricingError) doc.items = await Promise.all(doc.items.map(async line => ({
+      if (!doc.usesInvoiceRates && !doc.invoicePricingError) doc.items = await Promise.all(doc.items.map(async line => ({
         ...line,
         gstPct: (await resolveLineGst({
           businessId: doc.businessId, documentMode: doc.gstMode,
@@ -82,7 +82,7 @@ export async function GET(req, { params }) {
       query.get('dispatch') === '1' ? null : storeDocumentParties(doc, { challan: true }),
       StoreSalesInvoice.find({ deliveryChallanIds: doc._id, businessId: doc.businessId,
         locationId: doc.locationId, toLocationId: doc.toLocationId, module: 'interStoreSell' })
-        .select('invoiceNo invoiceDate taxableValue igstTotal cgstTotal sgstTotal netValue profitShareAmount gstzen.provider gstzen.environment einvoice.required einvoice.status ewayBill.required ewayBill.status ewayBill.validTill')
+        .select('invoiceNo invoiceDate taxableValue igstTotal cgstTotal sgstTotal netValue gstzen.provider gstzen.environment einvoice.required einvoice.status ewayBill.required ewayBill.status ewayBill.validTill')
         .sort({ invoiceDate: 1, _id: 1 }).lean(),
       doc.postingStage === 'invoice' && process.env.GSTZEN_ENABLED === 'true'
         ? loadInvoiceParties(doc).then(parties => parties.registration) : null,

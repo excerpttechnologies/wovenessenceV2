@@ -5,8 +5,7 @@ import { createRequire, registerHooks } from 'node:module';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { applyStoreTotals } from '../lib/storeSell.js';
-import { quotedStoreShareLines } from '../lib/storeSharingAmounts.js';
+import { applyStoreTotals, quotedStoreInvoiceLines } from '../lib/storeSell.js';
 import { setTimeout as delay } from 'node:timers/promises';
 const uri = process.env.CHALLAN_TEST_URI;
 if (!/^mongodb:\/\/127\.0\.0\.1:\d+\/challan_test\?replicaSet=/.test(uri || '')) throw new Error('Local challan_test replica required.');
@@ -16,6 +15,7 @@ const user = { id: String(id()), role: 'Super Admin', name: 'Workflow test' };
 globalThis.challanTestUser = user;
 registerHooks({ resolve(spec, ctx, next) {
   if (spec === '@/lib/session') return { shortCircuit: true, url: 'data:text/javascript,export async function requireSession(){return globalThis.challanTestUser}' };
+  if (spec === 'next/server') return next('next/server.js', ctx);
   return next(spec, ctx);
 } });
 const { storeInvoiceAcknowledgement } = await import('../lib/storeDocumentView.js');
@@ -42,6 +42,10 @@ async function call(fn, body, docId, qs='', method=body ? 'POST' : 'GET', expect
   const data = await res.json();
   assert.equal(res.status, expect, JSON.stringify(data));
   return data;
+}
+function assertPrivatePricingHidden(payload) {
+  assert.doesNotMatch(JSON.stringify(payload),
+    /"(?:profitShar\w*|lineProfitShare|sharedAmountsAdjusted|sharePct|shareQuote|netCost|offerPrice|journalId)"\s*:/i);
 }
 async function balance(loc, code) {
   const rows = await db.collection('barcodeLabel').find({ currentLocationId: loc, barcodeNo: code, status: 'IN_STOCK' }).toArray();
@@ -151,10 +155,10 @@ try {
   assert.ok([200,409].includes(repeated.status));assert.equal(await balance(third,codes[1]),2.75);
   assert.equal((await call(dc.GET,null,null,picker)).rows.some(r=>r._id===cd.id),false);
   console.log('Consignment dispatch, receipt and duplicate receipt assertions passed.');
-  if (process.env.CHALLAN_BROWSER_MODULE) {
-    await browserWorkflow();
-  }
   await profitSharingWorkflow();
+  if (process.env.CHALLAN_BROWSER_MODULE) {
+    await browserWorkflow(standardCustomer);
+  }
 
 } finally { await mongoose.disconnect(); }
 
@@ -194,9 +198,18 @@ async function profitSharingWorkflow() {
     lines: [{ challanId: draft.id, lineId: original.items[0].lineId, qty: 3.25 }],
   } };
   const invalid = await call(si.POST, payload, null, '', 'POST', 409);
-  assert.match(invalid.error, /Profit Sharing Percentage/);
+  assert.match(invalid.error, /buying customer’s pricing settings/);
+  const invalidPreview = await call(detail.GET, null, draft.id, '?invoicePreview=1');
+  assert.equal(invalidPreview.doc.invoicePricingError, invalid.error);
   await db.collection('contact').updateOne({ _id: customerId }, { $set: { profitSharingPercent: 20 } });
-  assert.equal((await call(detail.GET, null, draft.id, '?invoicePreview=1')).doc.invoicePricing.sharePct, 20);
+  const { doc: pricingPreview } = await call(detail.GET, null, draft.id, '?invoicePreview=1');
+  assert.equal(pricingPreview.usesInvoiceRates, true);
+  assert.deepEqual(pricingPreview.items[0].invoiceRates, [
+    { qty: 1.25, unitRate: 840, gstPct: 5 }, { qty: 2, unitRate: 960, gstPct: 5 },
+  ]);
+  assertPrivatePricingHidden(pricingPreview);
+  const reducedQuote = quotedStoreInvoiceLines({ ...pricingPreview.items[0], qty: 2 });
+  assert.deepEqual(reducedQuote.items.map(({ qty, unitRate }) => [qty, unitRate]), [[1.25, 840], [0.75, 960]]);
   assert.equal(await balance(src, code), 4.25);
   assert.equal(await balance(buyerStore, code), 0);
 
@@ -232,6 +245,12 @@ async function profitSharingWorkflow() {
   assert.equal(invoiceJournal.totalCredit, 3118.5);
   assert.equal(invoiceJournal.lines.find(line => line.narration === 'Customer Profit Sharing').credit, 170);
   assert.equal(await journals.countDocuments({ sourceRefId: invoiceId }), 1);
+  for (const query of ['', '?documentView=1']) {
+    const view = await call(reversal.GET, null, first.id, query);
+    assertPrivatePricingHidden(view);
+    assert.equal(view.doc.netValue, invoice.netValue);
+    assert.deepEqual(view.doc.items.map(({ qty, unitRate }) => [qty, unitRate]), [[1.25, 840], [2, 960]]);
+  }
 
   const buy = { ...scope, business: String(buyerBusiness), location: String(buyerStore) };
   const note = await call(debitNote.POST, { ...buy, data: {
@@ -264,8 +283,11 @@ async function profitSharingWorkflow() {
   assert.equal(await balance(buyerStore, code), 0);
   assert.equal(await balance(src, code), 4.25);
   const list = await call(si.GET, null, null, '?' + new URLSearchParams(scope));
-  assert.equal(list.summary.profitShareAmount, 170);
-  assert.equal(list.summary.profitShareAdjustedAmount, 170);
+  assertPrivatePricingHidden(list);
+  assert.equal(list.rows.find(row => row._id === first.id).netValue, 3118.5);
+  const adjusted = await invoices.findOne({ _id: invoiceId });
+  assert.equal(adjusted.profitShareAmount, 170);
+  assert.equal(adjusted.profitShareAdjustedAmount, 170);
 
   const another = await createDc();
   const nextDc = await challans.findOne({ _id: new mongoose.Types.ObjectId(another.id) });
@@ -298,7 +320,7 @@ async function profitSharingWorkflow() {
       items: [{ barcodeNo: workbookCode, qty: 1, discountPct: 10 }],
     } });
     const { doc: preview } = await call(detail.GET, null, challan.id, '?invoicePreview=1');
-    const quote = quotedStoreShareLines(preview.items[0]);
+    const quote = quotedStoreInvoiceLines(preview.items[0]);
     assert.equal(quote.complete, true);
     assert.equal(quote.items[0].discountPct, 0);
     assert.equal(applyStoreTotals(quote.items, { mode: preview.gstMode, roundInvoice: false }).netValue, sample.total);
@@ -317,12 +339,13 @@ async function profitSharingWorkflow() {
     assert.equal(actual.netValue, sample.total);
     assert.equal((await journals.findOne({ sourceRefId: postedId })).totalDebit, sample.total);
     const dcView = await call(detail.GET, null, challan.id, '?documentView=1');
+    assertPrivatePricingHidden(dcView.salesInvoices);
     assert.deepEqual(dcView.salesInvoices.map(row => [row._id, row.netValue]), [[posted.id, sample.total]]);
   }
   console.log('Workbook examples match the invoice preview, posted invoice, journal and linked Delivery Challan.');
 }
 
-async function browserWorkflow() {
+async function browserWorkflow(customerId) {
   const require = createRequire(import.meta.url);
   const { chromium } = require(process.env.CHALLAN_BROWSER_MODULE);
   const extraBarcode = 'SECOND-' + src;
@@ -394,6 +417,13 @@ async function browserWorkflow() {
     await page.locator('html[data-printed="true"]').waitFor();
     assert.equal(await balance(src,codes[0]),sourceBeforeInvoice);
     assert.equal(await balance(dst,codes[0]),destinationBeforeInvoice);
+
+    // Reproduce the first two ISDC/0025 preview lines in the disposable database.
+    await db.collection('contact').updateOne({ _id: customerId },
+      { $set: { priceList: 'ON Profit Sharing', profitSharingPercent: 25 } });
+    await db.collection('barcodeLabel').updateMany(
+      { barcodeNo: { $in: [codes[0], extraBarcode] }, currentLocationId: src },
+      { $set: { finalNet: 8820, offerPrice: 14301 } });
     await page.goto(base+'salesinvoice/add',{timeout:120000});
     await page.getByRole('button',{name:'Import DC',exact:true}).click();
     const picker = page.getByRole('dialog');
@@ -401,6 +431,13 @@ async function browserWorkflow() {
     await picker.getByRole('checkbox',{name:'Select '+created.dcNo}).check();
     await picker.getByRole('button',{name:'Import',exact:true}).click();
     await page.getByText(created.dcNo,{exact:true}).and(page.locator('strong')).waitFor();
+    assert.deepEqual(await page.getByRole('columnheader').allTextContents(),
+      ['Sl', 'Barcode', 'Item', 'HSN', 'UOM', 'Qty', 'Rate', 'Disc %', 'GST %', 'Taxable',
+        'IGST', 'CGST', 'SGST', 'Net', 'Remarks', 'Image']);
+    assert.equal(await page.getByText(/Profit Shar/i).count(), 0);
+    const previewRow = page.getByRole('row').filter({ hasText: extraBarcode });
+    assert.deepEqual((await previewRow.getByRole('cell').allTextContents()).slice(6, 14),
+      ['10020.00', '0.00', '5%', '10020.00', '0.00', '250.50', '250.50', '10521.00']);
     await page.getByRole('button',{name:'Save draft'}).click();
     await page.getByText('Draft saved.',{exact:false}).waitFor();
     assert.equal(await balance(src,codes[0]),sourceBeforeInvoice);
@@ -410,12 +447,22 @@ async function browserWorkflow() {
     assert.ok(posted.ok(),await posted.text());
     assert.ok(await balance(dst,codes[0]) > destinationBeforeInvoice);
     const { id: invoiceId } = await posted.json();
+    const issuedInvoice = await db.collection('storesalesinvoice').findOne({ _id: new mongoose.Types.ObjectId(invoiceId) });
+    assert.equal(issuedInvoice.profitSharingPercent, 25);
+    assert.equal(issuedInvoice.profitShareAmount, 2400);
+    assert.deepEqual([issuedInvoice.taxableValue, issuedInvoice.cgstTotal, issuedInvoice.sgstTotal, issuedInvoice.netValue],
+      [20040, 501, 501, 21042]);
+    assert.equal(await db.collection('stockmovement').countDocuments({ refId: issuedInvoice._id }), 4);
+    const journal = await db.collection('journalentry').findOne({ sourceRefId: issuedInvoice._id });
+    assert.equal(journal.lines.find(line => line.narration === 'Customer Profit Sharing').credit, 2400);
     await page.waitForURL(base+'salesinvoice');
+    assert.equal(await page.getByText(/Profit Shar|Share %/i).count(), 0);
     const invoiceList = page.getByRole('table').getByRole('row').filter({ hasText: created.dcNo });
     await invoiceList.getByTitle('View', { exact: true }).click();
     const invoiceView = page.getByRole('region',{ name:'View Interstore Sales Invoice' });
     const taxTable = invoiceView.getByRole('table',{name:'Tax Invoice items'});
     await taxTable.waitFor();
+    assert.doesNotMatch(await invoiceView.innerText(), /Profit Shar|Share %/i);
     assert.equal(await taxTable.locator('tbody tr').count(),1);
     assert.equal(await taxTable.getByText('ITEM0',{exact:true}).count(),1);
     assert.equal(await taxTable.getByText(extraBarcode,{exact:true}).count(),0);
@@ -425,12 +472,13 @@ async function browserWorkflow() {
     await invoiceView.getByRole('button',{name:'Close',exact:true}).click();
     await page.goto(base+'salesinvoice/print/'+invoiceId,{timeout:120000});
     await page.getByRole('table',{name:'Tax Invoice items'}).waitFor();
+    assert.doesNotMatch(await page.locator('.print-doc').textContent(), /Profit Shar|Share %/i);
     await page.getByRole('button',{name:'Print',exact:true}).click();
     await page.locator('html[data-printed="true"]').waitFor();
 
     if (process.env.CHALLAN_TEST_PDF_DIR) {
+      await page.pdf({ path: path.join(process.env.CHALLAN_TEST_PDF_DIR, 'interstore-invoice-test.pdf'), preferCSSPageSize: true });
       await testChallanSamplePdfs(page, base);
-      const issuedInvoice = await db.collection('storesalesinvoice').findOne({ _id: new mongoose.Types.ObjectId(invoiceId) });
       const manyItems = Array.from({length:120}, (_, i) => ({ ...issuedInvoice.items[0], qty: 1, itemCode: 'LONG-ROW-'+(i+1), barcodeNo: 'PRIVATE-BARCODE-'+i }));
       const totals = applyStoreTotals(manyItems, {mode: issuedInvoice.gstMode});
       const inserted = await db.collection('storesalesinvoice').insertOne({

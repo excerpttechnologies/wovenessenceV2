@@ -12,7 +12,7 @@ import DocSetup from '@/models/DocSetup';
 import { nextDocNumber, nextSeriesNumber } from '@/lib/docnumber';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { listStoreDocs } from '@/lib/storeDocList';
-import { storeDisplayLines } from '@/lib/storeDocumentView';
+import { storeDisplayLines, storeInvoiceForDisplay } from '@/lib/storeDocumentView';
 import { resolveLineGst } from '@/lib/storeGst';
 import { withTransaction } from '@/lib/inventory';
 import { postStoreInvoiceLine } from '@/lib/storeStock';
@@ -49,12 +49,10 @@ export async function GET(req) {
     ...SCREEN,
     dateField: 'invoiceDate',
     searchFields: ['invoiceNo', 'toLocationName', 'customerName', 'remarks'],
-    sortKeys: ['invoiceNo', 'invoiceDate', 'totalQty', 'netValue', 'status', 'customerName',
-      'profitSharingPercent', 'profitShareAmount', 'profitShareAdjustedAmount'],
-    summaryMoneyKeys: ['profitShareAmount', 'profitShareAdjustedAmount'],
+    sortKeys: ['invoiceNo', 'invoiceDate', 'totalQty', 'netValue', 'status', 'customerName'],
     refs: ['locationId', 'toLocationId'],
-    mapRow: ({ gstzen, einvoice, ewayBill, ...row }) => ({
-      ...row, statutory: statutorySummary({ gstzen, einvoice, ewayBill }),
+    mapRow: (row) => ({
+      ...storeInvoiceForDisplay(row), statutory: statutorySummary(row),
     }),
     /* raised BY the selling store, addressed TO the buying store - visible
        from either end of the transfer */
