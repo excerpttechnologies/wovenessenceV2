@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { InvoiceSheet } from './StoreTradeDocument';
+import EWayBillSheet from './EWayBillSheet';
 import styles from './StoreTradeDocument.module.css';
 
 const TRANSPORT_FIELDS = [
@@ -18,7 +19,11 @@ const TRANSPORT_FIELDS = [
 ];
 
 const moneyFmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2 });
-const qtyFmt = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+
+/* When this component prints from inside StoreTradeDocument, the parent's
+   always-mounted .print-doc portal would otherwise print alongside ours.
+   The marker class keeps only the active statutory print surface on paper. */
+const PRINT_SCOPE = '@media print { body > .print-doc:not(.gst-print-target) { display: none !important; } }';
 const fmtDateTime = (value) => (value ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—');
 const fmtDate = (value) => (value ? new Date(value).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—');
 
@@ -47,8 +52,11 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
   const [showRounding, setShowRounding] = useState(false);
   const [cancelMode, setCancelMode] = useState('');
   const [printingSheet, setPrintingSheet] = useState(false);
+  const [printingEwb, setPrintingEwb] = useState(false);
+  const [printingCombined, setPrintingCombined] = useState(false);
   const printSheetRef = useRef(null);
-  const ewbFrameRef = useRef(null);
+  const ewbPrintRef = useRef(null);
+  const combinedPrintRef = useRef(null);
 
   useEffect(() => { setMounted(true); }, []);
   useEffect(() => { setSummary(initialSummary); }, [initialSummary]);
@@ -124,47 +132,92 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
     }
   }
 
-  async function printEinvoice() {
+  async function printPortal(ref, done) {
+    const cleanup = () => done();
+    window.addEventListener('afterprint', cleanup, { once: true });
+    try {
+      const imgs = Array.from(ref.current?.querySelectorAll('img') || []);
+      if (imgs.length) {
+        await Promise.race([
+          Promise.allSettled(imgs.map((img) => (img.complete ? Promise.resolve() : img.decode().catch(() => {})))),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ]);
+      }
+      window.print();
+    } finally {
+      setTimeout(cleanup, 600);
+    }
+  }
+
+  function printEinvoice() {
     if (onPrintInvoice) {
-      await onPrintInvoice();
+      onPrintInvoice();
       return;
     }
     if (!docView?.doc) return;
     setPrintingSheet(true);
-    const cleanup = () => setPrintingSheet(false);
-    window.addEventListener('afterprint', cleanup, { once: true });
-    setTimeout(async () => {
-      try {
-        const imgs = Array.from(printSheetRef.current?.querySelectorAll('img') || []);
-        if (imgs.length) {
-          await Promise.race([
-            Promise.allSettled(imgs.map((img) => (img.complete ? Promise.resolve() : img.decode().catch(() => {})))),
-            new Promise((resolve) => setTimeout(resolve, 1200)),
-          ]);
-        }
-        window.print();
-      } finally {
-        setTimeout(cleanup, 600);
-      }
-    }, 60);
+    setTimeout(() => printPortal(printSheetRef, () => setPrintingSheet(false)), 60);
   }
 
-  function printEwayBill() {
+  /* Compact E-Way Bill and combined printing always reuse the saved GSTZen
+     record - they never trigger generation. The document view and statutory
+     summary are fetched on demand so the list action works without opening
+     a modal first. */
+  async function loadForPrint() {
+    if (docView?.doc && gstData?.ewayBill) return;
+    await refreshData({ withDocument: true });
+  }
+
+  async function printEwayBillSheet() {
+    if (!ewbRegistered) return;
+    setBusy(true);
     try {
-      const win = ewbFrameRef.current?.contentWindow;
-      if (win) {
-        win.focus();
-        win.print();
-        return;
-      }
-    } catch { /* fallback below */ }
-    window.open(`/api/gstzen/interstore/${id}?pdf=1`, '_blank', 'noopener');
+      await loadForPrint();
+      setPrintingEwb(true);
+      setTimeout(() => printPortal(ewbPrintRef, () => setPrintingEwb(false)), 60);
+    } catch (err) {
+      setMessage(err?.message || 'Unable to load the E-Way Bill for printing.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function printCombined() {
+    if (!canCombinedPrint) {
+      setMessage('Generate both the E-Invoice (IRN) and the E-Way Bill before combined printing.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await refreshData({ withDocument: true });
+      setPrintingCombined(true);
+      setTimeout(() => printPortal(combinedPrintRef, () => setPrintingCombined(false)), 60);
+    } catch (err) {
+      setMessage(err?.message || 'Unable to load documents for printing.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   const blockedReason = gstData?.readiness?.blockedReason || '';
   const ack = gstData?.acknowledgement || docView?.acknowledgement;
   const einvRegistered = einvState?.status === 'GENERATED' || Boolean(einvState?.irn);
   const ewbRegistered = ewbState?.status === 'GENERATED' && Boolean(ewbState?.ewbNo);
+  /* Combined printing requires an active (non-cancelled) IRN and E-Way Bill
+     on this same invoice. A cancelled document keeps its IRN/EWB number in
+     the record, so status - not the number alone - decides availability. */
+  const einvPrintable = einvState?.status === 'GENERATED' && Boolean(einvState?.irn);
+  const canCombinedPrint = Boolean(einvPrintable && ewbRegistered && !busy);
+  const ewbFull = gstData?.ewayBill || ewbState;
+  const ewbSheetProps = {
+    doc: docView?.doc,
+    parties: docView?.parties,
+    ewayBill: ewbFull,
+    transport: gstData?.transport || {},
+    generatedBy: ewbFull?.generatedBy || '',
+    qrSrc: ewbFull?.hasQr ? `/api/gstzen/interstore/${id}?qr=1` : '',
+    environment: gstData?.environment || '',
+  };
 
   const modalContent = modal ? (
     <div
@@ -199,7 +252,7 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
           )}
           {modal === 'ewayBill' && ewbRegistered && (
             <>
-              <button type="button" className="btn btn-primary" onClick={printEwayBill}>Print</button>
+              <button type="button" className="btn btn-primary" onClick={printEwayBillSheet} disabled={busy}>Print</button>
               <a
                 className="btn btn-outline"
                 href={`/api/gstzen/interstore/${id}?pdf=1&download=1`}
@@ -325,46 +378,18 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
           {/* ----------------------------------------------- E-WAY BILL MODAL -- */}
           {modal === 'ewayBill' && !loading && ewbRegistered && (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-emerald-200 bg-emerald-50/60 px-3 py-2">
-                <div className="flex flex-wrap gap-x-5 gap-y-1">
-                  <span><b>E-Way Bill No:</b> <span className="font-mono font-semibold">{ewbState.ewbNo}</span></span>
-                  <span><b>Valid Till:</b> {fmtDateTime(ewbState.validTill)}</span>
-                  {docView?.doc && <span><b>Invoice:</b> {docView.doc.invoiceNo} ({fmtDate(docView.doc.invoiceDate)})</span>}
+              {docView?.doc && docView?.parties ? (
+                <div className="mx-auto max-w-3xl">
+                  <EWayBillSheet {...ewbSheetProps} />
                 </div>
-              </div>
-
-              {model && (
-                <div className="overflow-x-auto rounded border border-line">
-                  <table className="dt w-full">
-                    <thead>
-                      <tr>
-                        <th>HSN</th><th>Item Description</th><th className="!text-right">Qty</th><th>UOM</th>
-                        <th className="!text-right">Taxable</th><th className="!text-right">Tax %</th><th className="!text-right">Net</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {model.rows.map((r, i) => (
-                        <tr key={r.key || i}>
-                          <td>{r.hsn || '—'}</td>
-                          <td>{r.itemName || '—'}</td>
-                          <td className="!text-right">{qtyFmt.format(r.qty)}</td>
-                          <td>{r.uom || '—'}</td>
-                          <td className="!text-right">{moneyFmt.format(r.beforeTax)}</td>
-                          <td className="!text-right">{r.gstPct}%</td>
-                          <td className="!text-right font-semibold">{moneyFmt.format(r.netAmount)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              ) : (
+                <div className="rounded border border-line bg-slate-50 p-3">
+                  <div><b>E-Way Bill No:</b> <span className="font-mono font-semibold">{ewbState.ewbNo}</span></div>
+                  <div><b>Valid Till:</b> {fmtDateTime(ewbState.validTill)}</div>
+                  {docView?.doc && <div><b>Invoice:</b> {docView.doc.invoiceNo} ({fmtDate(docView.doc.invoiceDate)})</div>}
+                  <div className="mt-1 text-inkmuted">Loading compact E-Way Bill summary…</div>
                 </div>
               )}
-
-              <iframe
-                ref={ewbFrameRef}
-                src={`/api/gstzen/interstore/${id}?pdf=1`}
-                title="Official E-Way Bill PDF"
-                className="h-[58vh] w-full rounded border border-line bg-slate-100"
-              />
 
               {gstData?.canManage && (
                 <details className="rounded border border-line/70 px-3 py-2">
@@ -493,10 +518,24 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
         >
           E-Way Bill
         </button>
+        <button
+          type="button"
+          className={buttonStyle('', { compact })}
+          disabled={!canCombinedPrint}
+          title={canCombinedPrint
+            ? 'Print E-Invoice and compact E-Way Bill together'
+            : !einvPrintable
+              ? 'E-Invoice (IRN) is not generated or has been cancelled.'
+              : 'E-Way Bill is not generated or has been cancelled.'}
+          onClick={printCombined}
+        >
+          Print E-Invoice &amp; E-Way Bill
+        </button>
       </div>
       {mounted && modalContent && createPortal(modalContent, document.body)}
       {mounted && printingSheet && docView?.doc && model && createPortal(
-        <div className={'print-doc ' + styles.printCopy} ref={printSheetRef}>
+        <div className={'print-doc gst-print-target ' + styles.printCopy} ref={printSheetRef}>
+          <style>{PRINT_SCOPE}</style>
           <InvoiceSheet
             doc={docView.doc}
             parties={docView.parties}
@@ -504,6 +543,29 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
             statutory={gstData || docView.statutory}
             model={model}
           />
+        </div>,
+        document.body
+      )}
+      {mounted && printingEwb && docView?.doc && docView?.parties && ewbRegistered && createPortal(
+        <div className={'print-doc gst-print-target ' + styles.printCopy} ref={ewbPrintRef}>
+          <style>{PRINT_SCOPE}</style>
+          <EWayBillSheet {...ewbSheetProps} />
+        </div>,
+        document.body
+      )}
+      {mounted && printingCombined && docView?.doc && docView?.parties && model && einvPrintable && ewbRegistered && createPortal(
+        <div className={'print-doc gst-print-target ' + styles.printCopy} ref={combinedPrintRef}>
+          <style>{PRINT_SCOPE}</style>
+          <InvoiceSheet
+            doc={docView.doc}
+            parties={docView.parties}
+            acknowledgement={ack}
+            statutory={gstData || docView.statutory}
+            model={model}
+          />
+          <div style={{ breakBefore: 'page' }}>
+            <EWayBillSheet {...ewbSheetProps} />
+          </div>
         </div>,
         document.body
       )}

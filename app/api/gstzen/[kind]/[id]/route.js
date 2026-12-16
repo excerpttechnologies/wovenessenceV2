@@ -6,7 +6,8 @@ import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { screenDenial, SCREENS, ACTIONS } from '@/lib/screenPermission';
 import { buildINV01 } from '@/lib/gstzen/buildINV01';
-import { fetchEwayBillPdf } from '@/lib/gstzen/client';
+import { fetchEwayBillPdf, fetchEwayBillQr } from '@/lib/gstzen/client';
+import User from '@/models/User';
 import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
 import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { gstzenReadiness, invoiceModels, processGstzenInvoice, statutoryMutationFilter, statutorySummary } from '@/lib/gstzen/service';
@@ -20,6 +21,14 @@ const json = (data, status = 200) => Response.json(data, { status });
 const actions = new Set(['invoice', 'ewayBill', 'refreshEwb', 'reviewEwb', 'reconcileInvoice', 'cancelInvoice', 'cancelEwb', 'applyGstRounding']);
 const unregisteredStatuses = [null, 'PENDING', 'FAILED'];
 const pendingReceiving = { $in: [null, '', 'pending'] };
+const ewbGenerationOps = new Set(['ewayBill', 'combined', 'ewbByInvoice', 'standaloneEwb']);
+
+async function ewayBillGeneratedBy(doc) {
+  const actor = [...(doc.gstzen?.audit || [])].reverse().find(entry => ewbGenerationOps.has(entry.operation))?.actor;
+  if (!actor || !isValidObjectId(actor)) return '';
+  const user = await User.findById(actor).select('name email').lean().catch(() => null);
+  return user?.name || user?.email || '';
+}
 
 function interstoreHasDownstreamRecords(doc) {
   return !pendingReceiving.$in.includes(doc.receivingStatus ?? null) || Boolean(doc.purchaseInvoiceId)
@@ -109,10 +118,24 @@ export async function GET(request, { params }) {
       return json({ error: 'Unable to retrieve the E-Way Bill PDF from GSTZen.' }, 502);
     }
   }
+  if (new URL(request.url).searchParams.get('qr') === '1') {
+    if (!doc.ewayBill?.qrCodeUrl || doc.ewayBill.status !== 'GENERATED') return json({ error: 'No active E-Way Bill QR code is available.' }, 404);
+    try {
+      const asset = await fetchEwayBillQr(doc.ewayBill.qrCodeUrl, doc.gstzen.sellerGstin, doc.gstzen.environment);
+      return new Response(asset.body, { headers: { 'Content-Type': asset.contentType, 'Cache-Control': 'private, no-store' } });
+    } catch {
+      return json({ error: 'Unable to retrieve the E-Way Bill QR code from GSTZen.' }, 502);
+    }
+  }
   const correction = canManage ? roundingCorrection(kind, doc) : null;
   const requiresStoreReconciliation = canManage && kind === 'interstore' && doc.einvoice?.status === 'FAILED'
     && /saved CGST .* and SGST .* differ/i.test(doc.einvoice.errorMessage || '') && interstoreHasDownstreamRecords(doc);
-  return json({ ...statutorySummary(doc), canManage,
+  const summary = statutorySummary(doc);
+  if (summary.ewayBill?.status === 'GENERATED') {
+    summary.ewayBill.generatedBy = await ewayBillGeneratedBy(doc);
+    summary.ewayBill.hasQr = Boolean(doc.ewayBill?.qrCodeUrl);
+  }
+  return json({ ...summary, canManage,
     ...(doc.gstzen?.transport ? { transport: doc.gstzen.transport } : {}),
     ...(correction ? { gstRounding: { ...correction.preview, updatedAt: doc.updatedAt.toISOString() } } : {}),
     ...(requiresStoreReconciliation ? { gstRoundingBlockedReason: 'Reconcile the receiving or adjustment records before correcting GST on this invoice.' } : {}),
