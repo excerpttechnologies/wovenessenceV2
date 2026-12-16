@@ -25,13 +25,54 @@ test('real MTR and batch quantities sum without combining units in the quantity 
   assert.equal(view.rows.length, 2);
 });
 
-test('HSN, tax, UOM, tax treatment and billing differences produce separate invoice rows', () => {
+test('keeps HSN, tax, UOM and tax treatment separate and groups differences in rates and discounts', () => {
   const items = [item, { ...item, hsn: '500720' }, { ...item, gstPct: 12 }, { ...item, uom: 'MTR' },
     { ...item, gstTreatment: 'sez' }, { ...item, unitRate: 1500 }, { ...item, discountPct: 10 },
     { ...item, gstMode: GST_MODE.IGST }];
-  assert.equal(storeInvoicePresentation(posted(items)).rows.length, items.length);
+  const doc = posted(items);
+  assert.equal(storeInvoicePresentation(doc).rows.length, 6);
+  assert.equal(storeInvoicePresentation(doc, { consolidate: false }).rows.length, 8);
   const unmapped = [{...item, itemCode: '', itemName: 'Fabric'}, {...item, itemCode: '', itemName: 'Fabric'}];
   assert.equal(storeInvoicePresentation(posted(unmapped)).rows.length, 2);
+});
+
+test('weights the taxable rate across delivery challans and preserves discounts and source details', () => {
+  const doc = posted([
+    { ...item, itemId: 'fabric-master', qty: 1, unitRate: 250, barcodeNo: 'A', challanNo: 'DC/1' },
+    { ...item, itemId: 'fabric-master', qty: 2, unitRate: 100, discountPct: 10, barcodeNo: 'B', challanNo: 'DC/2' },
+  ]);
+  const original = structuredClone(doc);
+  const view = storeInvoicePresentation(doc);
+  assert.equal(view.rows.length, 1);
+  const [row] = view.rows;
+  assert.equal(row.qty, 3);
+  assert.equal(row.beforeTax, 430);
+  assert.equal(row.averageRate, 430 / 3);
+  assert.equal(row.discount, 20);
+  assert.equal(r2(r2(row.averageRate) * row.qty), 429.99);
+  assert.deepEqual(row.barcodes.map(line => [line.barcodeNo, line.challanNo, line.unitRate]), [['A', 'DC/1', 250], ['B', 'DC/2', 100]]);
+  assert.deepEqual(view.discrepancies, []);
+  assert.deepEqual(doc, original);
+});
+
+test('uses item IDs ahead of code and keeps ambiguous legacy lines and matching names separate', () => {
+  const view = storeInvoicePresentation(posted([
+    { ...item, itemId: 'first', itemName: 'Fabric' },
+    { ...item, itemId: 'second', itemName: 'Fabric' },
+    { ...item, itemId: 'first', itemCode: 'OLD-CODE', itemName: 'Fabric' },
+    { ...item, itemCode: 'OLD-CODE', itemName: 'Fabric' },
+    { ...item, itemName: 'Fabric' },
+    { ...item, itemCode: 'different', itemName: 'Fabric' },
+  ]));
+  assert.deepEqual(view.rows.map(row => row.qty), [3, 1, 1, 1]);
+});
+
+test('reports a header discrepancy without changing the saved amount', () => {
+  const doc = { ...posted([item]), netValue: 1261 };
+  assert.deepEqual(storeInvoicePresentation(doc).discrepancies, [
+    { label: 'Net amount', saved: 1261, subtotal: 1260 },
+  ]);
+  assert.equal(doc.netValue, 1261);
 });
 
 test('saved taxable, split GST and net amounts reconcile after grouping, including paisa and final rounding', () => {

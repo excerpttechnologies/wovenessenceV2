@@ -4,7 +4,8 @@ import StoreTradeDocument from '@/components/StoreTradeDocument';
 
 /* Print Inter Store Sales Invoice. */
 
-export default function StoreSalesInvoicePrintPage({ params }) {
+export default function StoreSalesInvoicePrintPage({ params, searchParams }) {
   const { id } = use(params);
-  return <StoreTradeDocument kind="invoice" id={id} />;
+  const { document } = use(searchParams);
+  return <StoreTradeDocument kind="invoice" id={id} statutoryPrint={document === 'statutory'} />;
 }

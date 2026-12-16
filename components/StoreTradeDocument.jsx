@@ -13,7 +13,7 @@ import InterStoreStatutoryActions from './InterStoreStatutoryActions';
 import styles from './StoreTradeDocument.module.css';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
-const quantity = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+const quantity = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 });
 const inr = (value) => value == null ? '—' : currency.format(value);
 const date = (value) => value ? new Date(value).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—';
 const businessName = (business) => business?.businessPrintName || business?.name;
@@ -41,13 +41,16 @@ function Party({ business, location, billingAddress, gstin }) {
   </>;
 }
 
-export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }) {
+export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, consolidated = false }) {
   const { rows, taxRows, showIgst, showLocal, gross, discount } = model;
   const amountColumns = [...(showLocal ? ['CGST', 'SGST'] : []), ...(showIgst ? ['IGST'] : [])];
+  const summaryOnly = consolidated && Boolean(statutory?.einvoice?.irn || statutory?.ewayBill?.ewbNo);
+  const qrCode = summaryOnly ? null : acknowledgement?.qrCode;
+  const showDiscount = consolidated && rows.some(row => row.discount !== 0);
   return <article className={styles.sheet}>
-    <header className={`border border-line p-3 text-center ${acknowledgement?.qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
+    <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
       <div>
-      <h2 className="text-base font-bold uppercase">Tax Invoice</h2>
+      <h2 className="text-base font-bold uppercase">{summaryOnly ? 'Invoice Item Summary' : 'Tax Invoice'}</h2>
       {acknowledgement?.sandbox || statutory?.environment === 'sandbox' ? <p className="font-bold">SANDBOX TEST DOCUMENT</p> : null}
       {(statutory?.queued && !acknowledgement || (statutory?.einvoice?.required || statutory?.einvoice?.status === 'FAILED') && !acknowledgement?.qrCode)
         && <p className="font-bold">STATUTORY REGISTRATION INCOMPLETE</p>}
@@ -57,7 +60,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }
         <Party business={parties.seller} location={parties.source} />
       </div>
       </div>
-      {acknowledgement?.qrCode && <img src={acknowledgement.qrCode} width="148" height="148" alt="Signed e-invoice QR code" className="size-[148px] [image-rendering:pixelated]" />}
+      {qrCode && <img src={qrCode} width="148" height="148" alt="Signed e-invoice QR code" className="size-[148px] [image-rendering:pixelated]" />}
     </header>
     <div className={styles.details + ' border-x border-b border-line p-3'}>
       <div>
@@ -79,12 +82,15 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }
     </div>
     <div className={styles.scrollTable}>
       <table className={styles.table} aria-label="Tax Invoice items">
-        <Heads labels={['Sl No', 'HSN', 'Item Name', 'Qty', 'UOM', 'Rate', 'Taxable Amount', 'Tax %', ...amountColumns, 'Amount']} />
+        <Heads labels={['Sl No', 'HSN', 'Item Name', 'Qty', 'UOM', consolidated ? 'Avg. Rate' : 'Rate',
+          ...(showDiscount ? ['Discount'] : []), 'Taxable Amount', 'Tax %', ...amountColumns, 'Amount']} />
         <tbody>{rows.map((row, index) => (
           <tr key={row.key}>
-            <td>{index + 1}</td><td>{row.hsn || '—'}</td><td>{row.itemName || '—'}</td>
+            <td>{row.serialNumber ?? index + 1}</td><td>{row.hsn || '—'}</td><td>{row.itemName || '—'}</td>
             <td className={styles.number}>{quantity.format(row.qty)}</td><td>{row.uom || '—'}</td>
-            <td className={styles.number}>{inr(row.unitRate)}</td><td className={styles.number}>{inr(row.beforeTax)}</td>
+            <td className={styles.number}>{inr(consolidated ? row.averageRate : row.unitRate)}</td>
+            {showDiscount && <td className={styles.number}>{inr(row.discount)}</td>}
+            <td className={styles.number}>{inr(row.beforeTax)}</td>
             <td className={styles.number}>{row.gstPct}%</td>
             {amountColumns.map(name => <td key={name} className={styles.number}>{inr(row[name.toLowerCase()])}</td>)}
             <td className={styles.number}>{inr(row.netAmount)}</td>
@@ -92,6 +98,12 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }
         ))}</tbody>
       </table>
     </div>
+    {showDiscount && <p className="mt-1 px-2 text-xs">Avg. Rate is the taxable rate after discounts.</p>}
+    {consolidated && model.discrepancies.length > 0 && <div role="status" className="border border-amber-300 p-2">
+      <p className="font-semibold">Saved invoice totals differ from the item totals</p>
+      <ul className="list-disc pl-4">{model.discrepancies.map(({ label, saved, subtotal }) =>
+        <li key={label}>{label} · Saved {inr(saved)} · Items {inr(subtotal)}</li>)}</ul>
+    </div>}
     <div className={styles.details + ' border-x border-b border-line p-3'}>
       <div>
         <div className="font-semibold">Total Quantity</div>
@@ -148,7 +160,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }
   </article>;
 }
 
-export default function StoreTradeDocument({ kind, id, onClose, printPreview = false, sales = false }) {
+export default function StoreTradeDocument({ kind, id, onClose, printPreview = false, sales = false, statutoryPrint = false }) {
   const challan = kind === 'challan';
   const route = challan ? 'deliverychallan' : 'salesinvoice';
   const printContent = useRef(null);
@@ -204,15 +216,24 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
     }
   }
 
-  const model = useMemo(() => data && !challan ? storeInvoicePresentation(data.doc) : null, [data, challan]);
-  const printSheet = data && (challan ? <StoreChallanPrintSheet {...data} /> : <InvoiceSheet {...data} model={model} />);
+  const consolidated = !sales && !statutoryPrint;
+  const model = useMemo(() => data && !challan ? storeInvoicePresentation(data.doc, { consolidate: !sales }) : null, [data, challan, sales]);
+  const statutoryDoc = useMemo(() => data && statutoryPrint && data.signedInvoice ? { ...data.doc, ...data.signedInvoice } : data?.doc,
+    [data, statutoryPrint]);
+  const statutoryModel = useMemo(() => statutoryPrint && statutoryDoc
+    ? storeInvoicePresentation(statutoryDoc, { consolidate: false, preserveRows: Boolean(data?.signedInvoice) }) : null,
+  [statutoryPrint, statutoryDoc, data?.signedInvoice]);
+  const invoiceSheet = data && !challan && <InvoiceSheet {...data} doc={statutoryDoc} model={statutoryModel || model} consolidated={consolidated} />;
+  const printSheet = data && (challan ? <StoreChallanPrintSheet {...data} /> : invoiceSheet);
   /* The challan has ONE document design: the print sheet. The list's View
      popup and the print page both render it (preview styling on screen), so
      what the operator sees is exactly what comes out of the printer. */
   const screenSheet = data && (challan
     ? <StoreChallanPrintSheet {...data} preview />
-    : <InvoiceSheet {...data} model={model} />);
+    : invoiceSheet);
   const title = challan ? 'Delivery Challan' : 'Sales Invoice';
+  const printHref = '/admin/transaction/interstoresell/salesinvoice/print/' + id;
+  const registered = Boolean(data?.statutory?.einvoice?.irn || data?.statutory?.ewayBill?.ewbNo);
 
   return <section className={printPreview ? 'bg-white' : 'card'} aria-label={'View Interstore ' + title}>
     <div className={printPreview ? 'flex flex-wrap items-center gap-2 border-b border-line px-4 py-2' : 'card-head flex-wrap gap-2'}>
@@ -220,11 +241,13 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       <span className="flex-1" />
       {model && <button type="button" className="btn btn-outline" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide Barcode Details' : 'View Barcode Details'}</button>}
-      {!challan && !sales && !printPreview && data && (
+      {model && !sales && registered && <Link className="btn btn-outline" href={printHref + (statutoryPrint ? '' : '?document=statutory')}>
+        {statutoryPrint ? 'View Item Summary' : 'View Statutory Invoice'}
+      </Link>}
+      {!challan && !sales && !printPreview && !statutoryPrint && data && (
         <InterStoreStatutoryActions
           id={id}
           initialSummary={data.statutory}
-          onPrintInvoice={print}
           onChange={() => setRevision(value => value + 1)}
         />
       )}
@@ -323,7 +346,8 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
         {model.rows.map(row => <details key={row.key} className="border-b border-line py-2">
           <summary>{row.itemName || 'Item'} · {quantity.format(row.qty)} {row.uom}</summary>
           <ul className="ml-5 mt-1 list-disc">{row.barcodes.map((line, index) => (
-            <li key={line.lineId || index}>{line.barcodeNo} · {quantity.format(line.qty)} {line.uom} {line.dcNo && '· ' + line.dcNo}</li>
+            <li key={line.lineId || index}>{line.barcodeNo} · {quantity.format(line.qty)} {line.uom} · Unit rate {inr(line.unitRate)}
+              {(line.challanNo || line.dcNo) && ' · ' + (line.challanNo || line.dcNo)}</li>
           ))}</ul>
         </details>)}
       </section>}

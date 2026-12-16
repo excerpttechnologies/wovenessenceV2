@@ -7,7 +7,7 @@ import { buildINV01, gstDate, validGstin } from '../lib/gstzen/buildINV01.js';
 import { salesInvoiceRounding } from '../lib/gstzen/salesInvoiceRounding.js';
 import { gstzenRequest } from '../lib/gstzen/client.js';
 import { invoiceEligibility } from '../lib/gstzen/eligibility.js';
-import { readInvoiceResponse, recoveredInvoiceResponse, readEwbResponse } from '../lib/gstzen/responses.js';
+import { readInvoiceResponse, recoveredInvoiceResponse, readEwbResponse, signedInvoicePrintData } from '../lib/gstzen/responses.js';
 
 const seller = { gstin: '29AADCG4992P1ZP', legalName: 'Test seller', city: 'Bengaluru', address: 'Demo Road', pin: 560001, stateCode: '29' };
 const buyer = { gstin: '29AAFCC9980M1ZR', legalName: 'Test buyer', city: 'Bengaluru', address: 'Test Road', pin: 560077, stateCode: '29' };
@@ -201,7 +201,7 @@ test('blocks a production label and marks uncertain network outcomes for reconci
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test('consolidates matching barcode lines in buildINV01 when consolidate is true without altering totals', () => {
+test('preserves statutory lines when the sum of the original GST does not equal the grouped tax', () => {
   const qtys = [11.4, 11.2, 10.9, 11.5, 11.1, 11.6, 11.3, 11.0, 11.2, 11.4, 11.1, 11.3, 11.5, 11.2, 11.0, 11.4, 11.3, 11.1, 11.2, 11.4];
   const baseLine = { itemCode: '10.CTNSLK-SL', itemName: '10.CTNSLK-SL', hsn: '500790', uom: 'MTR', unitRate: 349, gstPct: 5 };
   const rawItems = qtys.map((qty, idx) => ({ ...baseLine, barcodeNo: `12A${1000 + idx}`, qty }));
@@ -214,22 +214,38 @@ test('consolidates matching barcode lines in buildINV01 when consolidate is true
     ...salesInvoiceRounding({ ...totals, invoiceNo: 'TFW/26/0209', gstMode: 'cgst_sgst' }, { allocateLineRoundOff: true })?.fields,
   };
   const consolidated = buildINV01(inv, { seller, buyer, consolidate: true });
-  assert.equal(consolidated.ItemList.length, 1);
-  assert.equal(consolidated.ItemList[0].Qty, 225.1);
-  assert.equal(consolidated.ItemList[0].UnitPrice, 349);
-  assert.equal(consolidated.ItemList[0].AssAmt, inv.taxableValue);
+  assert.deepEqual(consolidated.ItemList, buildINV01(inv, { seller, buyer }).ItemList);
   assert.equal(consolidated.ValDtls.CgstVal, inv.cgstTotal);
   assert.equal(consolidated.ValDtls.SgstVal, inv.sgstTotal);
   assert.equal(consolidated.ValDtls.TotInvVal, inv.netValue);
-  // Distinct rates or HSN remain split cleanly
-  const mixedRaw = [rawItems[0], { ...rawItems[1], unitRate: 399 }];
-  const mixedTotals = applyStoreTotals(mixedRaw, { mode: 'cgst_sgst', roundInvoice: true });
-  const mixed = {
-    invoiceNo: 'TFW/26/0210',
-    invoiceDate: new Date('2026-12-16'),
-    gstMode: 'cgst_sgst',
-    ...mixedTotals,
-    ...salesInvoiceRounding({ ...mixedTotals, invoiceNo: 'TFW/26/0210', gstMode: 'cgst_sgst' }, { allocateLineRoundOff: true })?.fields,
-  };
-  assert.equal(buildINV01(mixed, { seller, buyer, consolidate: true }).ItemList.length, 2);
+});
+
+test('consolidates differing rates for statutory submission when the weighted gross, discount and GST reconcile', () => {
+  const base = { ...line, itemCode: 'FABRIC', qty: 1, unitRate: 100, discountPct: 0 };
+  const invoice = fixture([base, { ...base, qty: 3, unitRate: 150, discountPct: 20 }, { ...base, hsn: '500790' }]);
+  const original = buildINV01(invoice, { seller, buyer });
+  const grouped = buildINV01(invoice, { seller, buyer, consolidate: true });
+  assert.equal(original.ItemList.length, 3);
+  assert.equal(grouped.ItemList.length, 2);
+  const [merged] = grouped.ItemList;
+  assert.deepEqual([merged.Qty, merged.UnitPrice, merged.TotAmt, merged.Discount, merged.AssAmt], [4, 137.5, 550, 90, 460]);
+  assert.deepEqual([merged.CgstAmt, merged.SgstAmt, merged.TotItemVal], [11.5, 11.5, 483]);
+  assert.deepEqual(grouped.ValDtls, original.ValDtls);
+
+  const precision = fixture([{ ...base, qty: 100, unitRate: 1, gstPct: 0 }, { ...base, qty: 101, unitRate: 2, gstPct: 0 }]);
+  assert.equal(buildINV01(precision, { seller, buyer, consolidate: true }).ItemList.length, 2);
+});
+
+test('statutory printing uses the registered lines and amounts from the signed invoice', () => {
+  const base = { ...line, itemCode: 'FABRIC', qty: 1, unitRate: 100, discountPct: 0 };
+  const invoice = fixture([base, { ...base, unitRate: 200 }]);
+  const registered = buildINV01(invoice, { seller, buyer });
+  const Irn = 'e'.repeat(64);
+  const token = Buffer.from(JSON.stringify({ iss: 'NIC', data: JSON.stringify({ Irn, ...registered }) })).toString('base64url');
+  const doc = { ...invoice, einvoice: { status: 'GENERATED', irn: Irn, signedInvoice: 'header.' + token + '.signature' } };
+  const print = signedInvoicePrintData(doc);
+  assert.deepEqual(print.items.map(item => [item.serialNumber, item.unitRate, item.beforeTax]), [['1', 100, 100], ['2', 200, 200]]);
+  assert.equal(print.netValue, registered.ValDtls.TotInvVal);
+  assert.equal(buildINV01(invoice, { seller, buyer, consolidate: true }).ItemList.length, 1);
+  assert.equal(signedInvoicePrintData({ ...doc, invoiceNo: 'INV/999' }), null);
 });

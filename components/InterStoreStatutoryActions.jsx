@@ -37,7 +37,7 @@ function buttonStyle(status, { hasDoc = false, queued = false, compact = false }
   return `${base} border-line bg-white text-ink hover:bg-slate-50`;
 }
 
-export default function InterStoreStatutoryActions({ id, initialSummary = null, compact = false, onPrintInvoice = null, onChange }) {
+export default function InterStoreStatutoryActions({ id, initialSummary = null, compact = false, onChange }) {
   const [mounted, setMounted] = useState(false);
   const [summary, setSummary] = useState(initialSummary);
   const [modal, setModal] = useState(''); // '' | 'einvoice' | 'ewayBill'
@@ -69,6 +69,10 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
     () => (docView?.doc ? storeInvoicePresentation(docView.doc) : null),
     [docView]
   );
+  const statutoryDoc = useMemo(() => docView?.signedInvoice ? { ...docView.doc, ...docView.signedInvoice } : docView?.doc, [docView]);
+  const statutoryModel = useMemo(() => statutoryDoc
+    ? storeInvoicePresentation(statutoryDoc, { consolidate: false, preserveRows: Boolean(docView?.signedInvoice) }) : null,
+  [statutoryDoc, docView?.signedInvoice]);
 
   async function refreshData({ withDocument = false } = {}) {
     setLoading(true);
@@ -150,10 +154,6 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
   }
 
   function printEinvoice() {
-    if (onPrintInvoice) {
-      onPrintInvoice();
-      return;
-    }
     if (!docView?.doc) return;
     setPrintingSheet(true);
     setTimeout(() => printPortal(printSheetRef, () => setPrintingSheet(false)), 60);
@@ -210,8 +210,9 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
   const canCombinedPrint = Boolean(einvPrintable && ewbRegistered && !busy);
   const ewbFull = gstData?.ewayBill || ewbState;
   const ewbSheetProps = {
-    doc: docView?.doc,
+    doc: statutoryDoc,
     parties: docView?.parties,
+    itemRows: model?.rows,
     ewayBill: ewbFull,
     transport: gstData?.transport || {},
     generatedBy: ewbFull?.generatedBy || '',
@@ -242,7 +243,7 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
               <button type="button" className="btn btn-primary" onClick={printEinvoice}>Print</button>
               <a
                 className="btn btn-outline"
-                href={`/admin/transaction/interstoresell/salesinvoice/print/${id}`}
+                href={`/admin/transaction/interstoresell/salesinvoice/print/${id}?document=statutory`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -270,14 +271,14 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
           {message && <div role="alert" className="rounded border border-rose-300 bg-rose-50 px-3 py-2 text-rose-800">{message}</div>}
 
           {/* ------------------------------------------------ E-INVOICE MODAL -- */}
-          {modal === 'einvoice' && !loading && einvRegistered && docView?.doc && model && (
+          {modal === 'einvoice' && !loading && einvRegistered && statutoryModel && (
             <div className="space-y-3">
               <InvoiceSheet
-                doc={docView.doc}
+                doc={statutoryDoc}
                 parties={docView.parties}
                 acknowledgement={ack}
                 statutory={gstData || docView.statutory}
-                model={model}
+                model={statutoryModel}
               />
 
               {gstData?.canManage && !['GENERATED', 'RECONCILIATION_REQUIRED'].includes(ewbState?.status) && (
@@ -533,15 +534,15 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
         </button>
       </div>
       {mounted && modalContent && createPortal(modalContent, document.body)}
-      {mounted && printingSheet && docView?.doc && model && createPortal(
+      {mounted && printingSheet && docView?.doc && statutoryModel && createPortal(
         <div className={'print-doc gst-print-target ' + styles.printCopy} ref={printSheetRef}>
           <style>{PRINT_SCOPE}</style>
           <InvoiceSheet
-            doc={docView.doc}
+            doc={statutoryDoc}
             parties={docView.parties}
             acknowledgement={ack}
             statutory={gstData || docView.statutory}
-            model={model}
+            model={statutoryModel}
           />
         </div>,
         document.body
@@ -553,15 +554,15 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
         </div>,
         document.body
       )}
-      {mounted && printingCombined && docView?.doc && docView?.parties && model && einvPrintable && ewbRegistered && createPortal(
+      {mounted && printingCombined && docView?.doc && docView?.parties && statutoryModel && einvPrintable && ewbRegistered && createPortal(
         <div className={'print-doc gst-print-target ' + styles.printCopy} ref={combinedPrintRef}>
           <style>{PRINT_SCOPE}</style>
           <InvoiceSheet
-            doc={docView.doc}
+            doc={statutoryDoc}
             parties={docView.parties}
             acknowledgement={ack}
             statutory={gstData || docView.statutory}
-            model={model}
+            model={statutoryModel}
           />
           <div style={{ breakBefore: 'page' }}>
             <EWayBillSheet {...ewbSheetProps} />

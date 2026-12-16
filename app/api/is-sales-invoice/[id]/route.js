@@ -14,6 +14,7 @@ import { storeDisplayLines, storeDocumentParties, storeInvoiceAcknowledgement, s
 import { r2 } from '@/lib/storeSell';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { statutoryMutationFilter, statutorySummary } from '@/lib/gstzen/service';
+import { signedInvoicePrintData } from '@/lib/gstzen/responses';
 
 /* /api/is-sales-invoice/<id> - read one, delete one.
 
@@ -52,7 +53,7 @@ export async function GET(req, { params }) {
     const [items, parties, acknowledgement] = await Promise.all([
       storeDisplayLines(invoice), storeDocumentParties(doc), storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment),
     ]);
-    return json({ doc: { ...invoice, items }, parties, acknowledgement, statutory });
+    return json({ doc: { ...invoice, items }, parties, acknowledgement, statutory, signedInvoice: signedInvoicePrintData(doc) });
   }
   return json({ doc: { ...invoice, _id: String(doc._id), statutory } });
 }
