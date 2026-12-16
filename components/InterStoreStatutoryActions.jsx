@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
+import { InvoiceSheet } from './StoreTradeDocument';
+import styles from './StoreTradeDocument.module.css';
 
 const TRANSPORT_FIELDS = [
   ['mode', 'Transport Mode'],
@@ -19,7 +21,6 @@ const moneyFmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: '
 const qtyFmt = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 const fmtDateTime = (value) => (value ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—');
 const fmtDate = (value) => (value ? new Date(value).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—');
-const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 function buttonStyle(status, { hasDoc = false, queued = false, compact = false } = {}) {
   const base = compact
@@ -31,95 +32,7 @@ function buttonStyle(status, { hasDoc = false, queued = false, compact = false }
   return `${base} border-line bg-white text-ink hover:bg-slate-50`;
 }
 
-function partyHtml(business, location, billingAddress, gstin) {
-  const title = esc(business?.businessPrintName || business?.name || '');
-  const loc = esc(location?.name || '');
-  const addr = esc(billingAddress || [location?.addressLine1, location?.addressLine2, location?.city, location?.state].filter(Boolean).join(', ')
-    || [business?.addressLine1, business?.addressLine2, business?.city, business?.state].filter(Boolean).join(', '));
-  const pin = location?.zipCode || business?.zipCode;
-  const gst = gstin || location?.gstin || business?.gstin || '';
-  return `<div style="font-weight:700">${title}</div><div>${loc}</div><div>${addr}</div>${pin ? `<div>PIN ${esc(pin)}</div>` : ''}${gst ? `<div>GSTIN ${esc(gst)}</div>` : ''}`;
-}
-
-function buildEinvoiceHtml({ doc, parties, acknowledgement, statutory, model }) {
-  const showLocal = model?.showLocal;
-  const showIgst = model?.showIgst;
-  const taxHead = `${showLocal ? '<th>CGST</th><th>SGST</th>' : ''}${showIgst ? '<th>IGST</th>' : ''}`;
-  const rowsHtml = (model?.rows || []).map((row, idx) => `
-    <tr>
-      <td>${idx + 1}</td>
-      <td>${esc(row.hsn || '—')}</td>
-      <td>${esc(row.itemName || '—')}</td>
-      <td style="text-align:right">${qtyFmt.format(row.qty || 0)}</td>
-      <td>${esc(row.uom || '—')}</td>
-      <td style="text-align:right">${esc(moneyFmt.format(row.unitRate || 0))}</td>
-      <td style="text-align:right">${esc(moneyFmt.format(row.beforeTax || 0))}</td>
-      <td style="text-align:right">${Number(row.gstPct || 0)}%</td>
-      ${showLocal ? `<td style="text-align:right">${esc(moneyFmt.format(row.cgst || 0))}</td><td style="text-align:right">${esc(moneyFmt.format(row.sgst || 0))}</td>` : ''}
-      ${showIgst ? `<td style="text-align:right">${esc(moneyFmt.format(row.igst || 0))}</td>` : ''}
-      <td style="text-align:right">${esc(moneyFmt.format(row.netAmount || 0))}</td>
-    </tr>`).join('');
-
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8" />
-<title>E-Invoice ${esc(doc?.invoiceNo || '')}</title>
-<style>
-  @page { size: A4; margin: 12mm; }
-  body { font-family: Arial, sans-serif; color: #111827; font-size: 11px; margin: 0; }
-  .box { border: 1px solid #d1d5db; padding: 10px; }
-  .hdr { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; border: 1px solid #d1d5db; border-top: 0; padding: 10px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
-  th, td { border: 1px solid #d1d5db; padding: 5px 6px; font-size: 10.5px; }
-  th { background: #f3f4f6; text-align: left; }
-  .tot { margin-top: 8px; display: flex; justify-content: flex-end; }
-  .tot table { width: 280px; }
-</style>
-</head>
-<body>
-  <div class="box hdr">
-    <div>
-      <h2 style="margin:0 0 4px 0;font-size:15px;">REGISTERED E-INVOICE (TAX INVOICE)</h2>
-      ${statutory?.environment === 'sandbox' ? '<div style="font-weight:700;color:#b45309">SANDBOX TEST DOCUMENT</div>' : ''}
-      ${partyHtml(parties?.seller, parties?.source)}
-    </div>
-    ${acknowledgement?.qrCode ? `<img src="${esc(acknowledgement.qrCode)}" width="132" height="132" alt="QR Code" style="image-rendering:pixelated;border:1px solid #e5e7eb;" />` : ''}
-  </div>
-  <div class="grid">
-    <div>
-      <div style="font-weight:700;margin-bottom:4px;">BILL TO</div>
-      ${partyHtml(parties?.buyer, parties?.destination || { name: doc?.toLocationName }, doc?.customerAddress, doc?.customerGstn)}
-    </div>
-    <div>
-      <div><b>Invoice No:</b> ${esc(doc?.invoiceNo || '—')}</div>
-      <div><b>Invoice Date:</b> ${esc(fmtDate(doc?.invoiceDate))}</div>
-      <div><b>DC Reference:</b> ${esc((doc?.deliveryChallanNos || []).join(', ') || '—')}</div>
-      <div><b>IRN:</b> <span style="word-break:break-all">${esc(acknowledgement?.irn || statutory?.einvoice?.irn || '—')}</span></div>
-      <div><b>Ack No:</b> ${esc(acknowledgement?.ackNo || statutory?.einvoice?.ackNo || '—')}</div>
-      <div><b>Ack Date:</b> ${esc(fmtDateTime(acknowledgement?.ackDate || statutory?.einvoice?.ackDate))}</div>
-      ${statutory?.ewayBill?.ewbNo ? `<div><b>E-Way Bill No:</b> ${esc(statutory.ewayBill.ewbNo)}</div>` : ''}
-    </div>
-  </div>
-  <table>
-    <thead><tr><th>Sl</th><th>HSN</th><th>Item Description</th><th>Qty</th><th>UOM</th><th>Rate</th><th>Taxable</th><th>GST%</th>${taxHead}<th>Amount</th></tr></thead>
-    <tbody>${rowsHtml}</tbody>
-  </table>
-  <div class="tot">
-    <table>
-      <tr><td>Taxable Value</td><td style="text-align:right">${esc(moneyFmt.format(doc?.taxableValue || 0))}</td></tr>
-      ${showLocal ? `<tr><td>CGST</td><td style="text-align:right">${esc(moneyFmt.format(doc?.cgstTotal || 0))}</td></tr><tr><td>SGST</td><td style="text-align:right">${esc(moneyFmt.format(doc?.sgstTotal || 0))}</td></tr>` : ''}
-      ${showIgst ? `<tr><td>IGST</td><td style="text-align:right">${esc(moneyFmt.format(doc?.igstTotal || 0))}</td></tr>` : ''}
-      <tr><td>Round Off</td><td style="text-align:right">${esc(moneyFmt.format(doc?.roundOff || 0))}</td></tr>
-      <tr><th>Net Amount</th><th style="text-align:right">${esc(moneyFmt.format(doc?.netValue || 0))}</th></tr>
-    </table>
-  </div>
-</body>
-</html>`;
-}
-
-export default function InterStoreStatutoryActions({ id, initialSummary = null, compact = false, onChange }) {
+export default function InterStoreStatutoryActions({ id, initialSummary = null, compact = false, onPrintInvoice = null, onChange }) {
   const [mounted, setMounted] = useState(false);
   const [summary, setSummary] = useState(initialSummary);
   const [modal, setModal] = useState(''); // '' | 'einvoice' | 'ewayBill'
@@ -133,6 +46,8 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
   const [recovery, setRecovery] = useState({});
   const [showRounding, setShowRounding] = useState(false);
   const [cancelMode, setCancelMode] = useState('');
+  const [printingSheet, setPrintingSheet] = useState(false);
+  const printSheetRef = useRef(null);
   const ewbFrameRef = useRef(null);
 
   useEffect(() => { setMounted(true); }, []);
@@ -209,53 +124,29 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
     }
   }
 
-  function printEinvoice() {
+  async function printEinvoice() {
+    if (onPrintInvoice) {
+      await onPrintInvoice();
+      return;
+    }
     if (!docView?.doc) return;
-    const html = buildEinvoiceHtml({
-      doc: docView.doc,
-      parties: docView.parties,
-      acknowledgement: gstData?.acknowledgement || docView.acknowledgement,
-      statutory: gstData || docView.statutory,
-      model,
-    });
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    document.body.appendChild(iframe);
-    const cleanup = () => { setTimeout(() => iframe.remove(), 1000); };
-    iframe.onload = () => {
+    setPrintingSheet(true);
+    const cleanup = () => setPrintingSheet(false);
+    window.addEventListener('afterprint', cleanup, { once: true });
+    setTimeout(async () => {
       try {
-        iframe.contentWindow.focus();
-        iframe.contentWindow.print();
+        const imgs = Array.from(printSheetRef.current?.querySelectorAll('img') || []);
+        if (imgs.length) {
+          await Promise.race([
+            Promise.allSettled(imgs.map((img) => (img.complete ? Promise.resolve() : img.decode().catch(() => {})))),
+            new Promise((resolve) => setTimeout(resolve, 1200)),
+          ]);
+        }
+        window.print();
       } finally {
-        cleanup();
+        setTimeout(cleanup, 600);
       }
-    };
-    iframe.srcdoc = html;
-  }
-
-  function downloadEinvoice() {
-    if (!docView?.doc) return;
-    const html = buildEinvoiceHtml({
-      doc: docView.doc,
-      parties: docView.parties,
-      acknowledgement: gstData?.acknowledgement || docView.acknowledgement,
-      statutory: gstData || docView.statutory,
-      model,
-    });
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `einvoice-${String(docView.doc.invoiceNo || id).replace(/[^\w.-]+/g, '_')}.html`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, 60);
   }
 
   function printEwayBill() {
@@ -283,7 +174,7 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
       aria-label={modal === 'einvoice' ? 'E-Invoice Viewer' : 'E-Way Bill Viewer'}
       onClick={(e) => { if (e.target === e.currentTarget) setModal(''); }}
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-line bg-white shadow-xl">
+      <div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-line bg-white shadow-xl">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <h2 className="text-[15px] font-bold">
             {modal === 'einvoice' ? 'E-Invoice' : 'E-Way Bill'}
@@ -296,7 +187,14 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
           {modal === 'einvoice' && einvRegistered && docView?.doc && (
             <>
               <button type="button" className="btn btn-primary" onClick={printEinvoice}>Print</button>
-              <button type="button" className="btn btn-outline" onClick={downloadEinvoice}>Download</button>
+              <a
+                className="btn btn-outline"
+                href={`/admin/transaction/interstoresell/salesinvoice/print/${id}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open Print Sheet
+              </a>
             </>
           )}
           {modal === 'ewayBill' && ewbRegistered && (
@@ -319,62 +217,15 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
           {message && <div role="alert" className="rounded border border-rose-300 bg-rose-50 px-3 py-2 text-rose-800">{message}</div>}
 
           {/* ------------------------------------------------ E-INVOICE MODAL -- */}
-          {modal === 'einvoice' && !loading && einvRegistered && docView?.doc && (
+          {modal === 'einvoice' && !loading && einvRegistered && docView?.doc && model && (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-4 rounded border border-emerald-200 bg-emerald-50/60 p-3">
-                <div className="space-y-1">
-                  <div><b>Status:</b> <span className="pill pill-green">{einvState.status || 'GENERATED'}</span></div>
-                  <div><b>IRN:</b> <span className="break-all font-mono text-[12px]">{ack?.irn || einvState.irn}</span></div>
-                  <div><b>Ack No:</b> {ack?.ackNo || einvState.ackNo || '—'} · <b>Ack Date:</b> {fmtDateTime(ack?.ackDate || einvState.ackDate)}</div>
-                  <div><b>DC Reference:</b> {(docView.doc.deliveryChallanNos || []).join(', ') || '—'}</div>
-                </div>
-                {ack?.qrCode && (
-                  <img src={ack.qrCode} width="128" height="128" alt="Signed E-Invoice QR Code" className="size-[128px] border border-line bg-white [image-rendering:pixelated]" />
-                )}
-              </div>
-
-              {model && (
-                <div className="overflow-x-auto rounded border border-line">
-                  <table className="dt w-full">
-                    <thead>
-                      <tr>
-                        <th>Sl</th><th>HSN</th><th>Item Name</th>
-                        <th className="!text-right">Qty</th><th>UOM</th>
-                        <th className="!text-right">Rate</th><th className="!text-right">Taxable</th>
-                        <th className="!text-right">GST %</th>
-                        {model.showLocal && <><th className="!text-right">CGST</th><th className="!text-right">SGST</th></>}
-                        {model.showIgst && <th className="!text-right">IGST</th>}
-                        <th className="!text-right">Net</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {model.rows.map((r, i) => (
-                        <tr key={r.key || i}>
-                          <td>{i + 1}</td>
-                          <td>{r.hsn || '—'}</td>
-                          <td>{r.itemName || '—'}</td>
-                          <td className="!text-right">{qtyFmt.format(r.qty)}</td>
-                          <td>{r.uom || '—'}</td>
-                          <td className="!text-right">{moneyFmt.format(r.unitRate)}</td>
-                          <td className="!text-right">{moneyFmt.format(r.beforeTax)}</td>
-                          <td className="!text-right">{r.gstPct}%</td>
-                          {model.showLocal && <><td className="!text-right">{moneyFmt.format(r.cgst)}</td><td className="!text-right">{moneyFmt.format(r.sgst)}</td></>}
-                          {model.showIgst && <td className="!text-right">{moneyFmt.format(r.igst)}</td>}
-                          <td className="!text-right font-semibold">{moneyFmt.format(r.netAmount)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              <div className="flex flex-wrap justify-between gap-2 rounded border border-line bg-slate-50 px-3 py-2 text-[12px]">
-                <span><b>Taxable:</b> {moneyFmt.format(docView.doc.taxableValue || 0)}</span>
-                {model?.showLocal && <span><b>CGST:</b> {moneyFmt.format(docView.doc.cgstTotal || 0)} · <b>SGST:</b> {moneyFmt.format(docView.doc.sgstTotal || 0)}</span>}
-                {model?.showIgst && <span><b>IGST:</b> {moneyFmt.format(docView.doc.igstTotal || 0)}</span>}
-                <span><b>Round Off:</b> {moneyFmt.format(docView.doc.roundOff || 0)}</span>
-                <span className="font-bold">Net Amount: {moneyFmt.format(docView.doc.netValue || 0)}</span>
-              </div>
+              <InvoiceSheet
+                doc={docView.doc}
+                parties={docView.parties}
+                acknowledgement={ack}
+                statutory={gstData || docView.statutory}
+                model={model}
+              />
 
               {gstData?.canManage && !['GENERATED', 'RECONCILIATION_REQUIRED'].includes(ewbState?.status) && (
                 <details className="rounded border border-line/70 px-3 py-2">
@@ -633,6 +484,18 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
         </button>
       </div>
       {mounted && modalContent && createPortal(modalContent, document.body)}
+      {mounted && printingSheet && docView?.doc && model && createPortal(
+        <div className={'print-doc ' + styles.printCopy} ref={printSheetRef}>
+          <InvoiceSheet
+            doc={docView.doc}
+            parties={docView.parties}
+            acknowledgement={ack}
+            statutory={gstData || docView.statutory}
+            model={model}
+          />
+        </div>,
+        document.body
+      )}
     </>
   );
 }

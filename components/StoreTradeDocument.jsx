@@ -224,6 +224,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
         <InterStoreStatutoryActions
           id={id}
           initialSummary={data.statutory}
+          onPrintInvoice={print}
           onChange={() => setRevision(value => value + 1)}
         />
       )}
