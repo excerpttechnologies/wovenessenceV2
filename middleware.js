@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { POS_BILLS_SCREEN, ROLES, roleScreenDenial } from '@/lib/roles';
 
 /* Gates /admin/* behind a valid session cookie and bounces signed-in users
    away from /login. Verifies the same HMAC that lib/auth.js signs, using Web
@@ -29,14 +30,12 @@ async function readValidSession(token) {
   }
 }
 
-const POS_PATH = '/admin/transaction/sell/pos';
-
 export async function middleware(req) {
   const { pathname, search } = req.nextUrl;
   const session = await readValidSession(req.cookies.get(COOKIE)?.value);
   const ok = Boolean(session);
-  const isCashier = session?.role === 'Cashier';
-  const homePath = isCashier ? POS_PATH : '/admin';
+  const isCashier = session?.role === ROLES.CASHIER;
+  const homePath = isCashier ? POS_BILLS_SCREEN : '/admin';
 
   /* The ERP is the product here, not the marketing site: opening the domain
      should land on the sign-in screen (or the user's home screen when already
@@ -56,9 +55,19 @@ export async function middleware(req) {
       url.search = '?next=' + encodeURIComponent(pathname + search);
       return NextResponse.redirect(url);
     }
+    if ((pathname === '/admin/pos/add' || pathname === '/admin/pos/add/') && req.nextUrl.searchParams.get('invoice')) {
+      // Set the status before Next.js can start streaming the edit page.
+      const restriction = roleScreenDenial(session.role, POS_BILLS_SCREEN, 'update');
+      if (restriction) {
+        return new NextResponse(restriction.message, {
+          status: 403,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' },
+        });
+      }
+    }
     if (isCashier && (pathname === '/admin' || pathname === '/admin/')) {
       const url = req.nextUrl.clone();
-      url.pathname = POS_PATH;
+      url.pathname = POS_BILLS_SCREEN;
       url.search = '';
       return NextResponse.redirect(url);
     }
