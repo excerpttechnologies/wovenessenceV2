@@ -243,8 +243,18 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
 
           {modal === 'einvoice' && !loading && !einvRegistered && (
             <div className="space-y-3">
-              <div className="rounded border border-line bg-slate-50 p-3">
-                <div><b>E-Invoice Status:</b> {einvState?.status || (queued ? 'PENDING' : 'NOT GENERATED')}</div>
+              <div className="rounded border border-line bg-slate-50 p-3 space-y-1">
+                <div><b>E-Invoice Status:</b> {einvState?.status || 'PENDING'}</div>
+                {docView?.doc && (
+                  <div className="text-[12px] text-inkmuted">
+                    Invoice <b>{docView.doc.invoiceNo}</b> · {fmtDate(docView.doc.invoiceDate)} · Net Amount <b>{moneyFmt.format(docView.doc.netValue || 0)}</b>
+                  </div>
+                )}
+                {!einvState?.errorMessage && !blockedReason && (
+                  <div className="text-ink">
+                    Confirm if you want to generate and register this E-Invoice (IRN) with GSTZen.
+                  </div>
+                )}
                 {einvState?.errorMessage && <div className="mt-1 text-rose-700"><b>Reason:</b> {einvState.errorMessage}</div>}
                 {blockedReason && <div className="mt-1 text-amber-800">{blockedReason}</div>}
                 {gstData?.gstRoundingBlockedReason && <div className="mt-1 text-amber-800">{gstData.gstRoundingBlockedReason}</div>}
@@ -302,9 +312,10 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
               )}
 
               {gstData?.canManage && (!einvState?.status || ['PENDING', 'FAILED'].includes(einvState.status)) && (
-                <div className="flex justify-end">
+                <div className="flex justify-end gap-2">
+                  <button type="button" className="btn btn-outline" onClick={() => setModal('')}>Cancel</button>
                   <button type="button" className="btn btn-primary" disabled={busy || Boolean(blockedReason)} onClick={() => submitAction('invoice')}>
-                    {busy ? 'Submitting…' : einvState?.status === 'FAILED' ? 'Retry E-Invoice' : 'Generate E-Invoice'}
+                    {busy ? 'Generating…' : einvState?.status === 'FAILED' ? 'Retry E-Invoice' : 'Generate E-Invoice'}
                   </button>
                 </div>
               )}

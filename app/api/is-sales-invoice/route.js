@@ -21,7 +21,7 @@ import { businessOfLocation } from '@/lib/storeLocations';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { transportDetails } from '@/lib/gstzen/invoiceMapper';
-import { gstzenQueueFields, isGstzenEnabled, makeInvoiceReady, processGstzenInvoice, statutorySummary } from '@/lib/gstzen/service';
+import { gstzenQueueFields, isGstzenEnabled, makeInvoiceReady, statutorySummary } from '@/lib/gstzen/service';
 
 /* /api/is-sales-invoice - list + raise.
 
@@ -359,7 +359,7 @@ export async function POST(req) {
             invoice: posted, reference: posted.invoiceNo, date: posted.invoiceDate, user: session, session: dbSession,
           });
         }
-        const queueFields = gstzenQueueFields();
+        const queueFields = gstzenQueueFields({ auto: false });
         if (validatedTransport && queueFields.gstzen) {
           queueFields.gstzen.transport = validatedTransport;
         }
@@ -371,18 +371,11 @@ export async function POST(req) {
       if (existing) return retryResponse(existing);
       return json({ error: err.message || 'Invoice posting failed.' }, 409);
     }
-    if (isGstzenEnabled()) {
-      try {
-        await processGstzenInvoice('interstore', invoice._id);
-      } catch {
-        // Error/RETRY status is recorded by processGstzenInvoice; never roll back the posted Sales Invoice.
-      }
-    }
     return json({ ok: true, id: String(invoice._id), invoiceNo: invoice.invoiceNo });
   }
 
   const correction = salesInvoiceRounding(invoice, { allocateLineRoundOff: true });
-  const legacyQueueFields = gstzenQueueFields({ ready: false });
+  const legacyQueueFields = gstzenQueueFields({ ready: false, auto: false });
   if (validatedTransport && legacyQueueFields.gstzen) {
     legacyQueueFields.gstzen.transport = validatedTransport;
   }
@@ -443,13 +436,6 @@ export async function POST(req) {
     return json({ error: err.message || 'Could not raise the invoice.' }, 409);
   }
 
-  await makeInvoiceReady(StoreSalesInvoice, created);
-  if (isGstzenEnabled()) {
-    try {
-      await processGstzenInvoice('interstore', created._id);
-    } catch {
-      // Status persisted on the invoice for safe retry without duplicating invoice/stock.
-    }
-  }
+  await makeInvoiceReady(StoreSalesInvoice, created, { auto: false });
   return json({ ok: true, id: String(created._id), invoiceNo: created.invoiceNo });
 }
