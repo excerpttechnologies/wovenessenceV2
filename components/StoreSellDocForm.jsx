@@ -543,7 +543,7 @@ export default function StoreSellDocForm({ kind }) {
     : 'salesreturn'
   );
 
-  const columns = kind === 'challan' ? 11 : 16;
+  const columns = (kind === 'challan' ? 11 : 16) + Number(sharing);
 
   return (
     <div className="card">
@@ -778,6 +778,7 @@ export default function StoreSellDocForm({ kind }) {
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 80 }}>Disc %</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>GST %</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 100 }}>Taxable</th>}
+                {sharing && <th className="!text-right" style={{ width: 105 }}>Profit Share</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>IGST</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>CGST</th>}
                 {kind !== 'challan' && <th className="!text-right" style={{ width: 90 }}>SGST</th>}
@@ -804,6 +805,7 @@ export default function StoreSellDocForm({ kind }) {
                 const c = quoted ? { beforeTax: quoted.taxableValue, igst: quoted.igstTotal, cgst: quoted.cgstTotal,
                   sgst: quoted.sgstTotal, netAmount: quoted.netValue } : computeStoreLine(l, { mode });
                 const showLineMoney = (amount) => (quote && !quote.complete) || upstreamDoc?.invoicePricingError ? '—' : money(amount);
+                const lineProfitShare = quote?.items.reduce((sum, line) => sum + line.lineProfitShare, 0);
                 return (
                   <tr key={l.lineId || l.barcodeNo || i}>
                     <td className="text-center">{i + 1}</td>
@@ -837,6 +839,7 @@ export default function StoreSellDocForm({ kind }) {
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(sharing ? 0 : l.discountPct)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{quote ? uniqueValues(quote.items, 'gstPct', value => `${value}%`) : upstreamDoc?.invoicePricingError ? '—' : `${num(l.gstPct)}%`}</td>}
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.beforeTax)}</td>}
+                    {sharing && <td className="!text-right">{showLineMoney(lineProfitShare)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.igst)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.cgst)}</td>}
                     {kind !== 'challan' && <td className="!text-right">{showLineMoney(c.sgst)}</td>}
@@ -879,7 +882,10 @@ export default function StoreSellDocForm({ kind }) {
         {/* ---------------------------------------------------- totals -- */}
         <div className="flex flex-wrap justify-end gap-4">
           <div className="min-w-[320px] rounded border border-line p-3 text-[13px]">
-            {sharing && <div className="flex justify-between gap-6"><span>Profit Share Included</span><span>{invoiceAmount(profitShare)}</span></div>}
+            {sharing && <div className="flex justify-between gap-6">
+              <span>Profit Share Included ({upstreamDoc.invoicePricing.sharePct}%)</span>
+              <span>{invoiceAmount(profitShare)}</span>
+            </div>}
             <div className="flex justify-between gap-6"><span>Taxable Value</span><span>{invoiceAmount(totals.taxableValue)}</span></div>
             {kind !== 'challan' && (mode === GST_MODE.IGST ? (
               <div className="flex justify-between gap-6"><span>IGST</span><span>{invoiceAmount(totals.igstTotal)}</span></div>

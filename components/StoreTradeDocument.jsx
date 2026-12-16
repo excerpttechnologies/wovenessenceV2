@@ -39,7 +39,7 @@ function Party({ business, location, billingAddress, gstin }) {
   </>;
 }
 
-function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }) {
+function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, showProfitSharing }) {
   const { rows, taxRows, showIgst, showLocal, gross, discount } = model;
   const amountColumns = [...(showLocal ? ['CGST', 'SGST'] : []), ...(showIgst ? ['IGST'] : [])];
   return <article className={styles.sheet}>
@@ -101,6 +101,9 @@ function InvoiceSheet({ doc, parties, acknowledgement, model, statutory }) {
         <Detail label="Gross Total">{inr(gross)}</Detail>
         <Detail label="Discount">{inr(discount)}</Detail>
         <Detail label="Subtotal">{inr(doc.taxableValue)}</Detail>
+        {showProfitSharing && doc.profitSharingPercent != null && (
+          <Detail label="Profit Share Included">{inr(doc.profitShareAmount)} ({doc.profitSharingPercent}%)</Detail>
+        )}
         {showLocal && <><Detail label="CGST">{inr(doc.cgstTotal)}</Detail><Detail label="SGST">{inr(doc.sgstTotal)}</Detail></>}
         {showIgst && <Detail label="IGST">{inr(doc.igstTotal)}</Detail>}
         <Detail label="Round Off">{inr(doc.roundOff)}</Detail>
@@ -200,7 +203,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
      what the operator sees is exactly what comes out of the printer. */
   const screenSheet = data && (challan
     ? <StoreChallanPrintSheet {...data} preview />
-    : <InvoiceSheet {...data} model={model} />);
+    : <InvoiceSheet {...data} model={model} showProfitSharing={!sales} />);
   const title = challan ? 'Delivery Challan' : 'Sales Invoice';
 
   return <section className={printPreview ? 'bg-white' : 'card'} aria-label={'View Interstore ' + title}>
@@ -234,9 +237,6 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
           </table>
         </div>
       </section>}
-      {!challan && !printPreview && data?.doc.profitSharingPercent != null && <dl className="mt-4 rounded border border-line p-3">
-        <Detail label="Profit Sharing Included">{inr(data.doc.profitShareAmount)} ({data.doc.profitSharingPercent}%)</Detail>
-      </dl>}
       {expanded && model && <section className="mt-4 rounded border border-line p-4" aria-label="Barcode Details">
         <h3 className="mb-3 font-bold">Barcode Details</h3>
         {model.rows.map(row => <details key={row.key} className="border-b border-line py-2">
