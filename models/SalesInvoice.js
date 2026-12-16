@@ -16,6 +16,8 @@ const SalesInvoiceSchema = new mongoose.Schema(
     customerGstn: { type: String, default: '' },
     customerAddress: { type: String, default: '' },
     taxableValue: { type: Number, default: null },
+    cgstTotal: Number,
+    sgstTotal: Number,
     roundOff: { type: Number, default: null },
     netValue: { type: Number, default: null },
     salesInvoiceNo: { type: String, default: '' },

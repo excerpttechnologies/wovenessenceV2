@@ -3,13 +3,25 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { screenDenial, SCREENS, ACTIONS } from '@/lib/screenPermission';
+import { buildINV01 } from '@/lib/gstzen/buildINV01';
 import { fetchEwayBillPdf } from '@/lib/gstzen/client';
-import { gstzenReadiness, invoiceModels, processGstzenInvoice, statutorySummary } from '@/lib/gstzen/service';
+import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
+import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
+import { gstzenReadiness, invoiceModels, processGstzenInvoice, statutoryMutationFilter, statutorySummary } from '@/lib/gstzen/service';
 import { storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
 
 export const runtime = 'nodejs';
 const json = (data, status = 200) => Response.json(data, { status });
-const actions = new Set(['invoice', 'ewayBill', 'refreshEwb', 'reviewEwb', 'reconcileInvoice', 'cancelInvoice', 'cancelEwb']);
+const actions = new Set(['invoice', 'ewayBill', 'refreshEwb', 'reviewEwb', 'reconcileInvoice', 'cancelInvoice', 'cancelEwb', 'applyGstRounding']);
+const unregisteredStatuses = [null, 'PENDING', 'FAILED'];
+
+function roundingCorrection(kind, doc) {
+  if (kind !== 'sales' || !doc.updatedAt || doc.gstzen?.lock || doc.gstzen?.ready === false
+    || doc.einvoice?.irn || doc.ewayBill?.ewbNo
+    || !unregisteredStatuses.includes(doc.einvoice?.status ?? null)
+    || ![...unregisteredStatuses, 'NOT_APPLICABLE'].includes(doc.ewayBill?.status ?? null)) return null;
+  return salesInvoiceRounding(doc);
+}
 
 async function authorize(params, write) {
   const session = await requireSession();
@@ -34,7 +46,7 @@ async function authorize(params, write) {
 }
 
 export async function GET(request, { params }) {
-  const { doc, error, canManage } = await authorize(params, false);
+  const { doc, kind, error, canManage } = await authorize(params, false);
   if (error) return error;
   if (new URL(request.url).searchParams.get('pdf') === '1') {
     if (!doc.ewayBill?.pdfUrl || doc.ewayBill.status !== 'GENERATED') return json({ error: 'No active E-Way Bill PDF is available.' }, 404);
@@ -46,7 +58,9 @@ export async function GET(request, { params }) {
       return json({ error: 'Unable to retrieve the E-Way Bill PDF from GSTZen.' }, 502);
     }
   }
+  const correction = canManage ? roundingCorrection(kind, doc) : null;
   return json({ ...statutorySummary(doc), canManage,
+    ...(correction ? { gstRounding: { ...correction.preview, updatedAt: doc.updatedAt.toISOString() } } : {}),
     readiness: await gstzenReadiness(doc),
     acknowledgement: await storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment),
   });
@@ -68,6 +82,27 @@ export async function POST(request, { params }) {
       .map(key => [key, String(body.transport[key] ?? '').slice(0, 100)]))
     : undefined;
   try {
+    if (body.action === 'applyGstRounding') {
+      const correction = roundingCorrection(kind, doc);
+      if (!correction || body.updatedAt !== doc.updatedAt.toISOString()) {
+        return json({ error: 'This GST rounding preview is no longer current. Reload the invoice and review it again.' }, 409);
+      }
+      const parties = await loadInvoiceParties(doc);
+      buildINV01({ ...doc, ...correction.fields }, parties);
+      const { before, after, lineCount } = correction.preview;
+      const update = await invoiceModels.sales.updateOne({
+        _id: id, updatedAt: doc.updatedAt, ...statutoryMutationFilter,
+        'gstzen.ready': { $ne: false },
+        'einvoice.irn': { $in: [null, ''] }, 'ewayBill.ewbNo': { $in: [null, ''] },
+      }, {
+        $set: { ...correction.fields, 'einvoice.status': 'PENDING' },
+        $unset: { 'einvoice.errorCode': 1, 'einvoice.errorMessage': 1, 'gstzen.nextAttemptAt': 1 },
+        $push: { 'gstzen.audit': { at: new Date(), operation: 'applyGstRounding', status: 'PENDING', actor: String(session.id),
+          reason: JSON.stringify({ lineCount, before, after }) } },
+      });
+      if (!update.matchedCount) return json({ error: 'The invoice changed. Reload it and review the correction again.' }, 409);
+      return json({ ok: true });
+    }
     const recovery = body.action === 'reconcileInvoice' ? {
       SignedInvoice: body.recovery?.SignedInvoice, SignedQRCode: body.recovery?.SignedQRCode,
     } : body.action === 'refreshEwb' ? { ewbNo: String(body.recovery?.ewbNo || '').slice(0, 12) } : undefined;

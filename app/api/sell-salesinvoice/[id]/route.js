@@ -6,6 +6,7 @@ import { FORM } from '@/app/admin/transaction/sell/salesinvoice/form';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { statutoryMutationFilter, statutorySummary } from '@/lib/gstzen/service';
 import { savedInvoiceLines } from '@/lib/gstzen/buildINV01';
+import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
 import { storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
 
@@ -79,7 +80,12 @@ export async function PUT(req, { params }) {
   /* never overwrite the document number on edit */
   delete doc.salesInvoiceNo;
 
-  const updated = await SalesInvoice.findOneAndUpdate({ _id: id, ...statutoryMutationFilter }, doc, { new: true, runValidators: true });
+  const correction = salesInvoiceRounding(doc);
+  const update = {
+    $set: { ...doc, ...correction?.fields },
+    ...(doc.items && !correction ? { $unset: { cgstTotal: 1, sgstTotal: 1 } } : {}),
+  };
+  const updated = await SalesInvoice.findOneAndUpdate({ _id: id, ...statutoryMutationFilter }, update, { new: true, runValidators: true });
   if (!updated) return json({ error: 'Statutory registration blocks editing this invoice.' }, 409);
 
   return json({ ok: true, id });

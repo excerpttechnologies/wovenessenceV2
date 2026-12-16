@@ -10,6 +10,7 @@ import { FORM } from '@/app/admin/transaction/sell/salesinvoice/form';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { gstzenQueueFields, makeInvoiceReady, statutorySummary } from '@/lib/gstzen/service';
+import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { startGstzenAfterPosting } from '@/lib/autoEinvoice';
 import { withTransaction } from '@/lib/inventory';
 import { r2 } from '@/lib/storeSell';
@@ -144,10 +145,13 @@ export async function POST(req) {
         const values = Object.fromEntries(['taxableValue', 'roundOff', 'netValue'].flatMap(field =>
           doc[field] == null && challans.every(challan => typeof challan[field] === 'number')
             ? [[field, r2(challans.reduce((sum, challan) => sum + challan[field], 0))]] : []));
-        const [created] = await SalesInvoice.create([{
+        const invoice = {
           ...doc, ...values, ...gstzenQueueFields(), deliveryChallanIds: ids,
           deliveryChallanNo: challans.map(challan => challan.deliveryChallanNo).filter(Boolean).join(', '),
           items: doc.items?.length ? doc.items : challans.flatMap(challan => challan.items || []),
+        };
+        const [created] = await SalesInvoice.create([{
+          ...invoice, ...salesInvoiceRounding(invoice)?.fields,
         }], { session: dbSession });
         const claim = await Upstream.updateMany(filter, { $set: { salesInvoiceId: created._id } }, { session: dbSession });
         if (claim.modifiedCount !== ids.length) throw new Error('A delivery challan was changed while the invoice was posting.');
@@ -159,7 +163,7 @@ export async function POST(req) {
       return json({ error: error.message }, 409);
     }
   }
-  const created = await SalesInvoice.create({ ...doc, ...queue });
+  const created = await SalesInvoice.create({ ...doc, ...queue, ...salesInvoiceRounding(doc)?.fields });
 
   if (sourceIds.length) {
     await Upstream.updateMany(

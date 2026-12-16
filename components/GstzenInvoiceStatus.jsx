@@ -6,6 +6,7 @@ const transportFields = [['mode', 'Transport mode'], ['distance', 'Distance (km)
   ['transporterName', 'Transporter name'], ['vehicleNo', 'Vehicle number'], ['vehicleType', 'Vehicle type'],
   ['documentNo', 'Transport document number'], ['documentDate', 'Transport document date']];
 const timestamp = value => value ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '';
+const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2 });
 export const invoiceStatusColumns = [
   { k: 'gstzenIrnStatus', t: 'E-Invoice Status', value: row => row.statutory?.einvoice?.status || (row.statutory?.queued ? 'PENDING' : '—') },
   { k: 'gstzenIrn', t: 'IRN', value: row => row.statutory?.einvoice?.irn },
@@ -24,6 +25,7 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
   const [reason, setReason] = useState('');
   const [recovery, setRecovery] = useState(null);
   const [review, setReview] = useState(false);
+  const [gstRounding, setGstRounding] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const url = '/api/gstzen/' + kind + '/' + id;
@@ -46,7 +48,8 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
     setMessage('');
     try {
       const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, transport, reason, recovery, ewayBillDecision }) });
+        body: JSON.stringify({ action, transport, reason, recovery, ewayBillDecision,
+          ...(action === 'applyGstRounding' ? { updatedAt: gstRounding?.updatedAt } : {}) }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       setTransport(null);
@@ -54,6 +57,7 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
       setReason('');
       setRecovery(null);
       setReview(false);
+      setGstRounding(null);
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -86,6 +90,8 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
     {blockedReason && !einvoice?.irn && <p role="status" className="mt-1 text-amber-700">{blockedReason}</p>}
     {message && <p role="alert">{message}</p>}
     <div className="mt-2 flex flex-wrap gap-2">
+      {canManage && data?.gstRounding && !gstRounding &&
+        <button disabled={busy} className="btn btn-outline" type="button" onClick={() => setGstRounding(data.gstRounding)}>Review GST rounding</button>}
       {canManage && !einvoice?.irn && (!einvoice?.status || ['PENDING', 'FAILED'].includes(einvoice.status)) &&
         <button disabled={busy || Boolean(blockedReason)} className="btn btn-outline" type="button" onClick={() => submit('invoice')}>{einvoice?.status === 'FAILED' ? 'Retry E-Invoice' : 'Generate E-Invoice'}</button>}
       {canManage && data?.ewayBillNeedsReview &&
@@ -105,6 +111,22 @@ export default function GstzenInvoiceStatus({ kind, id, onChange }) {
       {canManage && einvoice?.irn && ewayBill?.status === 'GENERATED' &&
         <button disabled={busy} className="btn btn-outline" type="button" onClick={() => setCancel('cancelEwb')}>Cancel E-Way Bill</button>}
     </div>
+    {canManage && gstRounding && <div className="mt-3">
+      {gstRounding.lineCount > 0 && <p>{gstRounding.lineCount} {gstRounding.lineCount === 1 ? 'line needs' : 'lines need'} a GST rounding correction.</p>}
+      <p>Invoice total remains {money.format(gstRounding.netValue)}.</p>
+      <table className="mt-2 text-sm">
+        <thead><tr><th scope="col" className="pr-4">Amount</th><th scope="col" className="pr-4">Saved</th><th scope="col">Corrected</th></tr></thead>
+        <tbody>{[['taxableValue', 'Assessable Value'], ['cgst', 'CGST'], ['sgst', 'SGST'], ['roundOff', 'Round Off']].map(([key, label]) =>
+          <tr key={key}><th scope="row" className="pr-4 text-left font-normal">{label}</th>
+            <td className="pr-4 text-right">{money.format(gstRounding.before[key])}</td>
+            <td className="text-right">{money.format(gstRounding.after[key])}</td></tr>
+        )}</tbody>
+      </table>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button disabled={busy} className="btn btn-primary" type="button" onClick={() => submit('applyGstRounding')}>Apply rounding correction</button>
+        <button disabled={busy} className="btn btn-outline" type="button" onClick={() => setGstRounding(null)}>Close review</button>
+      </div>
+    </div>}
     {review && <div className="mt-2 flex flex-wrap gap-2">
       <label>Basis for decision <input className="input" value={reason} maxLength={100} onChange={event => setReason(event.target.value)} /></label>
       <button disabled={busy || reason.trim().length < 3} className="btn btn-outline" type="button" onClick={() => submit('reviewEwb', true)}>E-Way Bill required</button>

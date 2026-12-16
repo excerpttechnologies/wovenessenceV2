@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
 import { applyStoreTotals } from '../lib/storeSell.js';
+import { storeInvoicePresentation } from '../lib/storeInvoiceDisplay.js';
 import { buildINV01, gstDate, validGstin } from '../lib/gstzen/buildINV01.js';
+import { salesInvoiceRounding } from '../lib/gstzen/salesInvoiceRounding.js';
 import { gstzenRequest } from '../lib/gstzen/client.js';
 import { invoiceEligibility } from '../lib/gstzen/eligibility.js';
 import { readInvoiceResponse, recoveredInvoiceResponse, readEwbResponse } from '../lib/gstzen/responses.js';
@@ -55,6 +57,72 @@ test('rejects invoice totals and provider-specific GST and HSN discrepancies', (
   assert.throws(() => buildINV01(fixture([{ ...line, unitRate: 2000 }]), { seller, buyer }), /CGST \(106.22\).*SGST \(106.21\)/);
   assert.throws(() => buildINV01(fixture([{ ...line, hsn: '5208' }]), { seller, buyer }), /six digits/);
   assert.equal(validGstin('29AADCG4992P1ZX'), false);
+});
+
+test('corrects the reported rounding pattern on saved Sales Invoice lines without changing the payable amount', () => {
+  const quantities = [114, 94, 152, 138, 90, 69, 152, 86, 79, 109, 125, 154, 123, 120, 90, 95, 83, 112, 152, 114];
+  const invoice = {
+    salesInvoiceNo: 'TEST/0209', invoiceDate: new Date(),
+    ...applyStoreTotals(quantities.map(qty => ({ ...line, qty: qty / 10, unitRate: 349, hsn: '500790', discountPct: 0 })),
+      { roundInvoice: false }),
+  };
+  // Regular Sales Invoices also store imported Delivery Challan lines under display keys.
+  invoice.items = invoice.items.map(row => ({
+    'Item Name': row.itemName, 'HSN Code': row.hsn, UOM: row.uom, QTY: row.qty, 'GST Slab': '5%',
+    'Unit Rate': row.unitRate, 'Before Tax': row.beforeTax, 'CGST Amount': row.cgst, 'SGST Amount': row.sgst, 'Net Amount': row.netAmount,
+  }));
+  assert.equal(invoice.taxableValue, 78559.9);
+  assert.throws(() => buildINV01(invoice, { seller, buyer }), /CGST \(99.47\).*SGST \(99.46\)/);
+  const { fields, preview } = salesInvoiceRounding(invoice);
+  assert.deepEqual(preview, {
+    lineCount: 12, netValue: 82487.92,
+    before: { taxableValue: 78559.9, cgst: 1964.07, sgst: 1963.95, roundOff: 0 },
+    after: { taxableValue: 78559.9, cgst: 1964.04, sgst: 1964.04, roundOff: -0.06 },
+  });
+  const corrected = { ...invoice, ...fields };
+  const payload = buildINV01(corrected, { seller, buyer });
+  assert.deepEqual(payload.ValDtls, {
+    AssVal: 78559.9, CgstVal: 1964.04, SgstVal: 1964.04, IgstVal: 0, RndOffAmt: -0.06, TotInvVal: 82487.92,
+  });
+  assert.ok(payload.ItemList.every(row => row.CgstAmt === row.SgstAmt));
+  assert.deepEqual(fields.items.map(row => row.QTY), invoice.items.map(row => row.QTY));
+  assert.equal(invoice.items[0]['CGST Amount'], 99.47);
+  assert.equal(invoice.items[0]['SGST Amount'], 99.46);
+  assert.equal(salesInvoiceRounding(corrected), null);
+});
+
+test('moves a misplaced header round-off out of the assessable value without altering saved lines', () => {
+  const base = fixture([{ ...line, qty: 1, unitRate: 100, discountPct: 0 }]);
+  for (const [adjustment, savedRoundOff] of [[-0.06, 0], [0.12, 0.12]]) {
+    const invoice = { ...base, taxableValue: 100 + adjustment, roundOff: savedRoundOff, netValue: 105 + adjustment };
+    const correction = salesInvoiceRounding(invoice);
+    assert.equal(correction.preview.lineCount, 0);
+    assert.equal(correction.preview.before.taxableValue, invoice.taxableValue);
+    assert.equal(correction.preview.after.taxableValue, 100);
+    assert.equal(correction.fields.roundOff, adjustment);
+    assert.deepEqual(correction.fields.items, invoice.items);
+
+    const corrected = { ...invoice, ...correction.fields };
+    const payload = buildINV01(corrected, { seller, buyer });
+    assert.equal(payload.ItemList[0].AssAmt, 100);
+    assert.equal(payload.ItemList[0].Discount, 0);
+    assert.equal(payload.ValDtls.AssVal, 100);
+    assert.equal(payload.ValDtls.RndOffAmt, adjustment);
+    assert.equal(payload.ValDtls.TotInvVal, invoice.netValue);
+    const print = storeInvoicePresentation(corrected);
+    assert.equal(print.discount, 0);
+    assert.equal(print.taxRows[0].beforeTax, 100);
+    assert.equal(salesInvoiceRounding(corrected), null);
+  }
+});
+
+test('rounding correction skips interstate GST and refuses inconsistent saved tax or totals', () => {
+  const invoice = fixture([{ ...line, unitRate: 2000 }]);
+  assert.equal(salesInvoiceRounding({ ...invoice, netValue: invoice.netValue + 1 }), null);
+  assert.equal(salesInvoiceRounding({ ...invoice, taxableValue: invoice.taxableValue - 0.06 }), null);
+  assert.equal(salesInvoiceRounding({ ...invoice, cgstTotal: invoice.cgstTotal + 1 }), null);
+  assert.equal(salesInvoiceRounding({ ...invoice, items: [{ ...invoice.items[0], cgst: 104, sgst: 108.43 }] }), null);
+  assert.equal(salesInvoiceRounding(fixture([{ ...line, unitRate: 2000 }], 'igst')), null);
 });
 
 test('evaluates IRN and E-Way Bill independently and flags unknown registration rules', () => {
