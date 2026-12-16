@@ -30,6 +30,12 @@
   .details { grid-template-columns: minmax(0, 1fr); }
 }
 @media print {
+  .printCopy {
+    display: block !important;
+    width: 100%;
+    background: white;
+    color: black;
+  }
   .printCopy .sheet { font-size: 10px; color: black; }
   .printCopy .table { table-layout: auto; font-size: 10px; }
   .printCopy .table th, .printCopy .table td {

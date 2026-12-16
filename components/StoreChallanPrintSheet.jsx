@@ -5,7 +5,7 @@ const companyName = (business) => business?.businessPrintName || business?.name 
 const formatQty = new Intl.NumberFormat('en-IN', { useGrouping: false, maximumFractionDigits: 2 });
 const displayUom = (uom) => /^pc(?:s|\(s\))?$/i.test(uom || '') ? 'Pc(s)' : uom;
 const docDate = (date) => date ? new Date(date).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '';
-const widths = [6, 14, 7, 9, 11, 33, 20];
+const widths = [5.5, 13.5, 8, 8, 13, 34, 18];
 
 function addressParts(location, business) {
   const place = location || business;

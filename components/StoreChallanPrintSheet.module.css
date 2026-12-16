@@ -64,16 +64,22 @@
   width: 100%;
   table-layout: fixed;
   border-collapse: collapse;
-  font: inherit;
-  line-height: 15.75pt;
+  font-family: inherit;
+  font-size: 9.5pt;
+  line-height: 1.35;
 }
 
 .items th, .items td {
   border: 0.5pt solid black;
-  padding: 3pt;
+  padding: 2.5pt 3pt;
   vertical-align: middle;
   text-align: center;
   overflow-wrap: anywhere;
+}
+
+.items td:nth-child(-n + 5) {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 .items th {
@@ -94,19 +100,29 @@
 }
 
 .signature {
-  margin-top: 21pt;
-  padding-bottom: 22pt;
+  margin-top: 18pt;
+  padding-bottom: 6pt;
   text-align: right;
 }
 
 @media print {
-  .document { page: interstore-challan; }
-  .frame {
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
+  .document {
+    page: interstore-challan;
+    width: 100%;
+    margin: 0;
   }
+  .preview {
+    width: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+  }
+  .frame {
+    border: 0.5pt solid black;
+  }
+  .items { break-inside: auto; }
   .items thead { display: table-header-group; }
-  .items tr, .letterhead, .parties, .totals, .signature { break-inside: avoid; }
-  .title, .letterhead, .parties, .totals { break-after: avoid; }
-  .totals, .signature { break-before: avoid; }
+  .items tr, .letterhead, .parties, .totals, .signature { break-inside: avoid; page-break-inside: avoid; }
+  .title, .letterhead, .parties { break-after: avoid; page-break-after: avoid; }
+  .totals, .signature { break-before: avoid; page-break-before: avoid; }
 }

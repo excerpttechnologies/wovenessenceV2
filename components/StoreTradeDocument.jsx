@@ -150,10 +150,16 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
   const challan = kind === 'challan';
   const route = challan ? 'deliverychallan' : 'salesinvoice';
   const printContent = useRef(null);
+  const printingRef = useRef(false);
   const [data, setData] = useState(null);
   const [problem, setProblem] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -177,20 +183,23 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
   }, [data]);
 
   async function print() {
-    if (challan) {
-      const response = await fetch('/api/is-delivery-challan/' + id + '?dispatch=1', { cache: 'no-store' });
-      if (!response.ok) {
-        const result = await response.json();
-        setProblem(result.error || 'Dispatch clearance could not be verified.');
-        return;
+    if (!data || !printContent.current || printingRef.current) return;
+    printingRef.current = true;
+    const clearPrinting = () => { printingRef.current = false; };
+    window.addEventListener('afterprint', clearPrinting, { once: true });
+    try {
+      const images = Array.from(printContent.current.querySelectorAll('img') || []);
+      if (images.length > 0) {
+        await Promise.race([
+          Promise.allSettled(images.map(img => (img.complete ? Promise.resolve() : img.decode().catch(() => {})))),
+          new Promise(resolve => setTimeout(resolve, 1200)),
+        ]);
       }
+      window.print();
+    } finally {
+      /* Fallback reset in case the browser suppresses or skips `afterprint` */
+      setTimeout(clearPrinting, 500);
     }
-    const images = Array.from(printContent.current?.querySelectorAll('img') || []);
-    await Promise.race([
-      Promise.allSettled(images.map(img => img.decode())),
-      new Promise(resolve => setTimeout(resolve, 1200)),
-    ]);
-    window.print();
   }
 
   const model = useMemo(() => data && !challan ? storeInvoicePresentation(data.doc) : null, [data, challan]);
@@ -209,7 +218,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       <span className="flex-1" />
       {model && <button type="button" className="btn btn-outline" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide Barcode Details' : 'View Barcode Details'}</button>}
-      {data && <button type="button" className="btn btn-primary" disabled={Boolean(data.dispatchHold)} onClick={print}>Print</button>}
+      {data && <button type="button" className="btn btn-primary" disabled={!challan && Boolean(data.dispatchHold)} onClick={print}>Print</button>}
       {onClose
         ? <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
         : <Link className="btn btn-ghost" href={'/admin/transaction/' + (sales ? 'sell/' : 'interstoresell/') + route}>Back</Link>}
@@ -243,7 +252,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
         </details>)}
       </section>}
     </div>
-    {data && !data.dispatchHold && createPortal(
+    {mounted && data && (challan || !data.dispatchHold) && createPortal(
       <div className={'print-doc ' + styles.printCopy} ref={printContent}>{printSheet}</div>,
       document.body,
     )}
