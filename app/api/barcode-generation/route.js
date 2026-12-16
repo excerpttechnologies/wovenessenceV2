@@ -1043,7 +1043,7 @@ import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { reserveBarcodeNumbers, loadFormat, uomTypeOf, batchTypeOf } from '@/lib/barcodeEngine';
 import { withTransaction, receiveIntoStock, restateReceipt, voidUnits, InventoryError } from '@/lib/inventory';
 import { screenDenialAny, screenDenialAnyAction, SCREENS, ACTIONS as PERM, BARCODE_ROW_SCREENS } from '@/lib/screenPermission';
-import { matchRowsToUnits, editedFields, toGridRow, rowBarcode, unitBarcode, clientIdOf, pmfOf, PMF_REQUIRED_MESSAGE, GRID_INPUT_FIELDS } from '@/lib/barcodeRowSync';
+import { matchRowsToUnits, editedFields, toGridRow, rowBarcode, unitBarcode, clientIdOf, pmfOf, PMF_REQUIRED_MESSAGE, GRID_INPUT_FIELDS, isHardBarcodeGenerationLock } from '@/lib/barcodeRowSync';
 import {
   BARCODE_SEPARATOR, composeBarcodeValue, barcodeValueProblem, billSlNoProblem, billSlNoForBarcode,
   grcNumberForBarcode, nextSeqStart, highestSeq, hasComposedBarcode, highestSerialNo, serialFloorOf,
@@ -1633,7 +1633,7 @@ export const POST = handler(async (req) => {
       }
       if (updates.length || fresh.length || deleting.length) {
         const grcLock = await evaluateGrcLock(grcId, { grc: existing, barcodeRows: current });
-        if (grcLock.locked) {
+        if (isHardBarcodeGenerationLock(grcLock)) {
           throw new InventoryError('GRC_LOCKED', grcLock.message, { status: 409, grcLock });
         }
       }
@@ -1923,13 +1923,15 @@ export const DELETE = handler(async (req) => {
       const unit = await BarcodeLabel.findById(body.id).session(dbSession || null).lean();
       if (!unit) return json({ ok: true });
 
+      let siblingRows = [];
       if (unit.grcId && isValidObjectId(unit.grcId)) {
-        const grcLock = await evaluateGrcLock(unit.grcId, { checkTransfers: true });
-        if (grcLock.locked) {
+        siblingRows = await BarcodeLabel.find({ grcId: String(unit.grcId) }).session(dbSession || null).lean();
+        const grcLock = await evaluateGrcLock(unit.grcId, { barcodeRows: siblingRows, checkTransfers: true });
+        if (isHardBarcodeGenerationLock(grcLock)) {
           throw new InventoryError('GRC_LOCKED', grcLock.message, { status: 409, grcLock });
         }
       }
-      if (hasMoved(unit)) {
+      if (hasMoved(unit, siblingRows)) {
         throw new InventoryError('BARCODE_LOCKED',
           'Barcode ' + (unit.barcodeNo || unit.barcodeGenerated) + ' has already moved (' + unit.status + ') and cannot be deleted.',
           { status: 409 });

@@ -17,7 +17,7 @@
 // import { encodeRate } from "@/lib/purchaseRateCode";
 // import { gstPercentForAmount, slabGstPercent } from "@/lib/hsnGst";
 // import { purchasePriceError } from "@/lib/purchasePrice";
-// import { toGridRow, pmfOf, PMF_REQUIRED_MESSAGE } from "@/lib/barcodeRowSync";
+// import { toGridRow, pmfOf, PMF_REQUIRED_MESSAGE, isHardBarcodeGenerationLock } from "@/lib/barcodeRowSync";
 // import { grcTotals, r2, rowQty, rowTaxable, rowGst, rowNet } from "@/lib/grcMoney";
 // import {
 //   money, finalRateOf, sameValue, sheetColumns, sheetProblems, isLockedRow, lockReason, isBlankRow,
@@ -4388,7 +4388,7 @@ import { computeSampleBarcode } from "@/lib/barcodeFormat";
 import { encodeRate } from "@/lib/purchaseRateCode";
 import { gstPercentForAmount, slabGstPercent } from "@/lib/hsnGst";
 import { purchasePriceError } from "@/lib/purchasePrice";
-import { toGridRow, pmfOf, PMF_REQUIRED_MESSAGE } from "@/lib/barcodeRowSync";
+import { toGridRow, pmfOf, PMF_REQUIRED_MESSAGE, isHardBarcodeGenerationLock } from "@/lib/barcodeRowSync";
 import { grcTotals, r2, rowQty, rowTaxable, rowGst, rowNet } from "@/lib/grcMoney";
 import {
   money, finalRateOf, sameValue, sheetColumns, sheetProblems, isLockedRow, lockReason, isBlankRow,
@@ -8352,7 +8352,8 @@ export default function GCRBarcodeGeneration({
   grcId = null, initialRows = NO_ROWS, supplierMarkup = {}, supplierPriceSetup = null, grcHeader = {}, onSaved = null,
   latestEntryOnly = false, initialLatestEntry = null, grcLock = null,
 }) {
-  const isGrcLocked = Boolean(grcLock?.locked);
+  const isGrcLocked = isHardBarcodeGenerationLock(grcLock);
+  const isPartiallyLocked = Boolean(grcLock?.locked) && !isGrcLocked;
   const router = useRouter();
   const scope = useScope();
 
@@ -9388,7 +9389,13 @@ export default function GCRBarcodeGeneration({
 
       {isGrcLocked && (
         <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
-          <strong>Locked GRC Entry:</strong> {grcLock?.message || 'This GRC is locked because a Purchase Invoice has been generated or its stock has moved/sold. You can still view and print labels.'}
+          <strong>Locked GRC Entry:</strong> {grcLock?.message || 'This GRC is locked because a Purchase Invoice has been generated or it has been cancelled. You can still view and print labels.'}
+        </div>
+      )}
+
+      {isPartiallyLocked && (
+        <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+          <strong>Partial Lock:</strong> {grcLock?.message || 'Some barcodes on this GRC have already moved or been sold.'} Those barcodes are locked per row, while untouched rows can still be edited and new barcodes can be added.
         </div>
       )}
 
