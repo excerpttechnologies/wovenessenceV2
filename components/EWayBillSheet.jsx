@@ -1,6 +1,7 @@
 'use client';
 
 import styles from './StoreTradeDocument.module.css';
+import { finalPayableRounding, num } from '@/lib/storeSell';
 
 const moneyFmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2 });
 const qtyFmt = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 3 });
@@ -58,7 +59,7 @@ export default function EWayBillSheet({ doc, parties, itemRows = [], ewayBill, t
         <Field label="Document No">{doc?.invoiceNo}</Field>
         <Field label="Document Date">{fmtDate(doc?.invoiceDate)}</Field>
         <Field label="Document Type">Tax Invoice</Field>
-        <Field label="Total Invoice Value">{doc?.netValue != null ? moneyFmt.format(doc.netValue) : '—'}</Field>
+        <Field label="Total Invoice Value">{doc?.netValue != null ? moneyFmt.format(finalPayableRounding(num(doc.netValue)).payableAmount) : '—'}</Field>
       </dl>
     </div>
 

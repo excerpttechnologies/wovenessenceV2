@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
+import { isConsolidatedCompatibleWithSigned, storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { InvoiceSheet } from './StoreTradeDocument';
 import EWayBillSheet from './EWayBillSheet';
 import styles from './StoreTradeDocument.module.css';
@@ -66,13 +66,22 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
   const queued = Boolean(gstData?.queued ?? summary?.queued);
 
   const model = useMemo(
-    () => (docView?.doc ? storeInvoicePresentation(docView.doc) : null),
+    () => (docView?.doc ? storeInvoicePresentation(docView.doc, { consolidate: true }) : null),
     [docView]
   );
-  const statutoryDoc = useMemo(() => docView?.signedInvoice ? { ...docView.doc, ...docView.signedInvoice } : docView?.doc, [docView]);
-  const statutoryModel = useMemo(() => statutoryDoc
-    ? storeInvoicePresentation(statutoryDoc, { consolidate: false, preserveRows: Boolean(docView?.signedInvoice) }) : null,
-  [statutoryDoc, docView?.signedInvoice]);
+  const statutoryCompatible = useMemo(
+    () => (docView?.doc && model ? isConsolidatedCompatibleWithSigned(docView.doc, model, docView.signedInvoice) : false),
+    [docView, model]
+  );
+  const statutoryDoc = useMemo(
+    () => (statutoryCompatible || !docView?.signedInvoice ? docView?.doc : { ...docView.doc, ...docView.signedInvoice }),
+    [docView, statutoryCompatible]
+  );
+  const statutoryModel = useMemo(() => {
+    if (!statutoryDoc) return null;
+    if (statutoryCompatible) return model;
+    return storeInvoicePresentation(statutoryDoc, { consolidate: false, preserveRows: Boolean(docView?.signedInvoice) });
+  }, [statutoryDoc, statutoryCompatible, model, docView?.signedInvoice]);
 
   async function refreshData({ withDocument = false } = {}) {
     setLoading(true);
@@ -243,7 +252,7 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
               <button type="button" className="btn btn-primary" onClick={printEinvoice}>Print</button>
               <a
                 className="btn btn-outline"
-                href={`/admin/transaction/interstoresell/salesinvoice/print/${id}?document=statutory`}
+                href={`/admin/transaction/interstoresell/salesinvoice/print/${id}${statutoryCompatible ? '' : '?document=statutory'}`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -279,6 +288,7 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
                 acknowledgement={ack}
                 statutory={gstData || docView.statutory}
                 model={statutoryModel}
+                consolidated={statutoryCompatible}
               />
 
               {gstData?.canManage && !['GENERATED', 'RECONCILIATION_REQUIRED'].includes(ewbState?.status) && (
@@ -543,7 +553,20 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
             acknowledgement={ack}
             statutory={gstData || docView.statutory}
             model={statutoryModel}
+            consolidated={statutoryCompatible}
           />
+          {!statutoryCompatible && model && (
+            <div style={{ breakBefore: 'page' }}>
+              <InvoiceSheet
+                doc={docView.doc}
+                parties={docView.parties}
+                acknowledgement={ack}
+                statutory={gstData || docView.statutory}
+                model={model}
+                consolidated
+              />
+            </div>
+          )}
         </div>,
         document.body
       )}
@@ -563,7 +586,20 @@ export default function InterStoreStatutoryActions({ id, initialSummary = null, 
             acknowledgement={ack}
             statutory={gstData || docView.statutory}
             model={statutoryModel}
+            consolidated={statutoryCompatible}
           />
+          {!statutoryCompatible && model && (
+            <div style={{ breakBefore: 'page' }}>
+              <InvoiceSheet
+                doc={docView.doc}
+                parties={docView.parties}
+                acknowledgement={ack}
+                statutory={gstData || docView.statutory}
+                model={model}
+                consolidated
+              />
+            </div>
+          )}
           <div style={{ breakBefore: 'page' }}>
             <EWayBillSheet {...ewbSheetProps} />
           </div>

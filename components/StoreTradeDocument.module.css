@@ -30,21 +30,25 @@
   .details { grid-template-columns: minmax(0, 1fr); }
 }
 @media print {
+  @page {
+    size: A4 portrait;
+    margin: 9mm;
+  }
   .printCopy {
     display: block !important;
     width: 100%;
     background: white;
     color: black;
   }
-  .printCopy .sheet { font-size: 10px; color: black; }
-  .printCopy .table { table-layout: auto; font-size: 10px; }
+  .printCopy .sheet { font-size: 9.5px; line-height: 1.25; color: black; }
+  .printCopy .table { table-layout: auto; font-size: 9.5px; }
   .printCopy .table th, .printCopy .table td {
     border-color: #606060;
-    padding: 3px 4px;
+    padding: 2.5px 4px;
   }
   .printCopy .table td.number { white-space: normal; }
   .printCopy .table thead { display: table-header-group; }
   .printCopy .table tr { break-inside: avoid; }
   .printCopy .scrollTable { overflow: visible; break-inside: auto; }
-  .printCopy .details { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); break-inside: avoid; }
+  .printCopy .details { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); break-inside: avoid; gap: 4px 16px; }
 }

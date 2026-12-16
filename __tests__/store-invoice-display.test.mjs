@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { amountInWords } from '../lib/amountWords.js';
-import { storeInvoicePresentation } from '../lib/storeInvoiceDisplay.js';
+import { isConsolidatedCompatibleWithSigned, storeInvoicePresentation } from '../lib/storeInvoiceDisplay.js';
 import { applyStoreTotals, finalPayableRounding, GST_MODE, r2 } from '../lib/storeSell.js';
 
 const item = { itemCode: 'CRB', hsn: '50072090', qty: 1, uom: 'PCS', unitRate: 1200, gstPct: 5 };
@@ -106,4 +106,37 @@ test('saved taxable, split GST and net amounts reconcile after grouping, includi
     assert.equal(view.showLocal, mode === GST_MODE.CGST_SGST);
   }
   assert.equal(amountInWords(481267), 'Four Lakh Eighty One Thousand Two Hundred and Sixty Seven Rupees only.');
+});
+
+test('isConsolidatedCompatibleWithSigned validates exact match and detects totals mismatch', () => {
+  const doc = {
+    invoiceNo: 'TFW/26/0211',
+    taxableValue: 881357.05,
+    cgstTotal: 22034.26,
+    sgstTotal: 22034.26,
+    igstTotal: 0,
+    netValue: 925425,
+    payableRounding: -0.15,
+    roundOff: -0.42,
+    items: [
+      { itemCode: '10.CTNSLK-SL', hsn: '500790', uom: 'MTR', qty: 10, unitRate: 349, gstPct: 5, beforeTax: 3490, cgst: 87.25, sgst: 87.25, igst: 0, netAmount: 3664.5 },
+    ],
+  };
+  const mismatchedModel = storeInvoicePresentation(doc, { consolidate: true });
+  assert.equal(isConsolidatedCompatibleWithSigned(doc, mismatchedModel, null), false);
+
+  const exactDoc = posted([
+    { ...item, itemCode: '10.CTNSLK-SL', qty: 1, unitRate: 349 },
+    { ...item, itemCode: '10.CTNSLK-SL', qty: 2, unitRate: 399 },
+  ]);
+  const model = storeInvoicePresentation(exactDoc, { consolidate: true });
+  const signedInvoice = {
+    taxableValue: exactDoc.taxableValue,
+    cgstTotal: exactDoc.cgstTotal,
+    sgstTotal: exactDoc.sgstTotal,
+    igstTotal: exactDoc.igstTotal,
+    netValue: exactDoc.netValue,
+  };
+  assert.equal(isConsolidatedCompatibleWithSigned(exactDoc, model, signedInvoice), true);
+  assert.equal(isConsolidatedCompatibleWithSigned(exactDoc, model, { ...signedInvoice, netValue: exactDoc.netValue + 1 }), false);
 });

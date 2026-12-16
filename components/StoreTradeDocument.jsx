@@ -6,7 +6,7 @@ import Link from 'next/link';
 import StoreChallanPrintSheet from './StoreChallanPrintSheet';
 import ProductImage from './ProductImage';
 import { amountInWords } from '@/lib/amountWords';
-import { storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
+import { isConsolidatedCompatibleWithSigned, storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { finalPayableRounding, GST_MODE, num, r2 } from '@/lib/storeSell';
 import GstzenInvoiceStatus from './GstzenInvoiceStatus';
 import InterStoreStatutoryActions from './InterStoreStatutoryActions';
@@ -46,10 +46,9 @@ function Party({ business, location, billingAddress, gstin }) {
 export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, consolidated = false }) {
   const { rows, taxRows, showIgst, showLocal, gross, discount } = model;
   const amountColumns = [...(showLocal ? ['CGST', 'SGST'] : []), ...(showIgst ? ['IGST'] : [])];
-  const summaryOnly = consolidated && Boolean(statutory?.einvoice?.irn || statutory?.ewayBill?.ewbNo);
-  const qrCode = summaryOnly ? null : acknowledgement?.qrCode;
+  const qrCode = acknowledgement?.qrCode;
   const showDiscount = consolidated && rows.some(row => row.discount !== 0);
-  /* The consolidated summary presents the final whole-rupee payable. Stored
+  /* Present the final whole-rupee payable cleanly when consolidated. Stored
      and statutory amounts stay untouched; the single Final Rounding row keeps
      the printed column reconciling (round off + payable rounding + display
      rounding combined). */
@@ -60,7 +59,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
   return <article className={styles.sheet}>
     <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
       <div>
-      <h2 className="text-base font-bold uppercase">{summaryOnly ? 'Invoice Item Summary' : 'Tax Invoice'}</h2>
+      <h2 className="text-base font-bold uppercase">Tax Invoice</h2>
       {acknowledgement?.sandbox || statutory?.environment === 'sandbox' ? <p className="font-bold">SANDBOX TEST DOCUMENT</p> : null}
       {(statutory?.queued && !acknowledgement || (statutory?.einvoice?.required || statutory?.einvoice?.status === 'FAILED') && !acknowledgement?.qrCode)
         && <p className="font-bold">STATUTORY REGISTRATION INCOMPLETE</p>}
@@ -156,13 +155,14 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
             })}
             <td className={styles.number}>{inr(row.netAmount)}</td>
           </tr>
-        ))}</tbody>
-        <tfoot><tr className="font-semibold">
-          <td colSpan={2}>Total</td><td>{quantities(model.quantities)}</td>
-          <td className={styles.number}>{inr(doc.taxableValue)}</td>
-          {amountColumns.map(name => <td key={name} colSpan={2} className={styles.number}>{inr(doc[name.toLowerCase() + 'Total'])}</td>)}
-          <td className={styles.number}>{inr(taxRows.reduce((sum, row) => sum + row.netAmount, 0))}</td>
-        </tr>
+        ))}
+          {/* Summary rows stay in tbody (not tfoot) so browser print never repeats totals on earlier pages. */}
+          <tr className="font-semibold">
+            <td colSpan={2}>Total</td><td>{quantities(model.quantities)}</td>
+            <td className={styles.number}>{inr(doc.taxableValue)}</td>
+            {amountColumns.map(name => <td key={name} colSpan={2} className={styles.number}>{inr(doc[name.toLowerCase() + 'Total'])}</td>)}
+            <td className={styles.number}>{inr(taxRows.reduce((sum, row) => sum + row.netAmount, 0))}</td>
+          </tr>
           {consolidated ? (
             finalRounding !== 0 && <tr>
               <td colSpan={3 + 2 * amountColumns.length + 1}>Final Rounding</td><td className={styles.number}>{inr(finalRounding)}</td>
@@ -180,7 +180,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
           <tr className="font-semibold">
             <td colSpan={3 + 2 * amountColumns.length + 1}>Invoice Net Amount</td><td className={styles.number}>{consolidated ? inrWhole(netDisplay) : inr(doc.netValue)}</td>
           </tr>
-        </tfoot>
+        </tbody>
       </table>
     </div>
     {doc.remarks && <p className="mt-4"><strong>Remarks</strong> {doc.remarks}</p>}
@@ -244,14 +244,24 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
     }
   }
 
-  const consolidated = !sales && !statutoryPrint;
   const model = useMemo(() => data && !challan ? storeInvoicePresentation(data.doc, { consolidate: !sales }) : null, [data, challan, sales]);
   const statutoryDoc = useMemo(() => data && statutoryPrint && data.signedInvoice ? { ...data.doc, ...data.signedInvoice } : data?.doc,
     [data, statutoryPrint]);
-  const statutoryModel = useMemo(() => statutoryPrint && statutoryDoc
+  const statutoryCompatible = useMemo(() => data && !challan && !sales
+    ? isConsolidatedCompatibleWithSigned(data.doc, model, data.signedInvoice)
+    : false, [data, challan, sales, model]);
+  const useConsolidatedOnPrint = !sales && (!statutoryPrint || statutoryCompatible);
+  const statutoryModel = useMemo(() => !useConsolidatedOnPrint && statutoryPrint && statutoryDoc
     ? storeInvoicePresentation(statutoryDoc, { consolidate: false, preserveRows: Boolean(data?.signedInvoice) }) : null,
-  [statutoryPrint, statutoryDoc, data?.signedInvoice]);
-  const invoiceSheet = data && !challan && <InvoiceSheet {...data} doc={statutoryDoc} model={statutoryModel || model} consolidated={consolidated} />;
+  [useConsolidatedOnPrint, statutoryPrint, statutoryDoc, data?.signedInvoice]);
+  const invoiceSheet = data && !challan && (
+    <InvoiceSheet
+      {...data}
+      doc={useConsolidatedOnPrint ? data.doc : statutoryDoc}
+      model={useConsolidatedOnPrint ? model : (statutoryModel || model)}
+      consolidated={useConsolidatedOnPrint}
+    />
+  );
   const printSheet = data && (challan ? <StoreChallanPrintSheet {...data} /> : invoiceSheet);
   /* The challan has ONE document design: the print sheet. The list's View
      popup and the print page both render it (preview styling on screen), so
@@ -269,7 +279,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       <span className="flex-1" />
       {model && <button type="button" className="btn btn-outline" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide Barcode Details' : 'View Barcode Details'}</button>}
-      {model && !sales && registered && <Link className="btn btn-outline" href={printHref + (statutoryPrint ? '' : '?document=statutory')}>
+      {model && !sales && registered && !statutoryCompatible && <Link className="btn btn-outline" href={printHref + (statutoryPrint ? '' : '?document=statutory')}>
         {statutoryPrint ? 'View Item Summary' : 'View Statutory Invoice'}
       </Link>}
       {!challan && !sales && !printPreview && !statutoryPrint && data && (
