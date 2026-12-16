@@ -459,9 +459,12 @@ export default function StoreSellDocForm({ kind }) {
 
   const usesInvoiceRates = kind === 'invoice' && importedDocs.some((d) => Boolean(d.usesInvoiceRates));
   const invoiceQuotes = useMemo(() => usesInvoiceRates ? lines.map(quotedStoreInvoiceLines) : null, [usesInvoiceRates, lines]);
-  const unpriced = invoiceQuotes?.find(quote => !quote.complete);
+  const unpricedIndex = invoiceQuotes ? invoiceQuotes.findIndex((quote) => !quote.complete) : -1;
+  const unpriced = unpricedIndex >= 0 ? invoiceQuotes[unpricedIndex] : null;
+  const unpricedLine = unpricedIndex >= 0 ? lines[unpricedIndex] : null;
   const pricingProblem = kind === 'invoice' && (importedDocs.find((d) => d.invoicePricingError)?.invoicePricingError || upstreamDoc?.invoicePricingError ||
-    (unpriced && (unpriced.error || 'Reduce the selected quantity to the available source stock.')));
+    (unpriced && (unpriced.error || ('Reduce the selected quantity to the available source stock'
+      + (unpricedLine?.barcodeNo ? ` (${unpricedLine.barcodeNo}${unpricedLine.dcNo ? ' · ' + unpricedLine.dcNo : ''})` : '') + '.'))));
   const pricedLines = invoiceQuotes ? invoiceQuotes.flatMap(quote => quote.items) : lines;
   const quotedTotals = (items, roundInvoice) => {
     const saved = applyStoreTotals(items, { mode, roundInvoice });
