@@ -118,6 +118,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
         {showLocal && <><Detail label="CGST">{inr(doc.cgstTotal)}</Detail><Detail label="SGST">{inr(doc.sgstTotal)}</Detail></>}
         {showIgst && <Detail label="IGST">{inr(doc.igstTotal)}</Detail>}
         <Detail label="Round Off">{inr(doc.roundOff)}</Detail>
+        {Number(doc.payableRounding ?? 0) !== 0 && <Detail label="Final Rounding">{inr(doc.payableRounding)}</Detail>}
         <div className="mt-2 border-t border-line pt-2 font-bold"><Detail label="Net Amount">{inr(doc.netValue)}</Detail></div>
       </dl>
     </div>
@@ -148,6 +149,9 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
         </tr>
           {Number(doc.roundOff) !== 0 && <tr>
             <td colSpan={3 + 2 * amountColumns.length + 1}>Round Off</td><td className={styles.number}>{inr(doc.roundOff)}</td>
+          </tr>}
+          {Number(doc.payableRounding ?? 0) !== 0 && <tr>
+            <td colSpan={3 + 2 * amountColumns.length + 1}>Final Rounding</td><td className={styles.number}>{inr(doc.payableRounding)}</td>
           </tr>}
           <tr className="font-semibold">
             <td colSpan={3 + 2 * amountColumns.length + 1}>Invoice Net Amount</td><td className={styles.number}>{inr(doc.netValue)}</td>

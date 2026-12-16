@@ -62,6 +62,7 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
     cgstTotal: { type: Number, default: 0 },
     sgstTotal: { type: Number, default: 0 },
     roundOff: { type: Number, default: 0 },
+    payableRounding: { type: Number, default: 0 },
     totalQty: { type: Number, default: 0 },
     netValue: { type: Number, default: 0 },
 

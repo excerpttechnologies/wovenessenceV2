@@ -10,7 +10,7 @@ import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import CompanyLocation from '@/models/CompanyLocation';
 import DocSetup from '@/models/DocSetup';
 import { nextDocNumber, nextSeriesNumber } from '@/lib/docnumber';
-import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
+import { applyStoreTotals, finalPayableRounding, GST_MODE, r2 } from '@/lib/storeSell';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { storeDisplayLines, storeInvoiceForDisplay } from '@/lib/storeDocumentView';
 import { resolveLineGst } from '@/lib/storeGst';
@@ -354,6 +354,9 @@ export async function POST(req) {
           });
         }
         Object.assign(posted, salesInvoiceRounding(posted, { allocateLineRoundOff: true })?.fields);
+        const payable = finalPayableRounding(posted.netValue);
+        posted.payableRounding = payable.adjustment;
+        posted.netValue = payable.payableAmount;
         if (priceStock) {
           posted.journalId = await postStoreSharingJournal({
             invoice: posted, reference: posted.invoiceNo, date: posted.invoiceDate, user: session, session: dbSession,
@@ -374,6 +377,9 @@ export async function POST(req) {
     return json({ ok: true, id: String(invoice._id), invoiceNo: invoice.invoiceNo });
   }
 
+  const payable = finalPayableRounding(invoice.netValue);
+  invoice.payableRounding = payable.adjustment;
+  invoice.netValue = payable.payableAmount;
   const correction = salesInvoiceRounding(invoice, { allocateLineRoundOff: true });
   const legacyQueueFields = gstzenQueueFields({ ready: false, auto: false });
   if (validatedTransport && legacyQueueFields.gstzen) {

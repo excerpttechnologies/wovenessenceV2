@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { test } from 'node:test';
-import { applyStoreTotals } from '../lib/storeSell.js';
+import { applyStoreTotals, finalPayableRounding } from '../lib/storeSell.js';
 import { storeInvoicePresentation } from '../lib/storeInvoiceDisplay.js';
 import { buildINV01, gstDate, validGstin } from '../lib/gstzen/buildINV01.js';
 import { salesInvoiceRounding } from '../lib/gstzen/salesInvoiceRounding.js';
@@ -114,6 +114,48 @@ test('moves a misplaced header round-off out of the assessable value without alt
     assert.equal(print.taxRows[0].beforeTax, 100);
     assert.equal(salesInvoiceRounding(corrected), null);
   }
+});
+
+test('rounds the final payable amount to the nearest rupee on the 0.50 boundary', () => {
+  for (const [value, payableAmount, adjustment] of [
+    [945955.49, 945955, -0.49],
+    [945955.5, 945956, 0.5],
+    [945955.51, 945956, 0.49],
+    [945955.64, 945956, 0.36],
+    [945956, 945956, 0],
+    [0.49, 0, -0.49],
+    [0.5, 1, 0.5],
+  ]) {
+    const result = finalPayableRounding(value);
+    assert.equal(result.payableAmount, payableAmount);
+    assert.equal(result.adjustment, adjustment);
+  }
+});
+
+test('keeps payable rounding separate through GST correction and INV-01 totals', () => {
+  const quantities = [114, 94, 152, 138, 90, 69, 152, 86, 79, 109, 125, 154, 123, 120, 90, 95, 83, 112, 152, 114];
+  const invoice = {
+    salesInvoiceNo: 'TEST/0210', invoiceDate: new Date(),
+    ...applyStoreTotals(quantities.map(qty => ({ ...line, qty: qty / 10, unitRate: 349, hsn: '500790', discountPct: 0 })),
+      { roundInvoice: false }),
+  };
+  invoice.items = invoice.items.map(row => ({
+    'Item Name': row.itemName, 'HSN Code': row.hsn, UOM: row.uom, QTY: row.qty, 'GST Slab': '5%',
+    'Unit Rate': row.unitRate, 'Before Tax': row.beforeTax, 'CGST Amount': row.cgst, 'SGST Amount': row.sgst, 'Net Amount': row.netAmount,
+  }));
+  const { fields } = salesInvoiceRounding(invoice, { allocateLineRoundOff: true });
+  // Stored document after creation: round off -0.06 unchanged, payable 82488.00.
+  const payable = finalPayableRounding(invoice.netValue);
+  const stored = { ...invoice, ...fields, payableRounding: payable.adjustment, netValue: payable.payableAmount };
+  assert.equal(stored.roundOff, -0.06);
+  assert.equal(stored.payableRounding, 0.08);
+  assert.equal(stored.netValue, 82488);
+
+  const payload = buildINV01(stored, { seller, buyer });
+  assert.deepEqual(payload.ValDtls, {
+    AssVal: 78559.9, CgstVal: 1964.04, SgstVal: 1964.04, IgstVal: 0, RndOffAmt: 0.02, TotInvVal: 82488,
+  });
+  assert.equal(salesInvoiceRounding(stored, { allocateLineRoundOff: true }), null);
 });
 
 test('rounding correction skips interstate GST and refuses inconsistent saved tax or totals', () => {
