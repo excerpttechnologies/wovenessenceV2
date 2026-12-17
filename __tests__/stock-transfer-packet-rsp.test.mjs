@@ -50,11 +50,12 @@ test('legacy packet lines resolve RSP from their exact barcode, without cost fal
   assert.deepEqual(lines.map((line) => line.rsp), [490, 520, null]);
 });
 
-test('print body labels the column RSP and renders RSP values only', () => {
+test('print body shows barcode instead of item code and prints RSP instead of cost', () => {
   const html = renderStockTransferPacketPrintBody({
     packetNo: 'ST/26/0036',
     lines: [{
       sn: 1,
+      barcodeNo: '12A1571',
       itemCode: '10.CTNSLK-SL',
       itemName: 'Cotton Silk',
       hsn: '5007',
@@ -67,6 +68,9 @@ test('print body labels the column RSP and renders RSP values only', () => {
     totalQty: 11.1,
   });
 
+  assert.match(html, /<th>Barcode<\/th>/);
+  assert.match(html, /12A1571/);
+  assert.doesNotMatch(html, /10\.CTNSLK-SL/);
   assert.match(html, /<th>RSP<\/th>/);
   assert.match(html, /490\.00/);
   assert.doesNotMatch(html, /270\.00/);
