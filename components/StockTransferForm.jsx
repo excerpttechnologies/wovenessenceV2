@@ -81,6 +81,7 @@ export default function StockTransferForm({
   const [flash, setFlash] = useState(null);
   const [saving, setSaving] = useState(false);
   const [lockedBy, setLockedBy] = useState(null);
+  const [processing, setProcessing] = useState(false);
   const inputRef = useRef(null);
 
   const beep = useScanSound();
@@ -154,41 +155,60 @@ export default function StockTransferForm({
     const text = String(raw || '').trim();
     if (!text) return;
 
+    /* Prevent concurrent duplicate calls - guard against race conditions */
+    if (processing) return;
+
     if (!fromLocationId) {
       setFlash({ type: 'err', msg: 'Choose the source location before scanning.' });
       beep('err');
       return;
     }
 
-    /* The already-scanned list goes to the server, so a repeat inside this
-       document is reported as a duplicate rather than silently added twice. */
-    const res = await lookup(text, scanned);
-    if (!res.ok) {
-      setFlash({ type: 'err', msg: res.error, code: res.code });
-      beep('err');
-      return;
+    setProcessing(true);
+    try {
+      /* The already-scanned list goes to the server, so a repeat inside this
+         document is reported as a duplicate rather than silently added twice. */
+      const res = await lookup(text, scanned);
+      if (!res.ok) {
+        setFlash({ type: 'err', msg: res.error, code: res.code });
+        beep('err');
+        return;
+      }
+
+      /* Additional client-side duplicate check: prevent race conditions where
+         the same barcode is added twice before the state updates. Use the actual
+         barcodeNo from the server response for accurate matching. */
+      const returnedBarcodeNo = res.unit.barcodeNo;
+      if (scanned.includes(returnedBarcodeNo)) {
+        setFlash({ type: 'err', msg: 'Barcode ' + returnedBarcodeNo + ' is already in the transfer.' });
+        beep('err');
+        return;
+      }
+
+      /* newest at the top - the operator watches the row they just scanned
+         appear without having to scroll to the end of a long list.
+         `qty` starts at 1 for PC items, full available stock for MTR items.
+         The quantity stays editable: for an MTR row it is the metres being sent,
+         for a batch row the pieces. `availQty` is the ceiling the input validates against. */
+      const avail = Number(res.unit.qty) || 0;
+      const isMtr = res.unit.uomType === 'MTR' || res.unit.uom === 'MTR';
+      const defaultQty = isMtr ? avail : Math.min(1, avail) || 1;
+      setLines((rows) => [{
+        ...res.unit,
+        qty: defaultQty,
+        availQty: avail,
+      }, ...rows]);
+      setFlash({ type: 'ok', msg: res.unit.itemName + ' added (' + res.unit.barcodeNo + ')' });
+      beep('ok');
+      setCode('');
+    } finally {
+      setProcessing(false);
     }
+  }, [fromLocationId, lookup, scanned, beep, processing]);
 
-    /* newest at the top - the operator watches the row they just scanned
-       appear without having to scroll to the end of a long list.
-       `qty` starts at 1 for PC items, full available stock for MTR items.
-       The quantity stays editable: for an MTR row it is the metres being sent,
-       for a batch row the pieces. `availQty` is the ceiling the input validates against. */
-    const avail = Number(res.unit.qty) || 0;
-    const isMtr = res.unit.uomType === 'MTR' || res.unit.uom === 'MTR';
-    const defaultQty = isMtr ? avail : Math.min(1, avail) || 1;
-    setLines((rows) => [{
-      ...res.unit,
-      qty: defaultQty,
-      availQty: avail,
-    }, ...rows]);
-    setFlash({ type: 'ok', msg: res.unit.itemName + ' added (' + res.unit.barcodeNo + ')' });
-    beep('ok');
-    setCode('');
-  }, [fromLocationId, lookup, scanned, beep]);
-
-  /* Window-level scanner: works with focus anywhere on the page. */
-  useScanner(addCode, { enabled: !saving });
+  /* Window-level scanner: works with focus anywhere on the page. 
+     Disabled when processing to prevent duplicate triggers. */
+  useScanner(addCode, { enabled: !saving && !processing });
 
   /* ---------------------------------------------- is this pair busy? ----- */
   useEffect(() => {
@@ -319,7 +339,9 @@ export default function StockTransferForm({
       <div className="card-head">
         <span className="card-title"><Icon name="box" size={15} /> {title}</span>
         <span className="flex-1" />
-        {busy && <span className="text-[12px] text-inkmuted">Checking barcode...</span>}
+        {(busy || processing) && <span className="text-[12px] text-inkmuted">
+          {processing ? 'Adding item...' : 'Checking barcode...'}
+        </span>}
         {/* Close (21-10-2026): back to this screen's list without saving */}
         <button
           type="button"
@@ -407,7 +429,6 @@ export default function StockTransferForm({
           <div className="mb-3 flex">
             <input
               ref={inputRef}
-              data-scan-target=""
               className="f-input rounded-r-none"
               placeholder="Scan or type a barcode"
               value={code}
@@ -420,7 +441,7 @@ export default function StockTransferForm({
             <button
               type="button"
               className="btn btn-dark rounded-l-none"
-              disabled={!fromLocationId || busy}
+              disabled={!fromLocationId || busy || processing}
               onClick={() => addCode(code)}
             >
               <Icon name="search" size={14} /> Add
