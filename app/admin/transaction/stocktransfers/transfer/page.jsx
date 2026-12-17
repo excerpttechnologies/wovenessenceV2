@@ -52,8 +52,6 @@ const CONFIG = {
     { k: 'sentQty', t: 'Sent Qty' },
     { k: 'receivedQty', t: 'Received' },
     { k: 'returnedQty', t: 'Returned' },
-    { k: 'billableQty', t: 'Billable' },
-    { k: 'billingNo', t: 'Billing No' },
     { k: 'netValue', t: 'Value', f: 'amount' },
   ],
 };

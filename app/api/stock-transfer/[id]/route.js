@@ -93,7 +93,6 @@ export const GET = handler(async (req, { params }) => {
       receive: canUseLocation(session, doc.toLocationId),
       returnItems: canUseLocation(session, doc.toLocationId),
       acceptReturn: canUseLocation(session, doc.fromLocationId),
-      bill: canUseLocation(session, doc.fromLocationId),
     },
   });
 });

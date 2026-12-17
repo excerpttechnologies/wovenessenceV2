@@ -44,7 +44,6 @@ export default function StockTransferDetail({ id }) {
   const [picked, setPicked] = useState([]);
   const [busy, setBusy] = useState('');
   const [returnBox, setReturnBox] = useState(null);
-  const [bill, setBill] = useState(null);
   const beep = useScanSound();
 
   const load = useCallback(async () => {
@@ -182,18 +181,6 @@ export default function StockTransferDetail({ id }) {
     if (d) setFlash({ type: 'ok', msg: 'Took back ' + d.acceptedCount + ' item(s) into stock.' });
   }
 
-  async function previewBill() {
-    const r = await fetch('/api/stock-transfer/' + id + '/bill');
-    const d = await r.json();
-    if (!r.ok) { setFlash({ type: 'err', msg: d.error }); return; }
-    setBill(d);
-  }
-
-  async function raiseBill(force = false) {
-    const d = await post('/bill', { force }, 'bill');
-    if (d) { setBill(d); setFlash({ type: 'ok', msg: 'Billed as ' + d.billingNo + '.' }); }
-  }
-
   if (error) return <div className="card"><div className="card-body text-danger">{error}</div></div>;
   if (!doc) return <div className="card"><div className="card-body text-inkmuted">Loading transfer...</div></div>;
 
@@ -234,7 +221,7 @@ export default function StockTransferDetail({ id }) {
               <Info label="Transfer Date" value={dateText(doc.transferDate)} />
               <Info label="Despatched By" value={doc.submittedBy} sub={dateText(doc.submittedAt)} />
               <Info label="Waybill" value={doc.waybill || '-'} />
-              <Info label="Billing" value={doc.billingNo || 'Not billed'} sub={doc.billedAt ? dateText(doc.billedAt) : ''} />
+              <Info label="Remarks" value={doc.remarks || '-'} />
             </div>
 
             {/* The document number as a scannable barcode. Scanning it in the
@@ -247,12 +234,11 @@ export default function StockTransferDetail({ id }) {
           </div>
 
           {/* ------------------------------------------------- tiles ----- */}
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <Tile label="Sent" value={qtyText(doc.sentQty)} sub={doc.sentCount + ' items'} />
             <Tile label="Received" value={qtyText(doc.receivedQty)} sub={doc.receivedCount + ' items'} tone="ok" />
             <Tile label="Returned" value={qtyText(doc.returnedQty)} sub={doc.returnedCount + ' items'} tone="err" />
             <Tile label="In Transit" value={qtyText(doc.pendingQty)} sub={doc.pendingCount + ' items'} tone="warn" />
-            <Tile label="Billable" value={qtyText(doc.billableQty)} sub="sent - returned" tone="ok" />
             <Tile label="Total PC" value={qtyText(doc.totalPc)} />
             <Tile label="Total MTR" value={qtyText(doc.totalMtr)} />
           </div>
@@ -262,10 +248,12 @@ export default function StockTransferDetail({ id }) {
             {/* SIMPLIFIED WORKFLOW: Transfers are now auto-completed on dispatch.
                 The "Receive All Pending" button is no longer needed since stock
                 is automatically received at destination during the dispatch process. */}
-            {can.receive && groups.open.length > 0 && (
-              <div className="flash flash-info">
-                <Icon name="info" size={14} /> This transfer was automatically completed when dispatched. 
-                Stock has been updated at both locations.
+            {/* Stock Transfers are now auto-completed: stock is immediately received
+                at destination during dispatch. No manual receive step required. */}
+            {doc.status === 'RECEIVED' && (
+              <div className="flash flash-ok">
+                <Icon name="check" size={14} /> Transfer completed successfully. 
+                Stock has been updated at both source and destination locations.
               </div>
             )}
 
@@ -282,23 +270,6 @@ export default function StockTransferDetail({ id }) {
                 {picked.length && mode === 'awaitingReturn'
                   ? ' Take back ' + picked.length + ' selected'
                   : ' Take back all ' + groups.awaitingReturn.length + ' returned'}
-              </button>
-            )}
-
-            {can.bill && !doc.billingNo && doc.billableCount > 0 && (
-              <>
-                <button type="button" className="btn" onClick={previewBill}>
-                  <Icon name="eye" size={14} /> Preview Bill
-                </button>
-                <button type="button" className="btn btn-primary" disabled={Boolean(busy)} onClick={() => raiseBill(false)}>
-                  {busy === 'bill' ? <span className="spin" /> : <Icon name="ledger" size={14} />} Raise Bill
-                </button>
-              </>
-            )}
-
-            {doc.billingNo && (
-              <button type="button" className="btn" onClick={previewBill}>
-                <Icon name="printer" size={14} /> View Bill {doc.billingNo}
               </button>
             )}
 
@@ -445,8 +416,6 @@ export default function StockTransferDetail({ id }) {
           onSubmit={submitReturn}
         />
       )}
-
-      {bill && <BillDialog bill={bill} onClose={() => setBill(null)} />}
     </div>
   );
 }
@@ -520,91 +489,6 @@ function ReturnDialog({ count, busy, onClose, onSubmit }) {
           >
             {busy ? <span className="spin" /> : <Icon name="undo" size={14} />} Confirm Return
           </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function BillDialog({ bill, onClose }) {
-  const q = bill.quantities || {};
-  return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="max-h-[90vh] w-full max-w-4xl overflow-auto rounded-lg bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-4 flex items-center justify-between border-b border-line pb-3">
-          <h2 className="text-lg font-semibold">
-            Billing {bill.billingNo ? '· ' + bill.billingNo : 'preview'} for {bill.transferNo}
-          </h2>
-          <button type="button" aria-label="Close" onClick={onClose}><Icon name="x" size={18} /></button>
-        </div>
-
-        <div className="mb-3 rounded border border-line bg-[#f7f9fc] p-3 text-[13px]">
-          <b>Billable quantity is worked out for you:</b>{' '}
-          despatched {qtyText(q.sent)} − returned {qtyText(q.returned)} ={' '}
-          <b>{qtyText(q.billable)}</b> ({q.billableCount} items).
-        </div>
-
-        <table className="dt">
-          <thead>
-            <tr>
-              <th>Barcode</th><th>Item</th><th>HSN</th><th className="text-right">Qty</th>
-              <th className="text-right">Rate</th><th className="text-right">RSP</th>
-              <th className="text-right">Taxable</th><th className="text-right">GST</th><th className="text-right">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(bill.lines || []).map((l) => (
-              <tr key={l.barcodeNo}>
-                <td className="font-mono text-[12px]">{l.barcodeNo}</td>
-                <td>{l.itemName}</td>
-                <td>{l.hsn}</td>
-                <td className="text-right">{qtyText(l.qty)}</td>
-                <td className="text-right">{money(l.rate)}</td>
-                <td className="text-right font-semibold">{money(l.rsp)}</td>
-                <td className="text-right">{money(l.taxable)}</td>
-                <td className="text-right">{money(l.gstAmount)}</td>
-                <td className="text-right">{money(l.amount)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {(bill.excluded || []).length > 0 && (
-          <>
-            <div className="mt-4 text-[13px] font-semibold text-danger">Excluded from this bill (returned)</div>
-            <table className="dt">
-              <thead><tr><th>Barcode</th><th>Item</th><th className="text-right">Qty</th><th>Reason</th><th>Taken back</th></tr></thead>
-              <tbody>
-                {bill.excluded.map((l) => (
-                  <tr key={l.barcodeNo}>
-                    <td className="font-mono text-[12px]">{l.barcodeNo}</td>
-                    <td>{l.itemName}</td>
-                    <td className="text-right">{qtyText(l.qty)}</td>
-                    <td>{l.reason}{l.notes ? ' - ' + l.notes : ''}</td>
-                    <td>{l.acceptedBack ? 'Yes' : 'Not yet'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        )}
-
-        <div className="mt-4 flex justify-end">
-          <div className="w-full max-w-xs text-[13px]">
-            <Row label="Taxable" value={money(bill.totals?.taxable)} />
-            <Row label="GST" value={money(bill.totals?.gst)} />
-            <Row label="RSP Value" value={money(bill.totals?.rspValue)} />
-            <div className="mt-1 border-t border-line pt-1">
-              <Row label="Net Payable" value={money(bill.totals?.net)} bold />
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-4 flex justify-end gap-2">
-          <button type="button" className="btn" onClick={() => window.print()}>
-            <Icon name="printer" size={14} /> Print
-          </button>
-          <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
         </div>
       </div>
     </div>
