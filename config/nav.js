@@ -63,7 +63,7 @@ import {
   LuRoute,
   LuSend,
   LuPackageCheck,
-   LuImage,
+  LuImage,
   LuPackageMinus,
   LuArchive,
   LuSparkles,
@@ -454,6 +454,13 @@ export const NAV = [
       /* Re-enabled: the return/refund flow is implemented end to end and
          puts stock back. It was an empty stub before, which is presumably
          why it was hidden. */
+      {
+        label: 'Online Billing',
+        icon: LuShoppingCart,
+        href: '/admin/transaction/sell/online-billing',
+      },
+
+
       {
         label: 'POS Return',
         icon: LuUndo2,
