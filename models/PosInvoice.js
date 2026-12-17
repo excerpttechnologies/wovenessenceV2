@@ -35,6 +35,22 @@ const PosInvoiceSchema = new mongoose.Schema(
     /* Shipping charge entered on the till. Part of totalAmount, but kept
        separately too so a bill can say WHY its total exceeds the goods. */
     shipping: { type: Number, default: 0 },
+    /* Optional structured shipment breakdown (Porter / Rapido / Other + GST).
+       Kept alongside numeric `shipping` so legacy bills stay untouched. */
+    shippingDetails: {
+      enabled: { type: Boolean, default: false },
+      provider: { type: String, default: '' },
+      customProvider: { type: String, default: '' },
+      amount: { type: Number, default: 0 },
+      taxInclusive: { type: Boolean, default: false },
+      gstRate: { type: Number, default: 18 },
+      taxableAmount: { type: Number, default: 0 },
+      cgst: { type: Number, default: 0 },
+      sgst: { type: Number, default: 0 },
+      igst: { type: Number, default: 0 },
+      totalGst: { type: Number, default: 0 },
+      totalAmount: { type: Number, default: 0 },
+    },
     roundOff: { type: Number, default: 0 },
     totalAmount: { type: Number, default: 0 },
     paid: { type: Number, default: 0 },

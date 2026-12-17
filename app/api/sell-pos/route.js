@@ -32,6 +32,7 @@ import {
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
+import { resolveServerPosShipment } from '@/lib/posShippingServer';
 
 /* Permission gate for this screen.
 
@@ -507,7 +508,22 @@ export const POST = handler(async (req) => {
   if (body.data?.customerSnapshot) doc.customerSnapshot = body.data.customerSnapshot;
   if (body.data?.sellNote !== undefined) doc.sellNote = body.data.sellNote;
   if (body.data?.staffNote !== undefined) doc.staffNote = body.data.staffNote;
-  doc.shipping = round2(body.data?.shipping || 0);
+  if (rawPayments.some((p) => Number(p?.amount || 0) < 0)) {
+    return json({ error: 'Payment amounts cannot be negative.', code: 'INVALID_PAYMENT' }, 422);
+  }
+  const shipResolved = await resolveServerPosShipment({
+    shipping: body.data?.shipping,
+    shippingDetails: body.data?.shippingDetails,
+    businessId: doc.businessId || scope.businessId || body.business,
+    locationId: doc.locationId || scope.locationId || body.location,
+    customerId: doc.customerId,
+    customerSnapshot: body.data?.customerSnapshot,
+  });
+  if (!shipResolved.ok) {
+    return json({ error: shipResolved.error, code: shipResolved.code }, 422);
+  }
+  doc.shipping = shipResolved.shipping;
+  doc.shippingDetails = shipResolved.shippingDetails;
   const itemsSubTotal = round2((doc.items || []).reduce(
     (sum, l) => sum + (l.isReturn ? -1 : 1) * Number(l.netAmount || 0),
     0,
@@ -520,7 +536,10 @@ export const POST = handler(async (req) => {
   const forgedLoyaltyPaid = rawPayments
     .filter((p) => p && p.loyalty === true)
     .reduce((sum, p) => sum + Number(p?.amount || 0), 0);
-  doc.paid = round2(Math.max(0, Number(body.data?.paid || 0) - forgedLoyaltyPaid));
+  const submittedNonLoyaltyPaid = rawPayments
+    .filter((p) => !p || p.loyalty !== true)
+    .reduce((sum, p) => sum + (Number(p?.amount || 0) || 0), 0);
+  doc.paid = round2(Math.max(0, rawPayments.length ? submittedNonLoyaltyPaid : (Number(body.data?.paid || 0) - forgedLoyaltyPaid)));
 
   const hasCustomerInput = Boolean(
     doc.customerId

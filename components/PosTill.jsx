@@ -6682,10 +6682,18 @@ import { useScanner, useBarcodeLookup, useScanSound } from '@/components/useScan
 import { useOptions } from '@/components/useOptions';
 import { useScope } from '@/components/ScopeContext';
 import MultiplePayDialog from '@/components/MultiplePayDialog';
+import PosShipmentControls from '@/components/PosShipmentControls';
 import PosInvoiceReturnModal from '@/components/PosInvoiceReturnModal';
 import SupplierImportPanel from '@/components/SupplierImportPanel';
 import { uomTypeOf, posQtyConfig, stepPosQty, fallbackPosQty, roundStepQty } from '@/lib/barcodeUnits';
 import { round2, roundRupee } from '@/lib/posRounding';
+import {
+  DEFAULT_SHIPMENT_DETAILS,
+  computeShipmentTotals,
+  isInterstatePosSupply,
+  providerDisplayLabel,
+  validateShipmentInput,
+} from '@/lib/posShipping';
 
 const PAYMENT_MODES = ['Cash', 'Credit', 'Export', 'COD'];
 /* Kept in step with the same list in components/MultiplePayDialog.jsx,
@@ -7196,12 +7204,38 @@ export default function PosTill() {
      They are two ways of saying one thing, so setting either clears the other
      - leaving both filled would leave the operator no way to tell which one
      the lines actually took. */
-  /* Shipping is entered through the "Add Shipping Charge" dialog and adds
-     straight onto the net amount. Held as a committed value plus a draft so
-     closing the dialog cancels rather than half-applies. */
-  const [shipping, setShipping] = useState(0);
-  const [shippingDraft, setShippingDraft] = useState('');
+  /* Shipping is entered either inside Multiple Pay or via the "Add Shipping Charge"
+     dialog; held as structured GST-aware breakdown plus a dialog draft so closing
+     the dialog cancels rather than half-applies. */
+  const emptyShipment = () => ({ ...DEFAULT_SHIPMENT_DETAILS, amountInput: '', legacyAmount: 0 });
+  const [shippingDetails, setShippingDetails] = useState(emptyShipment);
+  const [shippingDraft, setShippingDraft] = useState(emptyShipment);
+  const [shippingDialogError, setShippingDialogError] = useState('');
   const [showShipping, setShowShipping] = useState(false);
+
+  const selectedBusinessDoc = businesses.find((b) => b.value === business) || null;
+  const selectedLocationDoc = locations.find((l) => l.value === location) || null;
+  const activeCustomerDoc = customer !== 'walkin'
+    ? (selectedCustomer || customerOptions.find((o) => o.value === customer)?.customer || null)
+    : null;
+  const isInterstate = isInterstatePosSupply({
+    sellerState: selectedLocationDoc?.state || selectedBusinessDoc?.state || '',
+    sellerGstin: selectedLocationDoc?.gstin || selectedBusinessDoc?.gstin || '',
+    customerState: activeCustomerDoc?.billingState || '',
+    customerGstin: activeCustomerDoc?.gstNo || '',
+  });
+  const computedShipping = computeShipmentTotals(
+    {
+      ...shippingDetails,
+      amount: shippingDetails.amountInput !== undefined && shippingDetails.amountInput !== ''
+        ? Number(shippingDetails.amountInput)
+        : shippingDetails.amount,
+    },
+    { isInterstate },
+  );
+  const shipping = computedShipping.enabled
+    ? computedShipping.totalAmount
+    : round2(Number(shippingDetails.legacyAmount || 0));
   const [lineDiscPct, setLineDiscPct] = useState('');
   const [lineDiscAmt, setLineDiscAmt] = useState('');
 
@@ -7423,7 +7457,16 @@ export default function PosTill() {
         setSaleDate(doc.date ? String(doc.date).slice(0, 10) : saleDate);
         setCounter(doc.counterId ? String(doc.counterId) : '');
         setPayMode(doc.billingType || 'Cash');
-        setShipping(Number(doc.shipping || 0));
+        if (doc.shippingDetails && doc.shippingDetails.enabled) {
+          setShippingDetails({
+            ...DEFAULT_SHIPMENT_DETAILS,
+            ...doc.shippingDetails,
+            amountInput: doc.shippingDetails.amount ? String(doc.shippingDetails.amount) : '',
+            legacyAmount: 0,
+          });
+        } else {
+          setShippingDetails({ ...emptyShipment(), legacyAmount: Number(doc.shipping || 0) });
+        }
         if (doc.customerId && doc.customerSnapshot) {
           const cid = String(doc.customerId);
           setCustomerOptions((opts) => [
@@ -8175,6 +8218,7 @@ export default function PosTill() {
             salesPerson: canReadSalesPerson ? salesPerson : '',
             items: canReadSalesPerson ? items : items.map(({ salesPerson: _sp, ...rest }) => rest),
             shipping: Number(shipping || 0),
+            shippingDetails: computedShipping.enabled ? computedShipping : null,
             totalAmount: netAmount,
             totalQty: qty,
           },
@@ -8212,8 +8256,9 @@ export default function PosTill() {
     setCounter('');
     setPayMode('Cash');
     setSalesPerson('');
-    setShipping(0);
-    setShippingDraft('');
+    setShippingDetails(emptyShipment());
+    setShippingDraft(emptyShipment());
+    setShippingDialogError('');
     setLineDiscPct('');
     setLineDiscAmt('');
     setIsExchange(false);
@@ -8251,7 +8296,11 @@ export default function PosTill() {
       setSalesPerson(canReadSalesPerson ? (saved.salesPerson || '') : '');
       setCounter(saved.counter || '');
       setPayMode(saved.payMode || 'Cash');
-      setShipping(Number(saved.shipping || 0));
+      if (saved.shippingDetails && typeof saved.shippingDetails === 'object') {
+        setShippingDetails({ ...emptyShipment(), ...saved.shippingDetails });
+      } else {
+        setShippingDetails({ ...emptyShipment(), legacyAmount: Number(saved.shipping || 0) });
+      }
       setLineDiscPct(saved.lineDiscPct || '');
       setLineDiscAmt(saved.lineDiscAmt || '');
       setSelectedProduct(saved.selectedProduct || null);
@@ -8274,11 +8323,11 @@ export default function PosTill() {
       if (!items.length) { window.localStorage.removeItem(draftKey); return; }
       const customerOption = customer !== 'walkin' ? customerOptions.find((o) => o.value === customer) || null : null;
       window.localStorage.setItem(draftKey, JSON.stringify({
-        items, salesPerson, counter, payMode, shipping, lineDiscPct, lineDiscAmt, selectedProduct,
+        items, salesPerson, counter, payMode, shipping, shippingDetails, lineDiscPct, lineDiscAmt, selectedProduct,
         customer, selectedCustomer, customerOption: customerOption && { value: customerOption.value, label: customerOption.label, customer: customerOption.customer },
       }));
     } catch { /* storage full or blocked - the bill still works, it just won't survive a refresh */ }
-  }, [draftKey, items, salesPerson, counter, payMode, shipping, lineDiscPct, lineDiscAmt, selectedProduct, customer, selectedCustomer, customerOptions]);
+  }, [draftKey, items, salesPerson, counter, payMode, shipping, shippingDetails, lineDiscPct, lineDiscAmt, selectedProduct, customer, selectedCustomer, customerOptions]);
 
   /* Pull a parked bill back onto the screen. The hold is deleted as it is
      resumed, so the same one cannot be opened at two counters and billed
@@ -8314,7 +8363,16 @@ export default function PosTill() {
       setCounter(h.counterId ? String(h.counterId) : '');
       setPayMode(h.billingType || 'Cash');
       setSalesPerson(canReadSalesPerson ? (h.salesPerson || '') : '');
-      setShipping(Number(h.shipping || 0));
+      if (h.shippingDetails && h.shippingDetails.enabled) {
+        setShippingDetails({
+          ...DEFAULT_SHIPMENT_DETAILS,
+          ...h.shippingDetails,
+          amountInput: h.shippingDetails.amount ? String(h.shippingDetails.amount) : '',
+          legacyAmount: 0,
+        });
+      } else {
+        setShippingDetails({ ...emptyShipment(), legacyAmount: Number(h.shipping || 0) });
+      }
       if (isCashier) setSaleDate(todayYmd());
       else if (h.date) setSaleDate(String(h.date).slice(0, 10));
 
@@ -8678,6 +8736,17 @@ export default function PosTill() {
     /* the same mandatory check as openPay(), again on submit (user,
        21-10-2026). The popup closes so the message is seen. */
     if (payBlockMsg) { setShowMultiplePay(false); setMsg(payBlockMsg); beep('err'); return; }
+    const activeShipment = paymentData.shipmentDetails || shippingDetails;
+    const shipCheck = validateShipmentInput(activeShipment);
+    if (!shipCheck.ok) {
+      setMsg(shipCheck.error);
+      beep('err');
+      return;
+    }
+    const shipTotals = computeShipmentTotals(activeShipment, { isInterstate });
+    const shipAmtToSend = shipTotals.enabled
+      ? shipTotals.totalAmount
+      : round2(Number(activeShipment?.legacyAmount || 0));
     submittingRef.current = true;
     setSubmitting(true);
     try {
@@ -8706,7 +8775,8 @@ export default function PosTill() {
             sellNote: paymentData.sellNote,
             staffNote: paymentData.staffNote,
             salesChannel: paymentData.salesChannel || '',
-            shipping: Number(shipping || 0),
+            shipping: shipAmtToSend,
+            shippingDetails: shipTotals.enabled ? shipTotals : null,
             totalAmount: netAmount,
             paid,
             exchangeInvoiceId: !editId && exchangeInvoiceId ? exchangeInvoiceId : undefined,
@@ -8834,7 +8904,7 @@ export default function PosTill() {
       {/* new code without tax add on top of bill value */}
       <div><div className="text-cell">Taxable Amt</div><div>{money(taxableAmount)}</div><div className="text-[11px] text-danger">Tax: {money(tax)} (inclusive)</div></div>
       
-      <div><div className="text-cell">Net Amount</div><div className="font-bold text-danger">{money(netAmount)}</div></div></div><div className="mt-2 grid grid-cols-2 gap-2 text-[13px] md:grid-cols-6">{canDiscount && (<><div><div className="text-cell">Line Wise Discount %</div><input className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" type="number" min="0" max="100" step="0.01" disabled={discountLocked} title={discountLocked ? 'Discount requires an authorized role' : undefined} value={lineDiscPct} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => applyLineDiscountPct(e.target.value)} /></div><div><div className="text-cell">Line Wise Discount Amt</div><input className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" type="number" min="0" step="0.01" disabled={discountLocked} title={discountLocked ? 'Discount requires an authorized role' : undefined} value={lineDiscAmt} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => applyLineDiscountAmt(e.target.value)} /></div></>)}<div className="flex items-center gap-2"><span className="text-cell">Shipping</span><button type="button" className="font-semibold text-brand underline" onClick={() => { setShippingDraft(String(shipping || 0)); setShowShipping(true); }}>( + ) {money(shipping)}</button></div></div></div><div className="shrink-0 md:w-[420px]">{/* LOYALTY, on the right-hand side of the footer, beside the bill
+      <div><div className="text-cell">Net Amount</div><div className="font-bold text-danger">{money(netAmount)}</div></div></div><div className="mt-2 grid grid-cols-2 gap-2 text-[13px] md:grid-cols-6">{canDiscount && (<><div><div className="text-cell">Line Wise Discount %</div><input className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" type="number" min="0" max="100" step="0.01" disabled={discountLocked} title={discountLocked ? 'Discount requires an authorized role' : undefined} value={lineDiscPct} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => applyLineDiscountPct(e.target.value)} /></div><div><div className="text-cell">Line Wise Discount Amt</div><input className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" type="number" min="0" step="0.01" disabled={discountLocked} title={discountLocked ? 'Discount requires an authorized role' : undefined} value={lineDiscAmt} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => applyLineDiscountAmt(e.target.value)} /></div></>)}<div className="flex flex-col justify-center"><div className="flex items-center gap-2"><span className="text-cell">Shipping</span><button type="button" className="font-semibold text-brand underline" onClick={() => { setShippingDialogError(''); setShippingDraft({ ...shippingDetails, amountInput: shippingDetails.amountInput !== undefined ? shippingDetails.amountInput : (shippingDetails.amount ? String(shippingDetails.amount) : '') }); setShowShipping(true); }}>( + ) ₹{Number(shipping || 0).toFixed(2)}</button></div>{computedShipping.enabled && computedShipping.totalAmount > 0 && <div className="text-[11px] text-inkmuted">{providerDisplayLabel(computedShipping)}: Base ₹{computedShipping.taxableAmount.toFixed(2)} + GST ₹{computedShipping.totalGst.toFixed(2)}</div>}</div></div></div><div className="shrink-0 md:w-[420px]">{/* LOYALTY, on the right-hand side of the footer, beside the bill
               totals rather than in a row beneath them.
 
               Renders only where loyalty is switched on for the business, so a
@@ -8924,7 +8994,7 @@ export default function PosTill() {
             </div>
           )}</div></div></div>
       <div className="mt-2 flex flex-wrap items-center gap-3 bg-[#eef1f7] px-4 py-3"><button type="button" className="btn bg-[#17a2b8] text-white disabled:opacity-50" disabled={holding} onClick={holdBill}><Icon name="register" size={14} /> {holding ? 'Holding...' : 'Hold'}</button><button type="button" className="btn bg-[#6b7280] text-white disabled:opacity-50" disabled={!holds.length} onClick={() => setShowHolds(true)}><Icon name="register" size={14} /> Held ({holds.length})</button><button type="button" className="btn bg-[#2563a9] text-white" onClick={openPay}><Icon name="register" size={14} /> Multiple Pay</button><span className="text-[15px] font-bold">{payableAfterPoints < 0 ? 'Refund Due: ' : 'Total Payable: '}<span className={payableAfterPoints < 0 ? 'text-danger' : 'text-okgreen'}>{money(payableAfterPoints < 0 ? Math.abs(payableAfterPoints) : payableAfterPoints)}</span>{redeemAmount > 0 && <span className="ml-2 text-[12px] font-normal text-inkmuted">(net {money(netAmount)} - loyalty {money(redeemAmount)})</span>}</span><button type="button" className="btn bg-[#f2a19b] text-white" onClick={clearTill}><Icon name="x" size={14} /> Clear Screen</button><span className="flex-1" /><button type="button" className="btn btn-primary" onClick={() => router.push('/admin/transaction/sell/pos')}>Recent Transactions</button></div>
-      {showMultiplePay && <MultiplePayDialog totalItems={qty} /* WHAT IS LEFT TO COLLECT, not the value of the goods. Redeemed points are a payment the server adds on top of whatever is taken here (see app/api/sell-pos/route.js), so handing this the full figure would have the cashier collect 1000 in cash on a 1000 bill already part-settled by 300 points - and the customer would pay 1300. */ totalPayable={payableAfterPoints} initialPayments={editId ? (editMeta?.payments || []) : []} initialSellNote={editId ? (editMeta?.sellNote || '') : ''} initialStaffNote={editId ? (editMeta?.staffNote || '') : ''} initialSalesChannel={editId ? (editMeta?.salesChannel || '') : ''} onClose={() => setShowMultiplePay(false)} onSubmit={submitPayment} saving={submitting} />}
+      {showMultiplePay && <MultiplePayDialog totalItems={qty} /* WHAT IS LEFT TO COLLECT, not the value of the goods. Redeemed points are a payment the server adds on top of whatever is taken here (see app/api/sell-pos/route.js), so handing this the full figure would have the cashier collect 1000 in cash on a 1000 bill already part-settled by 300 points - and the customer would pay 1300. */ totalPayable={payableAfterPoints} productPayable={roundRupee(billValue)} billingType={payMode} showShipmentControls shipmentDetails={shippingDetails} onShipmentChange={setShippingDetails} isInterstate={isInterstate} initialPayments={editId ? (editMeta?.payments || []) : []} initialSellNote={editId ? (editMeta?.sellNote || '') : ''} initialStaffNote={editId ? (editMeta?.staffNote || '') : ''} initialSalesChannel={editId ? (editMeta?.salesChannel || '') : ''} onClose={() => setShowMultiplePay(false)} onSubmit={submitPayment} saving={submitting} />}
 
       {showReturnModal && editId && (
         <PosInvoiceReturnModal
@@ -9065,22 +9135,33 @@ export default function PosTill() {
         <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 p-4 pt-24" onClick={() => setShowShipping(false)}>
           <div className="w-full max-w-2xl rounded-lg bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <h2 className="text-[15px] font-semibold">Add Shipping Charge</h2>
+              <h2 className="text-[15px] font-semibold">Add Shipment Charges</h2>
               <button type="button" aria-label="Close" className="flex h-7 w-7 items-center justify-center rounded-full bg-danger text-white" onClick={() => setShowShipping(false)}><Icon name="x" size={14} /></button>
             </div>
-            <div className="flex items-center gap-2 p-4">
-              <input
-                className="f-input flex-1"
-                type="number"
-                min="0"
-                step="0.01"
-                autoFocus
+            <div className="space-y-3 p-4">
+              <PosShipmentControls
                 value={shippingDraft}
-                onWheel={(e) => e.currentTarget.blur()}
-                onChange={(e) => setShippingDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setShipping(Math.max(0, Number(shippingDraft || 0) || 0)); setShowShipping(false); } }}
+                onChange={(next) => { setShippingDialogError(''); setShippingDraft(next); }}
+                isInterstate={isInterstate}
               />
-              <button type="button" className="btn btn-primary" onClick={() => { setShipping(Math.max(0, Number(shippingDraft || 0) || 0)); setShowShipping(false); }}>Save</button>
+              {shippingDialogError && (
+                <div className="text-[12px] font-medium text-danger">{shippingDialogError}</div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button type="button" className="btn" onClick={() => setShowShipping(false)}>Cancel</button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const check = validateShipmentInput(shippingDraft);
+                    if (!check.ok) { setShippingDialogError(check.error); return; }
+                    setShippingDetails({ ...shippingDraft, legacyAmount: 0 });
+                    setShowShipping(false);
+                  }}
+                >
+                  Save
+                </button>
+              </div>
             </div>
           </div>
         </div>

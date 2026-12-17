@@ -57,7 +57,7 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const bills = await PosInvoice.find({ ...scopeFilter(scope), ...dateRange(sp, 'date') })
-    .select('customerId customerSnapshot items').limit(10000).lean();
+    .select('customerId customerSnapshot shippingDetails items').limit(10000).lean();
 
   const customerIds = [...new Set(bills.map((b) => String(b.customerId || '')).filter(isValidObjectId))];
   const customers = customerIds.length
@@ -78,21 +78,44 @@ export async function GET(req) {
       const rate = num(line.gst);
       const key = `${type}|${hsn}|${uqc}|${rate}`;
       if (!groups.has(key)) {
-        groups.set(key, { type, hsn, uqc, rate, qty: 0, value: 0, taxable: 0 });
+        groups.set(key, { type, hsn, uqc, rate, qty: 0, value: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0 });
       }
       const g = groups.get(key);
       const amount = lineNet(line);
+      const tVal = amount / (1 + rate / 100);
+      const taxLine = amount - tVal;
       g.qty += lineQty(line);
       g.value += amount;
-      g.taxable += amount / (1 + rate / 100);
+      g.taxable += tVal;
+      g.cgst += taxLine / 2;
+      g.sgst += taxLine - taxLine / 2;
     });
+
+    const sd = bill.shippingDetails;
+    if (sd?.enabled && Number(sd.totalAmount || 0) > 0) {
+      const rate = num(sd.gstRate);
+      const key = `${type}|9965|OTH|${rate}`;
+      if (!groups.has(key)) {
+        groups.set(key, { type, hsn: '9965', uqc: 'OTH', rate, qty: 0, value: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0 });
+      }
+      const g = groups.get(key);
+      const totalAmt = num(sd.totalAmount);
+      const tVal = Number.isFinite(Number(sd.taxableAmount)) ? num(sd.taxableAmount) : totalAmt / (1 + rate / 100);
+      g.qty += 1;
+      g.value += totalAmt;
+      g.taxable += tVal;
+      g.igst += num(sd.igst);
+      g.cgst += num(sd.cgst);
+      g.sgst += num(sd.sgst);
+    }
   });
 
   const rows = [...groups.values()].map((g) => {
     const value = r2(g.value);
     const taxable = r2(g.taxable);
-    const tax = r2(value - taxable);
-    const central = r2(tax / 2);
+    const igst = r2(g.igst);
+    const cgst = r2(g.cgst);
+    const sgst = r2(g.sgst);
     return {
       _id: `${g.type}|${g.hsn}|${g.uqc}|${g.rate}`,
       type: g.type,
@@ -103,9 +126,9 @@ export async function GET(req) {
       totalValue: value,
       rate: r2(g.rate),
       taxableValue: taxable,
-      integratedTax: 0,
-      centralTax: central,
-      stateTax: r2(tax - central),
+      integratedTax: igst,
+      centralTax: cgst,
+      stateTax: sgst,
       cessAmount: '',
     };
   }).sort((a, b) => a.type.localeCompare(b.type)

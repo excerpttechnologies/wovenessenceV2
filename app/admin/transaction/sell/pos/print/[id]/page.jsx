@@ -91,6 +91,7 @@ import BarcodeSvg from '@/components/BarcodeSvg';
 import { uomTypeOf } from '@/lib/barcodeUnits';
 import { shareWhatsApp, shareEmail, shareInstagram } from '@/lib/shareRoutes';
 import { round2 as r2, roundRupee } from '@/lib/posRounding';
+import { resolveInvoiceShipping, SHIPMENT_SAC_CODE } from '@/lib/posShipping';
 /* the logo is read straight from bill-template/ at the project root - an
    import, so Next bundles it; nothing is copied into public/ */
 import logoFile from '@/bill-template/posinvoice-temp.png';
@@ -293,11 +294,17 @@ export default function PrintPosPage() {
      discounts took off it - MRP total less Net Amt, never negative */
   const mrpSum = r2(items.reduce((a, it) => a + (it.isReturn ? -1 : 1) * Number(it.rsp || 0) * Number(it.qty || 0), 0));
   const discSum = r2(Math.max(0, mrpSum - netSum));
-  const taxSum = r2(items.reduce((a, it) => a + lineTax(it), 0));
-  const taxable = r2(netSum - taxSum);
-  const cgst = r2(taxSum / 2);
-  const sgst = r2(taxSum - cgst);
-  const shipping = Number(doc.shipping || 0);
+  const productTaxSum = r2(items.reduce((a, it) => a + lineTax(it), 0));
+  const productTaxable = r2(netSum - productTaxSum);
+  const ship = resolveInvoiceShipping(doc);
+  const shipping = ship.totalAmount;
+  const taxable = ship.enabled ? r2(productTaxable + ship.taxableAmount) : productTaxable;
+  const taxSum = ship.enabled ? r2(productTaxSum + ship.totalGst) : productTaxSum;
+  const productCgst = r2(productTaxSum / 2);
+  const productSgst = r2(productTaxSum - productCgst);
+  const cgst = ship.enabled ? r2(productCgst + ship.cgst) : productCgst;
+  const sgst = ship.enabled ? r2(productSgst + ship.sgst) : productSgst;
+  const igst = ship.enabled ? r2(ship.igst) : 0;
   const netAmount = doc.totalAmount != null ? roundRupee(doc.totalAmount) : roundRupee(netSum + shipping);
 
   /* THE SHARE MESSAGE - built exactly as on the View POS screen
@@ -535,16 +542,29 @@ export default function PrintPosPage() {
   });
   if (!paidBy.size && Number(doc.paid || 0) > 0) paidBy.set(doc.billingType || 'Cash', Number(doc.paid));
 
-  /* TAX SUMMARY - one row per HSN, CGST and SGST at half the slab each */
+  /* TAX SUMMARY - one row per HSN, CGST and SGST (plus optional shipment SAC 9965) */
   const byHsn = new Map();
   items.forEach((it) => {
     const key = (it.hsn || '-') + '|' + Number(it.gst || 0);
-    const row = byHsn.get(key) || { hsn: it.hsn || '-', rate: Number(it.gst || 0), taxable: 0, tax: 0 };
+    const row = byHsn.get(key) || { hsn: it.hsn || '-', rate: Number(it.gst || 0), taxable: 0, tax: 0, cgst: 0, sgst: 0, igst: 0 };
     const t = lineTax(it);
     row.taxable += lineNet(it) - t;
     row.tax += t;
+    row.cgst += t / 2;
+    row.sgst += t - t / 2;
     byHsn.set(key, row);
   });
+  if (ship.enabled && ship.totalAmount > 0) {
+    byHsn.set(`${SHIPMENT_SAC_CODE}|${ship.gstRate}|ship`, {
+      hsn: `${SHIPMENT_SAC_CODE} (Ship)`,
+      rate: ship.gstRate,
+      taxable: ship.taxableAmount,
+      tax: ship.totalGst,
+      cgst: ship.cgst,
+      sgst: ship.sgst,
+      igst: ship.igst,
+    });
+  }
   const hsnRows = [...byHsn.values()];
 
   const terms = String(seller.terms || '').split(/\r?\n/).map((t) => t.trim()).filter(Boolean);
@@ -725,7 +745,7 @@ export default function PrintPosPage() {
           showImages={format === 'a4' && a4Images === 'with'}
           paidBy={paidBy}
           changeReturn={changeReturn}
-          totals={{ netSum, mrpSum, discSum, taxSum, taxable, cgst, sgst, shipping, netAmount, roundOff, pcs, mtr }}
+          totals={{ netSum, mrpSum, discSum, taxSum, taxable, cgst, sgst, igst, shipping, ship, netAmount, roundOff, pcs, mtr }}
           hsnRows={hsnRows}
         />
         ) : (
@@ -820,10 +840,27 @@ export default function PrintPosPage() {
             )}
           </div>
           <div>
+            {ship.enabled && ship.totalAmount > 0 ? (
+              <>
+                <div className="flex justify-between gap-1"><span>Product Sub</span><span>{inr(netSum)}</span></div>
+                <div className="flex justify-between gap-1"><span>Ship - {ship.providerLabel}</span><span>{inr(ship.taxableAmount)}</span></div>
+                {ship.igst > 0 ? (
+                  <div className="flex justify-between gap-1"><span>Ship IGST {r2(ship.gstRate)}%</span><span>{inr(ship.igst)}</span></div>
+                ) : ship.totalGst > 0 ? (
+                  <>
+                    <div className="flex justify-between gap-1"><span>Ship CGST {r2(ship.gstRate / 2)}%</span><span>{inr(ship.cgst)}</span></div>
+                    <div className="flex justify-between gap-1"><span>Ship SGST {r2(ship.gstRate / 2)}%</span><span>{inr(ship.sgst)}</span></div>
+                  </>
+                ) : null}
+                <div className="flex justify-between gap-1 font-semibold"><span>Total Ship</span><span>{inr(ship.totalAmount)}</span></div>
+              </>
+            ) : (
+              shipping > 0 && <div className="flex justify-between gap-1"><span>Shipping</span><span>{inr(shipping)}</span></div>
+            )}
             <div className="flex justify-between gap-1"><span>Taxable Val</span><span>{inr(taxable)}</span></div>
             <div className="flex justify-between gap-1"><span>CGST</span><span>{inr(cgst)}</span></div>
             <div className="flex justify-between gap-1"><span>SGST</span><span>{inr(sgst)}</span></div>
-            {shipping > 0 && <div className="flex justify-between gap-1"><span>Shipping</span><span>{inr(shipping)}</span></div>}
+            {igst > 0 && <div className="flex justify-between gap-1"><span>IGST</span><span>{inr(igst)}</span></div>}
             <div className="flex justify-between gap-1"><span>Round Off</span><span>{inr(roundOff)}</span></div>
             <div className="flex justify-between gap-1 border-t border-black font-bold"><span>Net Amt</span><span>{inr0(netAmount)}</span></div>
           </div>
@@ -852,8 +889,8 @@ export default function PrintPosPage() {
               <tr key={h.hsn + h.rate}>
                 <td>{h.hsn}</td>
                 <td className="text-right">{inr(h.taxable)}</td>
-                <td className="text-right">{r2(h.rate / 2)}% {inr(h.tax / 2)}</td>
-                <td className="text-right">{r2(h.rate / 2)}% {inr(h.tax / 2)}</td>
+                <td className="text-right">{h.igst > 0 ? '0%' : `${r2(h.rate / 2)}%`} {inr(h.cgst)}</td>
+                <td className="text-right">{h.igst > 0 ? `${r2(h.rate)}%I` : `${r2(h.rate / 2)}%`} {inr(h.igst > 0 ? h.igst : h.sgst)}</td>
                 <td className="text-right">{inr(h.tax)}</td>
               </tr>
             ))}
@@ -861,7 +898,7 @@ export default function PrintPosPage() {
               <td>Totals</td>
               <td className="text-right">{inr(taxable)}</td>
               <td className="text-right">{inr(cgst)}</td>
-              <td className="text-right">{inr(sgst)}</td>
+              <td className="text-right">{inr(igst > 0 ? sgst + igst : sgst)}</td>
               <td className="text-right">{inr(taxSum)}</td>
             </tr>
           </tbody>
@@ -1089,13 +1126,30 @@ function SheetInvoice({
           {Number(doc.sellDue || 0) > 0 && <Line label="Due">{inr0(doc.sellDue)}</Line>}
         </div>
         <div>
+          {t.ship?.enabled && t.ship.totalAmount > 0 ? (
+            <>
+              <Line label="Product Subtotal">{inr(t.netSum)}</Line>
+              <Line label={`Shipment Charges – ${t.ship.providerLabel}`}>{inr(t.ship.taxableAmount)}</Line>
+              {t.ship.igst > 0 ? (
+                <Line label={`Shipment IGST ${r2(t.ship.gstRate)}%`}>{inr(t.ship.igst)}</Line>
+              ) : t.ship.totalGst > 0 ? (
+                <>
+                  <Line label={`Shipment CGST ${r2(t.ship.gstRate / 2)}%`}>{inr(t.ship.cgst)}</Line>
+                  <Line label={`Shipment SGST ${r2(t.ship.gstRate / 2)}%`}>{inr(t.ship.sgst)}</Line>
+                </>
+              ) : null}
+              <div className="font-semibold"><Line label="Total Shipment Charges">{inr(t.ship.totalAmount)}</Line></div>
+            </>
+          ) : (
+            t.shipping > 0 && <Line label="Shipping">{inr(t.shipping)}</Line>
+          )}
           <Line label="Taxable Val">{inr(t.taxable)}</Line>
           <Line label="CGST">{inr(t.cgst)}</Line>
           <Line label="SGST">{inr(t.sgst)}</Line>
-          {t.shipping > 0 && <Line label="Shipping">{inr(t.shipping)}</Line>}
+          {t.igst > 0 && <Line label="IGST">{inr(t.igst)}</Line>}
           <Line label="Round Off">{inr(t.roundOff)}</Line>
           <div className="mt-0.5 flex justify-between gap-2 border-t border-black pt-0.5 font-bold" style={{ fontSize: '1.2em' }}>
-            <span>Net Amt</span><span>{inr0(t.netAmount)}</span>
+            <span>Final Payable</span><span>{inr0(t.netAmount)}</span>
           </div>
         </div>
       </div>
@@ -1129,10 +1183,10 @@ function SheetInvoice({
             <tr key={h.hsn + h.rate}>
               <td className={td}>{h.hsn}</td>
               <td className={td + ' text-right'}>{inr(h.taxable)}</td>
-              <td className={td + ' text-right'}>{r2(h.rate / 2)}%</td>
-              <td className={td + ' text-right'}>{inr(h.tax / 2)}</td>
-              <td className={td + ' text-right'}>{r2(h.rate / 2)}%</td>
-              <td className={td + ' text-right'}>{inr(h.tax / 2)}</td>
+              <td className={td + ' text-right'}>{h.igst > 0 ? '0%' : `${r2(h.rate / 2)}%`}</td>
+              <td className={td + ' text-right'}>{inr(h.cgst)}</td>
+              <td className={td + ' text-right'}>{h.igst > 0 ? `${r2(h.rate)}% (IGST)` : `${r2(h.rate / 2)}%`}</td>
+              <td className={td + ' text-right'}>{inr(h.igst > 0 ? h.igst : h.sgst)}</td>
               <td className={td + ' text-right'}>{inr(h.tax)}</td>
             </tr>
           ))}
@@ -1142,7 +1196,7 @@ function SheetInvoice({
             <td className={td} />
             <td className={td + ' text-right'}>{inr(t.cgst)}</td>
             <td className={td} />
-            <td className={td + ' text-right'}>{inr(t.sgst)}</td>
+            <td className={td + ' text-right'}>{inr(t.igst > 0 ? t.sgst + t.igst : t.sgst)}</td>
             <td className={td + ' text-right'}>{inr(t.taxSum)}</td>
           </tr>
         </tbody>

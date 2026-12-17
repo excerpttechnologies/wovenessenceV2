@@ -76,7 +76,7 @@ export async function GET(req) {
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
     const bills = await PosInvoice.find({ ...scopeFilter(scope), ...dateRange(sp, 'date') })
-        .select('locationId customerId customerSnapshot totalAmount items').limit(10000).lean();
+        .select('locationId customerId customerSnapshot totalAmount shippingDetails items').limit(10000).lean();
 
     const customerIds = [...new Set(bills.map((b) => String(b.customerId || '')).filter(isValidObjectId))];
     const locationIds = [...new Set(bills.map((b) => String(b.locationId || '')).filter(isValidObjectId))];
@@ -112,6 +112,15 @@ export async function GET(req) {
             if (!groups.has(key)) groups.set(key, { placeOfSupply, rate, taxable: 0 });
             groups.get(key).taxable += lineNet(line) / (1 + rate / 100);
         });
+        const sd = bill.shippingDetails;
+        if (sd?.enabled && Number(sd.totalAmount || 0) > 0) {
+            const rate = num(sd.gstRate);
+            const key = `${placeOfSupply}|${rate}`;
+            if (!groups.has(key)) groups.set(key, { placeOfSupply, rate, taxable: 0 });
+            groups.get(key).taxable += Number.isFinite(Number(sd.taxableAmount))
+                ? num(sd.taxableAmount)
+                : num(sd.totalAmount) / (1 + rate / 100);
+        }
     });
 
     const rows = [...groups.values()].map((g) => ({

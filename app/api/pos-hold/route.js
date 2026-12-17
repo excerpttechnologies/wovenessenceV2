@@ -171,6 +171,7 @@ export async function POST(req) {
 
     items,
     shipping: Number(data.shipping || 0),
+    shippingDetails: data.shippingDetails || null,
     totalAmount: roundRupee(data.totalAmount || 0),
     totalQty: Number(data.totalQty || 0),
     createdBy: session?.name || session?.email || '',

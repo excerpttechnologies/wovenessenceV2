@@ -517,7 +517,7 @@ export async function GET(req) {
     if (!acc.has(key)) {
       const paymentTotals = {};
       paymentModes.forEach((mode) => { paymentTotals[mode] = 0; });
-      acc.set(key, { key, subTotal: 0, taxable: 0, net: 0, payments: paymentTotals });
+      acc.set(key, { key, subTotal: 0, taxable: 0, shipping: 0, net: 0, payments: paymentTotals });
     }
     const row = acc.get(key);
 
@@ -525,8 +525,9 @@ export async function GET(req) {
     const taxable = taxableOf(b);
     row.net += net;
     row.taxable += tillTaxableOf(b);
+    row.shipping += r2(b.shipping);
     /* Sub Total is the net of tax figure the deployed screen prints under
-       "Sub Total (Net Sales)" - the bill before its tax component */
+       "Sub Total (Net Sales)" - product lines only (shipping reported separately) */
     row.subTotal += taxable || net;
 
     /* Accumulate payment mode amounts */
@@ -555,6 +556,7 @@ export async function GET(req) {
       cashierName: counterName.get(r.key) || '(unassigned)',
       subTotal: r2(r.subTotal),
       taxable: r2(r.taxable),
+      shipping: r2(r.shipping),
       net: r2(r.net),
     };
     /* Add payment mode columns */
@@ -569,6 +571,7 @@ export async function GET(req) {
   const totals = { 
     subTotal: sum('subTotal'), 
     taxable: sum('taxable'), 
+    shipping: sum('shipping'),
     net: sum('net') 
   };
   /* Add payment mode totals */
@@ -581,6 +584,7 @@ export async function GET(req) {
     { k: 'cashierName', t: 'Cashier Name' },
     { k: 'subTotal', t: 'Sub Total (Net Sales)', f: 'amount', total: true },
     { k: 'taxable', t: 'Taxable Amount', f: 'amount', total: true },
+    { k: 'shipping', t: 'Shipping Charges', f: 'amount', total: true },
     { k: 'net', t: 'Net Amount (Grand Total)', f: 'amount', total: true },
   ];
   /* Add payment mode columns dynamically */

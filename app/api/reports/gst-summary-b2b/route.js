@@ -60,7 +60,7 @@ export async function GET(req) {
     ...scopeFilter(scope),
     ...dateRange(sp, 'date'),
     customerId: { $ne: null },
-  }).select('invoiceNo date customerId customerSnapshot totalAmount items').limit(10000).lean();
+  }).select('invoiceNo date customerId customerSnapshot totalAmount shippingDetails items').limit(10000).lean();
 
   const customerIds = [...new Set(bills.map((b) => String(b.customerId || '')).filter(isValidObjectId))];
   const customers = customerIds.length
@@ -88,6 +88,15 @@ export async function GET(req) {
       const rate = num(line.gst);
       byRate.set(rate, (byRate.get(rate) || 0) + amount / (1 + rate / 100));
     });
+
+    const sd = bill.shippingDetails;
+    if (sd?.enabled && Number(sd.totalAmount || 0) > 0) {
+      const sRate = num(sd.gstRate);
+      const sTaxable = Number.isFinite(Number(sd.taxableAmount))
+        ? num(sd.taxableAmount)
+        : num(sd.totalAmount) / (1 + sRate / 100);
+      byRate.set(sRate, (byRate.get(sRate) || 0) + sTaxable);
+    }
 
     [...byRate.entries()].sort((a, b) => a[0] - b[0]).forEach(([rate, taxable]) => {
       rows.push({

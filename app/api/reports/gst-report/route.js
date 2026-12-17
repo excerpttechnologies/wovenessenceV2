@@ -84,7 +84,7 @@ function lineRows(document, kind, contactById, locationById, hsnById, hsnByCode)
     : `${kind} ${gstn ? 'B2B' : 'B2C'}`;
   const docRoundOff = num(document.roundOff);
 
-  return lines.map((line, index) => {
+  const lineRowsList = lines.map((line, index) => {
     const rawHsn = valueOf(line, ['hsn', 'HSN', 'hsnCode', 'HSNCODE', 'hsnNo', 'HSN No']);
     const hsnReference = valueOf(line, ['hsnId', 'HSNID', 'hsnMasterId']) || rawHsn;
     const hsnRecord = hsnById.get(String(hsnReference || ''))
@@ -181,6 +181,52 @@ function lineRows(document, kind, contactById, locationById, hsnById, hsnByCode)
       _typeGroup: kind,
     };
   });
+
+  if (isPos && document.shippingDetails?.enabled && Number(document.shippingDetails.totalAmount || 0) > 0) {
+    const sd = document.shippingDetails;
+    const sRate = r2(sd.gstRate || 0);
+    const sIgst = r2(sd.igst || 0);
+    const sCgst = r2(sd.cgst || 0);
+    const sSgst = r2(sd.sgst || 0);
+    const sTaxable = r2(sd.taxableAmount || 0);
+    const sTotal = r2(sd.totalAmount || 0);
+    const sProvider = sd.provider === 'Other'
+      ? (String(sd.customProvider || '').trim() || 'Other')
+      : String(sd.provider || 'Courier');
+    lineRowsList.push({
+      _id: `${String(document._id)}:shipping`,
+      _documentId: String(document._id),
+      type: reportType,
+      invoiceDate,
+      customerName,
+      gstn,
+      invoiceNo,
+      return: isReturn ? 'Yes' : 'No',
+      branch: locationName,
+      hsn: '9965',
+      itemName: `Shipment Charges - ${sProvider}`,
+      itemCode: 'SHIPPING',
+      itemNameNew: `Shipment Charges - ${sProvider}`,
+      qty: 1,
+      taxRate: sRate,
+      rate: sTaxable,
+      basicAmount: sTaxable,
+      taxableAmount: sTaxable,
+      igstPercent: sIgst > 0 ? sRate : 0,
+      igstAmount: sIgst,
+      cgstPercent: sCgst > 0 ? r2(sRate / 2) : 0,
+      cgstAmount: sCgst,
+      sgstPercent: sSgst > 0 ? r2(sRate / 2) : 0,
+      sgstAmount: sSgst,
+      subTotal: sTotal,
+      uom: 'OTH',
+      net: sTotal,
+      roundOff: lineRowsList.length === 0 ? r2(docRoundOff) : 0,
+      _typeGroup: kind,
+    });
+  }
+
+  return lineRowsList;
 }
 
 export async function GET(req) {

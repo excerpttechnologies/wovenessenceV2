@@ -16,6 +16,7 @@ import StockMovement from '@/models/StockMovement';
 import { withTransaction, returnSoldUnits, loadUnits, sellUnits, BARCODE_STATUS, InventoryError } from '@/lib/inventory';
 import { roleScreenDenial } from '@/lib/roles';
 import { roundRupee } from '@/lib/posRounding';
+import { resolveServerPosShipment } from '@/lib/posShippingServer';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 const FIELDS = [];
@@ -207,10 +208,26 @@ export async function PUT(req, { params }) {
     const itemsSubTotal = round2((doc.items || []).reduce(
       (sum, l) => sum + (l.isReturn ? -1 : 1) * Number(l.netAmount || 0), 0,
     ));
-    const shipping = round2(body.data?.shipping ?? target.shipping ?? 0);
-    doc.shipping = shipping;
+    const hasShippingPayload = body.data?.shipping !== undefined || body.data?.shippingDetails !== undefined;
+    if (hasShippingPayload) {
+      const shipResolved = await resolveServerPosShipment({
+        shipping: body.data?.shipping,
+        shippingDetails: body.data?.shippingDetails,
+        businessId: target.businessId,
+        locationId: target.locationId,
+        customerId: body.data?.customerId !== undefined ? body.data.customerId : target.customerId,
+        customerSnapshot: body.data?.customerSnapshot !== undefined ? body.data.customerSnapshot : target.customerSnapshot,
+      });
+      if (!shipResolved.ok) {
+        return json({ error: shipResolved.error, code: shipResolved.code }, 422);
+      }
+      doc.shipping = shipResolved.shipping;
+      doc.shippingDetails = shipResolved.shippingDetails;
+    } else {
+      doc.shipping = round2(target.shipping ?? 0);
+    }
     const rawNetTotal = doc.items?.length
-      ? round2(itemsSubTotal + shipping)
+      ? round2(itemsSubTotal + doc.shipping)
       : round2(body.data?.totalAmount ?? target.totalAmount ?? 0);
     doc.totalAmount = roundRupee(rawNetTotal);
     doc.roundOff = round2(doc.totalAmount - rawNetTotal);

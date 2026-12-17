@@ -1,7 +1,9 @@
 'use client';
 import { useState } from 'react';
 import Icon from '@/components/Icon';
+import PosShipmentControls from '@/components/PosShipmentControls';
 import { round2 } from '@/lib/posRounding';
+import { computeShipmentTotals, validateShipmentInput } from '@/lib/posShipping';
 
 /* The MULTIPLE PAYMENT dialog.
 
@@ -42,6 +44,12 @@ export default function MultiplePayDialog({
   totalItems, totalPayable, onClose, onSubmit,
   initialPayments = [], initialSellNote = '', initialStaffNote = '',
   initialSalesChannel = '',
+  showShipmentControls = false,
+  shipmentDetails = null,
+  onShipmentChange = null,
+  isInterstate = false,
+  billingType = 'Cash',
+  productPayable = null,
   title = 'Multiple Payment', submitLabel = 'Submit', saving = false,
 }) {
   const [payments, setPayments] = useState(() => {
@@ -79,6 +87,10 @@ export default function MultiplePayDialog({
   const [salesChannel, setSalesChannel] = useState(
     String(initialSalesChannel || '') === 'instagram' ? 'instagram' : ''
   );
+  const [shipError, setShipError] = useState('');
+  const [shipmentEditedAfterPay, setShipmentEditedAfterPay] = useState(false);
+
+  const shipmentTotals = computeShipmentTotals(shipmentDetails, { isInterstate });
   const payable = round2(totalPayable);
   const targetPayable = Math.max(0, payable);
   const refundDue = payable < 0 ? round2(Math.abs(payable)) : 0;
@@ -93,10 +105,13 @@ export default function MultiplePayDialog({
   }
 
   function removeMethod(index) {
+    setShipError('');
     setPayments((current) => current.filter((_, i) => i !== index));
   }
 
   function updatePayment(index, key, value) {
+    setShipError('');
+    if (key === 'amount') setShipmentEditedAfterPay(false);
     setPayments((current) => current.map((payment, i) => i === index ? { ...payment, [key]: value } : payment));
   }
 
@@ -108,6 +123,8 @@ export default function MultiplePayDialog({
      Split payments still work - type into a second row after choosing, and
      Total Paying / Balance add up as before. */
   function chooseMethod(index) {
+    setShipError('');
+    setShipmentEditedAfterPay(false);
     setSelectedIndex(index);
     const payableText = String(targetPayable);
     setPayments((current) => current.map((payment, i) => (
@@ -115,6 +132,34 @@ export default function MultiplePayDialog({
         ? { ...payment, amount: payableText }
         : { ...payment, amount: '' }
     )));
+  }
+
+  function handleShipmentChange(next) {
+    setShipError('');
+    if (totalPaying > 0) setShipmentEditedAfterPay(true);
+    onShipmentChange?.(next);
+  }
+
+  function handleSubmit() {
+    setShipError('');
+    if (showShipmentControls && shipmentDetails) {
+      const check = validateShipmentInput(shipmentDetails);
+      if (!check.ok) {
+        setShipError(check.error);
+        return;
+      }
+      if (shipmentDetails.enabled) {
+        if (shipmentEditedAfterPay && balance > 0) {
+          setShipError(`Shipment charges changed. Remaining balance ₹${money(balance)} must be adjusted in payment methods before submitting.`);
+          return;
+        }
+        if (billingType !== 'Credit' && targetPayable > 0 && balance > 0) {
+          setShipError(`Payment allocation (₹${money(totalPaying)}) does not match Final Payable (₹${money(targetPayable)}). Remaining balance: ₹${money(balance)}.`);
+          return;
+        }
+      }
+    }
+    onSubmit({ payments, sellNote, staffNote, salesChannel, shipmentDetails });
   }
 
   return (
@@ -126,6 +171,26 @@ export default function MultiplePayDialog({
         </div>
         <div className="grid gap-4 pt-3 md:grid-cols-[1fr_220px]">
           <div>
+            {showShipmentControls && onShipmentChange && (
+              <div className="mb-3">
+                <PosShipmentControls
+                  value={shipmentDetails}
+                  onChange={handleShipmentChange}
+                  isInterstate={isInterstate}
+                  compact
+                />
+              </div>
+            )}
+            {shipmentEditedAfterPay && balance > 0 && (
+              <div className="mb-2 rounded border border-[#f59e0b] bg-[#fffbeb] px-2.5 py-1.5 text-[12px] font-medium text-[#92400e]">
+                Shipment charges changed — remaining balance is ₹{money(balance)}. Update payment amounts to resolve.
+              </div>
+            )}
+            {shipError && (
+              <div className="mb-2 rounded border border-danger/30 bg-[#fef2f2] px-2.5 py-1.5 text-[12px] font-medium text-danger">
+                {shipError}
+              </div>
+            )}
             <div className="mb-3 text-[12px] text-danger">Enter payment amounts across one or more methods. The totals update automatically.</div>
             <div className="grid grid-cols-[1fr_1fr_1.5fr_auto] border-b border-line px-2 py-2 text-[12px] font-semibold text-inkmuted"><span>Method *</span><span>Amount</span><span>Payment note</span></div>
             {payments.map((payment, index) => (
@@ -156,9 +221,23 @@ export default function MultiplePayDialog({
               </div>
             ))}
             <div className="mt-3 grid gap-2 md:grid-cols-3"><label className="field-label">Sell note<input className="f-input" value={sellNote} onChange={(event) => setSellNote(event.target.value)} /></label><label className="field-label">Staff note<input className="f-input" value={staffNote} onChange={(event) => setStaffNote(event.target.value)} /></label><label className="field-label">Sales channel<select className="f-input" value={salesChannel} onChange={(event) => setSalesChannel(event.target.value)}><option value="">Offline Store</option><option value="instagram">Instagram</option></select></label></div>
-            <button type="button" className="btn btn-primary mx-auto mt-4 flex min-w-52 justify-center" disabled={saving} onClick={() => onSubmit({ payments, sellNote, staffNote, salesChannel })}>{saving ? 'Saving...' : submitLabel}</button>
+            <button type="button" className="btn btn-primary mx-auto mt-4 flex min-w-52 justify-center" disabled={saving} onClick={handleSubmit}>{saving ? 'Saving...' : submitLabel}</button>
           </div>
-          <div className="rounded-lg bg-[#ffc400] p-4 text-ink shadow-inner"><div className="border-b border-black/15 pb-3"><div className="text-[12px] font-semibold">Total Items:</div><div className="text-xl font-bold">{totalItems}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">{refundDue > 0 ? 'Refund Due to Customer:' : 'Total Payable:'}</div><div className={'text-xl font-bold ' + (refundDue > 0 ? 'text-danger' : '')}>{money(refundDue > 0 ? refundDue : targetPayable)}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Total Paying:</div><div className="text-xl font-bold">{money(totalPaying)}</div></div><div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Cash Return:</div><div className="text-xl font-bold text-danger">{money(changeReturn)}</div></div><div className="pt-3"><div className="text-[12px] font-semibold">Balance:</div><div className="text-xl font-bold">{money(balance)}</div></div></div>
+          <div className="rounded-lg bg-[#ffc400] p-4 text-ink shadow-inner">
+            <div className="border-b border-black/15 pb-3"><div className="text-[12px] font-semibold">Total Items:</div><div className="text-xl font-bold">{totalItems}</div></div>
+            <div className="border-b border-black/15 py-3">
+              <div className="text-[12px] font-semibold">{refundDue > 0 ? 'Refund Due to Customer:' : 'Total Payable:'}</div>
+              <div className={'text-xl font-bold ' + (refundDue > 0 ? 'text-danger' : '')}>{money(refundDue > 0 ? refundDue : targetPayable)}</div>
+              {shipmentTotals.enabled && shipmentTotals.totalAmount > 0 && (
+                <div className="mt-1 text-[11px] font-medium text-black/80">
+                  {productPayable !== null ? `Products: ₹${money(productPayable)} + ` : ''}Ship: ₹{money(shipmentTotals.totalAmount)} (GST ₹{money(shipmentTotals.totalGst)})
+                </div>
+              )}
+            </div>
+            <div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Total Paying:</div><div className="text-xl font-bold">{money(totalPaying)}</div></div>
+            <div className="border-b border-black/15 py-3"><div className="text-[12px] font-semibold">Cash Return:</div><div className="text-xl font-bold text-danger">{money(changeReturn)}</div></div>
+            <div className="pt-3"><div className="text-[12px] font-semibold">Balance:</div><div className={'text-xl font-bold ' + (balance > 0 && shipmentTotals.enabled ? 'text-danger' : '')}>{money(balance)}</div></div>
+          </div>
         </div>
       </div>
     </div>

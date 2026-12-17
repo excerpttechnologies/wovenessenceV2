@@ -46,6 +46,7 @@ const PosHoldSchema = new mongoose.Schema(
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
 
     shipping: { type: Number, default: 0 },
+    shippingDetails: { type: mongoose.Schema.Types.Mixed, default: null },
     totalAmount: { type: Number, default: 0 },
     totalQty: { type: Number, default: 0 },
 
