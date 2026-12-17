@@ -171,13 +171,15 @@ export default function StockTransferForm({
 
     /* newest at the top - the operator watches the row they just scanned
        appear without having to scroll to the end of a long list.
-       `qty` starts at 1 (never more than the unit holds) and stays editable:
-       for an MTR row it is the metres being sent, for a batch row the
-       pieces. `availQty` is the ceiling the input validates against. */
+       `qty` starts at 1 for PC items, full available stock for MTR items.
+       The quantity stays editable: for an MTR row it is the metres being sent,
+       for a batch row the pieces. `availQty` is the ceiling the input validates against. */
     const avail = Number(res.unit.qty) || 0;
+    const isMtr = res.unit.uomType === 'MTR' || res.unit.uom === 'MTR';
+    const defaultQty = isMtr ? avail : Math.min(1, avail) || 1;
     setLines((rows) => [{
       ...res.unit,
-      qty: Math.min(1, avail) || 1,
+      qty: defaultQty,
       availQty: avail,
     }, ...rows]);
     setFlash({ type: 'ok', msg: res.unit.itemName + ' added (' + res.unit.barcodeNo + ')' });
