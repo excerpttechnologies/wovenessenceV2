@@ -18,6 +18,11 @@ const CONFIG = {
   nowrapHead: true,
   actionVariant: "icons",
   actionIcons: ["view", "edit"],
+  filters: [
+    { k: "invoiceNo", label: "Invoice No", type: "text" },
+    { k: "startDate", label: "From Date", type: "date" },
+    { k: "endDate", label: "To Date", type: "date" },
+  ],
   columns: [
     { k: "date", t: "Date", f: "date" },
     { k: "invoiceNo", t: "Invoice No" },

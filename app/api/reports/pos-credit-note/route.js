@@ -73,12 +73,12 @@ import { isCashierRole } from '@/lib/roles';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { cashierOwnershipFilter } from '@/lib/posOwnership';
+import { cashierHistoryOwnershipFilter, posHistoryDateBounds } from '@/lib/posHistory';
 import PosReturn from '@/models/PosReturn';
 import CompanyLocation from '@/models/CompanyLocation';
 import { escapeRegex } from '@/lib/validate';
 import {
-  json, r2, requireReportScope, scopeFilter, dateRange, pageOf, paged,
+  json, r2, requireReportScope, scopeFilter, pageOf, paged,
 } from '@/lib/reports';
 
 /* /api/reports/pos-credit-note - read-only.
@@ -115,7 +115,7 @@ export async function GET(req) {
   }
   const filter = {
     ...returnScope,
-    ...cashierOwnershipFilter(session, 'processedByUserId'),
+    ...cashierHistoryOwnershipFilter(session, 'processedByUserId'),
   };
   const locationId = sp.get('locationId');
   if (locationId && isValidObjectId(locationId)) filter.locationId = locationId;
@@ -132,8 +132,8 @@ export async function GET(req) {
     return json({ error: 'From Date cannot be after To Date.' }, 422);
   }
 
-  const dateFilter = dateRange(sp, 'date').date;
-  if (dateFilter) {
+  if (from || to) {
+    const dateFilter = posHistoryDateBounds(session, from, to, '23:59:59.999');
     filter.$or = [
       { date: dateFilter },
       {

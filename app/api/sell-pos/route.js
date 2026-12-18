@@ -1188,7 +1188,7 @@ import SalesPerson from '@/models/SalesPerson';
 import StockAdjustment from '@/models/StockAdjustment';
 import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
-import { validate, escapeRegex } from '@/lib/validate';
+import { validate } from '@/lib/validate';
 import { nextDocNumber } from '@/lib/docnumber';
 import {
   withTransaction, loadUnits, sellUnits, unitsByCode, InventoryError, BARCODE_STATUS, inHandQty,
@@ -1207,7 +1207,9 @@ import {
 } from '@/lib/loyalty';
 import { checkLoyaltyOtpToken, markLoyaltyOtpUsed } from '@/lib/loyaltyOtp';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { assertCashierDocumentAccess, cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
+import { assertCashierDocumentAccess, cashierOwnerId } from '@/lib/posOwnership';
+import { cashierHasBranchHistory, cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
+import { istDateString } from '@/lib/stockAge';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
@@ -1257,7 +1259,7 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const filter = cashierOwnershipFilter(session);
+  const filter = cashierHistoryOwnershipFilter(session);
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
   const y = sp.get('finYear'); if (y) filter.finYear = y;
@@ -1265,14 +1267,10 @@ export async function GET(req) {
 
   const from = sp.get('startDate');
   const to = sp.get('endDate');
-  if (from) filter.date = { ...(filter.date || {}), $gte: new Date(from) };
-  if (to) filter.date = { ...(filter.date || {}), $lte: new Date(to + 'T23:59:59') };
+  if (from || to) filter.date = posHistoryDateBounds(session, from, to);
 
-  const search = (sp.get('search') || '').trim();
-  if (search) {
-    const rx = { $regex: escapeRegex(search), $options: 'i' };
-    filter.$or = [{ invoiceNo: rx }];
-  }
+  const invoiceSearch = posHistoryInvoiceSearch(sp);
+  if (invoiceSearch.length) filter.$and = invoiceSearch;
 
   const total = await PosInvoice.countDocuments(filter);
 
@@ -1304,8 +1302,9 @@ export async function GET(req) {
   if (!hasRange) {
     const now = new Date();
     const p = (n) => String(n).padStart(2, '0');
-    const ymd = now.getFullYear() + '-' + p(now.getMonth() + 1) + '-' + p(now.getDate());
-    summaryFilter = { ...filter, date: { $gte: new Date(ymd), $lte: new Date(ymd + 'T23:59:59') } };
+    const ymd = cashierHasBranchHistory(session) ? istDateString(now)
+      : now.getFullYear() + '-' + p(now.getMonth() + 1) + '-' + p(now.getDate());
+    summaryFilter = { ...filter, date: posHistoryDateBounds(session, ymd, ymd) };
   }
   const summaryCount = hasRange ? total : await PosInvoice.countDocuments(summaryFilter);
 

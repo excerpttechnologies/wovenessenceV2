@@ -6,7 +6,6 @@ import PosReturn from '@/models/PosReturn';
 import PosInvoice from '@/models/PosInvoice';
 import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
-import { escapeRegex } from '@/lib/validate';
 import { handler } from '@/lib/apiError';
 import { requirePermission, PERMISSIONS } from '@/lib/rbac';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
@@ -14,7 +13,8 @@ import { withTransaction } from '@/lib/inventory';
 import { parseRequestedReturnItems, executePosReturnInTransaction } from '@/lib/posReturn';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { assertCashierDocumentAccess, cashierOwnershipFilter } from '@/lib/posOwnership';
+import { assertCashierDocumentAccess } from '@/lib/posOwnership';
+import { cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
@@ -47,7 +47,7 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const filter = {
-    ...cashierOwnershipFilter(session, 'processedByUserId'),
+    ...cashierHistoryOwnershipFilter(session, 'processedByUserId'),
   };
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
@@ -58,9 +58,7 @@ export async function GET(req) {
   const from = sp.get('startDate');
   const to = sp.get('endDate');
   if (from || to) {
-    const dateFilter = {};
-    if (from) dateFilter.$gte = new Date(from);
-    if (to) dateFilter.$lte = new Date(`${to}T23:59:59`);
+    const dateFilter = posHistoryDateBounds(session, from, to);
     filter.$or = [
       { date: dateFilter },
       {
@@ -73,11 +71,8 @@ export async function GET(req) {
   }
 
 
-  const search = (sp.get('search') || '').trim();
-  if (search) {
-    const rx = { $regex: escapeRegex(search), $options: 'i' };
-    filter.invoiceNo = rx;
-  }
+  const invoiceSearch = posHistoryInvoiceSearch(sp);
+  if (invoiceSearch.length) filter.$and = invoiceSearch;
 
   const total = await PosReturn.countDocuments(filter);
   /* column-header sort (lib/listSort.js); without ?sortBy= the query

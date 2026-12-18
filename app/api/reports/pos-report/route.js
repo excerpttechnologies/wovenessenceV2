@@ -210,14 +210,14 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { cashierOwnershipFilter } from '@/lib/posOwnership';
+import { cashierHistoryOwnershipFilter, posHistoryDateBounds } from '@/lib/posHistory';
 import PosInvoice from '@/models/PosInvoice';
 import CompanyLocation from '@/models/CompanyLocation';
 import SalesPerson from '@/models/SalesPerson';
 import { Customer } from '@/lib/contacts';
 import { escapeRegex } from '@/lib/validate';
 import {
-  json, num, r2, requireReportScope, scopeFilter, dateRange, pageOf, paged,
+  json, num, r2, requireReportScope, scopeFilter, pageOf, paged,
   linesOf, lineItemCode, lineItemName, lineQty,
 } from '@/lib/reports';
 
@@ -329,8 +329,8 @@ export async function GET(req) {
   }
   const filter = {
     ...invoiceScope,
-    ...dateRange(sp, 'date'),
-    ...cashierOwnershipFilter(session),
+    date: posHistoryDateBounds(session, sp.get('fromDate'), sp.get('toDate'), '23:59:59.999'),
+    ...cashierHistoryOwnershipFilter(session),
   };
   const locationId = sp.get('locationId');
   if (locationId && isValidObjectId(locationId)) filter.locationId = locationId;

@@ -408,11 +408,11 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { cashierOwnershipFilter } from '@/lib/posOwnership';
+import { cashierHistoryOwnershipFilter, posHistoryDateBounds } from '@/lib/posHistory';
 import PosInvoice from '@/models/PosInvoice';
 import PosCounter from '@/models/PosCounter';
 import {
-  json, num, r2, requireReportScope, scopeFilter, dateRange, linesOf, lineNet,
+  json, num, r2, requireReportScope, scopeFilter, linesOf, lineNet,
 } from '@/lib/reports';
 
 /* /api/reports/pos-summary - read-only.
@@ -483,8 +483,8 @@ export async function GET(req) {
   }
   const filter = {
     ...invoiceScope,
-    ...dateRange(sp, 'date'),
-    ...cashierOwnershipFilter(session),
+    date: posHistoryDateBounds(session, sp.get('fromDate'), sp.get('toDate'), '23:59:59.999'),
+    ...cashierHistoryOwnershipFilter(session),
   };
   const locationId = sp.get('locationId');
   if (locationId && isValidObjectId(locationId)) filter.locationId = locationId;

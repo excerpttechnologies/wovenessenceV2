@@ -107,6 +107,7 @@ import { validate } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { assertCashierDocumentAccess } from '@/lib/posOwnership';
+import { assertCashierHistoryAccess } from '@/lib/posHistory';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 const FIELDS = [];
@@ -127,7 +128,7 @@ export async function GET(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
-  const ownerDenied = assertCashierDocumentAccess(session, doc, 'processedByUserId');
+  const ownerDenied = await assertCashierHistoryAccess(session, doc, 'processedByUserId');
   if (ownerDenied) return ownerDenied;
 
   /* Scoped to the credit note's own business, not to whichever business the

@@ -7,6 +7,13 @@ import {
   cashierOwnershipFilter,
   assertCashierDocumentAccess,
 } from '../lib/posOwnership.js';
+import {
+  assertCashierHistoryAccess,
+  cashierHasBranchHistory,
+  cashierHistoryOwnershipFilter,
+  posHistoryDateBounds,
+  posHistoryInvoiceSearch,
+} from '../lib/posHistory.js';
 import { cashierPosDocument, cashierRegisterDocument } from '../lib/cashierData.js';
 import { ROLES, roleScreenDenial, POS_BILLS_SCREEN } from '../lib/roles.js';
 
@@ -113,7 +120,7 @@ test('POS invoice reads use both branch scope and authenticated creator ownershi
     const reader = src.split(/\nexport async function GET\(/)[1]?.split(/\nexport /)[0] || '';
     assert.match(reader, scopeCheck, file);
     assert.match(reader, /screenDenial/, file);
-    assert.match(reader, /cashierOwnershipFilter|assertCashierDocumentAccess/, file);
+    assert.match(reader, /cashier(?:History)?OwnershipFilter|assertCashierHistoryAccess/, file);
     assert.doesNotMatch(reader, /filter\[unconverted\]/, file);
   }
   for (const file of ['invoice-share', 'invoice-email', 'invoice-whatsapp']) {
@@ -131,8 +138,8 @@ test('POS invoice reads use both branch scope and authenticated creator ownershi
     ['app/api/pos-archive/[id]/route.js', /assertCashierDocumentAccess/],
     ['app/api/pos-hold/route.js', /cashierOwnershipFilter/, /cashierOwnerId/],
     ['app/api/pos-hold/[id]/route.js', /assertCashierDocumentAccess/],
-    ['app/api/reports/pos-credit-note/route.js', /cashierOwnershipFilter/],
-    ['app/api/sell-pos-return/route.js', /cashierOwnershipFilter/, /assertCashierDocumentAccess/],
+    ['app/api/reports/pos-credit-note/route.js', /cashierHistoryOwnershipFilter/],
+    ['app/api/sell-pos-return/route.js', /cashierHistoryOwnershipFilter/, /assertCashierDocumentAccess/],
     ['app/api/barcode/scan/route.js', /cashierOwnershipFilter/],
     ['app/api/sell-pos-return/[id]/route.js', /assertCashierDocumentAccess/],
   ];
@@ -196,4 +203,59 @@ test('Cashier register responses omit consolidated sales and derived branch bala
     cashSales: 900,
     cashReturns: 200,
   }), { closingBalance: 1600, openingBalance: 500 });
+});
+
+test('regular cashier history includes legacy records within both assignments, while HSR history stays owner-only', async () => {
+  const businessId = '6b1111111111111111111111';
+  const locationId = '6b2222222222222222222222';
+  const hsr1 = { id: '6b0b9a92e2a8a1228dcf9398', role: ROLES.CASHIER, name: 'Renamed account' };
+  const hsr2 = { id: '6b0b9b2ce2a8a1228dcf9406', role: ROLES.CASHIER };
+  const regular = {
+    id: HSR1_ID,
+    role: ROLES.CASHIER,
+    _locationAccess: {
+      isRestricted: true,
+      allowedBusinessIdSet: new Set([businessId]),
+      allowedLocationIdSet: new Set([locationId]),
+      locationById: new Map([[locationId, { businessId }]]),
+    },
+  };
+  const invoice = { businessId, locationId, createdByUserId: null };
+  assert.deepEqual(cashierHistoryOwnershipFilter(regular), {});
+  assert.equal(await assertCashierHistoryAccess(regular, invoice), null);
+  assert.equal((await assertCashierHistoryAccess(regular, { ...invoice, locationId: COUNTER_1 })).status, 403);
+  assert.equal((await assertCashierHistoryAccess(regular, { ...invoice, businessId: ADMIN_ID })).status, 403);
+  assert.equal((await assertCashierHistoryAccess(regular, { ...invoice, locationId: null })).status, 403);
+  assert.equal(assertCashierDocumentAccess(regular, invoice).status, 403);
+  for (const [owner, other] of [[hsr1, hsr2], [hsr2, hsr1]]) {
+    assert.equal(cashierHasBranchHistory(owner), false);
+    assert.equal(String(cashierHistoryOwnershipFilter(owner).createdByUserId), owner.id);
+    assert.equal(String(cashierHistoryOwnershipFilter(owner, 'processedByUserId').processedByUserId), owner.id);
+    assert.equal(await assertCashierHistoryAccess(owner, { ...invoice, createdByUserId: owner.id }), null);
+    assert.equal((await assertCashierHistoryAccess(owner, { ...invoice, createdByUserId: other.id })).status, 403);
+    assert.equal((await assertCashierHistoryAccess(owner, invoice)).status, 403);
+  }
+  assert.deepEqual(cashierHistoryOwnershipFilter({ role: ROLES.CASHIER }), { createdByUserId: { $in: [] } });
+  assert.equal(await assertCashierHistoryAccess({ role: ROLES.SUPER_ADMIN }, invoice), null);
+});
+
+test('regular history follows IST midnight and reports keep existing HSR and admin date bounds', () => {
+  const regular = { id: HSR1_ID, role: ROLES.CASHIER };
+  const from = '2026-12-17';
+  const to = '2026-12-18';
+  const bounds = posHistoryDateBounds(regular, from, to);
+  assert.equal(bounds.$gte.toISOString(), '2026-12-16T18:30:00.000Z');
+  assert.equal(bounds.$lte.toISOString(), '2026-12-18T18:29:59.999Z');
+  assert.equal(new Date('2026-12-18T18:29:59.999Z') <= bounds.$lte, true);
+  assert.equal(new Date('2026-12-18T18:30:00.000Z') <= bounds.$lte, false);
+  for (const session of [{ id: '6b0b9b2ce2a8a1228dcf9406', role: ROLES.CASHIER }, { role: ROLES.ADMIN }]) {
+    assert.deepEqual(posHistoryDateBounds(session, from, to, '23:59:59.999'), {
+      $gte: new Date(from),
+      $lte: new Date(`${to}T23:59:59.999`),
+    });
+  }
+  assert.deepEqual(posHistoryInvoiceSearch(new URLSearchParams({ invoiceNo: 'A.2', search: 'A+' })), [
+    { invoiceNo: { $regex: 'A\\+', $options: 'i' } },
+    { invoiceNo: { $regex: 'A\\.2', $options: 'i' } },
+  ]);
 });
