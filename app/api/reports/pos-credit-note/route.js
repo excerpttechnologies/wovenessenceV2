@@ -1,3 +1,4 @@
+import { isCashierRole } from '@/lib/roles';
 // import dbConnect from '@/lib/db';
 // import { requireSession } from '@/lib/session';
 // import PosReturn from '@/models/PosReturn';
@@ -72,6 +73,7 @@
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { cashierOwnershipFilter } from '@/lib/posOwnership';
 import PosReturn from '@/models/PosReturn';
 import CompanyLocation from '@/models/CompanyLocation';
 import { escapeRegex } from '@/lib/validate';
@@ -101,13 +103,20 @@ export async function GET(req) {
   if (!scope.ok) return scope.response;
   const denied = await screenDenial({ session, screen: SCREENS.POS_CREDIT_NOTE, action: PERM.READ, businessId: scope.businessId, label: 'the POS credit note report' });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
+  if (sp.get('export') === '1' && isCashierRole(session.role)
+    && await screenDenial({ session, screen: SCREENS.POS_CREDIT_NOTE, action: PERM.DOWNLOAD, businessId: scope.businessId })) {
+    return json({ error: 'Export is outside Cashier permissions.' }, 403);
+  }
   const { page, perPage } = pageOf(sp);
 
   const returnScope = scopeFilter(scope);
   if (scope.access?.unrestricted && !sp.get('locationId')) {
     delete returnScope.locationId;
   }
-  const filter = { ...returnScope };
+  const filter = {
+    ...returnScope,
+    ...cashierOwnershipFilter(session, 'processedByUserId'),
+  };
   const locationId = sp.get('locationId');
   if (locationId && isValidObjectId(locationId)) filter.locationId = locationId;
   const customerId = String(sp.get('customerId') || '').trim();

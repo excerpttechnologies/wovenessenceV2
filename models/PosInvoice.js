@@ -14,6 +14,13 @@ const PosInvoiceSchema = new mongoose.Schema(
     date: { type: Date, default: null },
     invoiceNo: { type: String, default: '' },
     counterId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    /* Authenticated user who created this POS invoice (immutable after create)
+       and last user who modified it. Used to isolate Cashier visibility while
+       retaining Admin/Super Admin audit visibility across edits. */
+    createdByUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'user', default: null, index: true },
+    createdByName: { type: String, default: '' },
+    updatedByUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'user', default: null },
+    updatedByName: { type: String, default: '' },
     customerId: { type: mongoose.Schema.Types.ObjectId, default: null },
     customerContact: { type: String, default: '' },
     customerSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
@@ -94,6 +101,7 @@ const PosInvoiceSchema = new mongoose.Schema(
    indexes keep the normal dated path covered without changing any document. */
 PosInvoiceSchema.index({ businessId: 1, date: 1 });
 PosInvoiceSchema.index({ businessId: 1, locationId: 1, date: 1 });
+PosInvoiceSchema.index({ businessId: 1, locationId: 1, createdByUserId: 1, date: 1 });
 PosInvoiceSchema.index({ businessId: 1, invoiceNo: 1 });
 PosInvoiceSchema.index({ businessId: 1, customerId: 1, finYear: 1, locationId: 1, date: 1 });
 /* Channel is an equality match on the dashboard's Instagram scope, alongside

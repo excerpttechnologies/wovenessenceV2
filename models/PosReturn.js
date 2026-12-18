@@ -64,6 +64,7 @@ const PosReturnSchema = new mongoose.Schema(
     returnedCount: { type: Number, default: 0 },
 
     /* who processed it, for the till audit */
+    processedByUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'user', default: null, index: true },
     processedBy: { type: String, default: '' },
 
     /* line items: one per barcode returned */

@@ -2,6 +2,7 @@ import mongoose, { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertCashierDocumentAccess } from '@/lib/posOwnership';
 import { POS_BILLS_SCREEN, roleScreenDenial } from '@/lib/roles';
 
 /* POST /api/sell-pos/<id>/archive  (21-10-2026)
@@ -39,6 +40,8 @@ export async function POST(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, doc);
+  if (ownerDenied) return ownerDenied;
 
   /* copy first, then remove - if the remove fails the copy is taken back, so
      a bill is never in both places or in neither */

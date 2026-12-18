@@ -1,6 +1,10 @@
 import crypto from 'crypto';
 import mongoose, { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
+import { isCashierRole } from '@/lib/roles';
+import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertCashierDocumentAccess } from '@/lib/posOwnership';
+import { screenDenial, SCREENS, ACTIONS } from '@/lib/screenPermission';
 import { requireSession } from '@/lib/session';
 
 /* POST /api/invoice-share  (22-10-2026)
@@ -35,8 +39,16 @@ export async function POST(req) {
   await dbConnect();
   const db = mongoose.connection.db;
   const _id = new Types.ObjectId(invoiceId);
-  const invoice = await db.collection('posinvoice').findOne({ _id }, { projection: { invoiceNo: 1 } });
+  const invoice = await db.collection('posinvoice').findOne({ _id }, { projection: { invoiceNo: 1, businessId: 1, locationId: 1, createdByUserId: 1 } });
   if (!invoice) return json({ error: 'Invoice not found.' }, 404);
+  if (isCashierRole(session.role)) {
+    const deniedScope = await assertDocumentLocationAccess(session, invoice);
+    if (deniedScope) return deniedScope;
+    const ownerDenied = assertCashierDocumentAccess(session, invoice);
+    if (ownerDenied) return ownerDenied;
+    const denied = await screenDenial({ session, screen: SCREENS.POS, action: ACTIONS.READ, businessId: invoice.businessId });
+    if (denied) return json({ error: denied.message, code: denied.code }, 403);
+  }
 
   const col = db.collection('invoiceshare');
   const existing = await col.findOne({ invoiceId: _id }, { projection: { token: 1 } });

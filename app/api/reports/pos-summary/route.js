@@ -1,3 +1,4 @@
+import { isCashierRole } from '@/lib/roles';
 // // import { isValidObjectId } from 'mongoose';
 // // import dbConnect from '@/lib/db';
 // // import { requireSession } from '@/lib/session';
@@ -407,6 +408,7 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { cashierOwnershipFilter } from '@/lib/posOwnership';
 import PosInvoice from '@/models/PosInvoice';
 import PosCounter from '@/models/PosCounter';
 import {
@@ -466,6 +468,10 @@ export async function GET(req) {
   if (!scope.ok) return scope.response;
   const denied = await screenDenial({ session, screen: SCREENS.POS_SUMMARY, action: PERM.READ, businessId: scope.businessId, label: 'the POS summary' });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
+  if (sp.get('export') === '1' && isCashierRole(session.role)
+    && await screenDenial({ session, screen: SCREENS.POS_SUMMARY, action: PERM.DOWNLOAD, businessId: scope.businessId })) {
+    return json({ error: 'Export is outside Cashier permissions.' }, 403);
+  }
 
   if (!sp.get('fromDate') || !sp.get('toDate')) {
     return json({ error: 'Date From and Date To are required.' }, 422);
@@ -478,6 +484,7 @@ export async function GET(req) {
   const filter = {
     ...invoiceScope,
     ...dateRange(sp, 'date'),
+    ...cashierOwnershipFilter(session),
   };
   const locationId = sp.get('locationId');
   if (locationId && isValidObjectId(locationId)) filter.locationId = locationId;

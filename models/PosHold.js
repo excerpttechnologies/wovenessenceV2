@@ -50,6 +50,7 @@ const PosHoldSchema = new mongoose.Schema(
     totalAmount: { type: Number, default: 0 },
     totalQty: { type: Number, default: 0 },
 
+    createdByUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'user', default: null, index: true },
     createdBy: { type: String, default: '' },
   },
   { timestamps: true }

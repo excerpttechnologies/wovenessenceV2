@@ -1,3 +1,5 @@
+import { cashierPosDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
 import Business from '@/models/Business';
@@ -11,6 +13,7 @@ import { validate } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertCashierDocumentAccess, cashierOwnerId } from '@/lib/posOwnership';
 import PosReturn from '@/models/PosReturn';
 import StockMovement from '@/models/StockMovement';
 import { withTransaction, returnSoldUnits, loadUnits, sellUnits, BARCODE_STATUS, InventoryError } from '@/lib/inventory';
@@ -42,6 +45,8 @@ export async function GET(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, doc);
+  if (ownerDenied) return ownerDenied;
 
   /* Scoped to the bill's own business, not to whichever business the screen
      happens to be switched to - otherwise a restricted role could read a
@@ -79,7 +84,7 @@ export async function GET(req, { params }) {
     ? customerData.businessName || [customerData.firstName, customerData.middleName, customerData.lastName].filter(Boolean).join(' ')
     : 'Walk-in Customer';
   return json({ doc: {
-    ...doc,
+    ...(isCashierRole(session.role) ? cashierPosDocument(doc) : doc),
     _id: String(doc._id),
     businessName: business?.name || business?.businessPrintName || '',
     locationName: location?.name || location?.businessPrintName || '',
@@ -106,10 +111,10 @@ export async function GET(req, { params }) {
       terms: location?.termsAndConditions || '',
     },
     customerGstn: customerData?.gstNo || '',
-    items,
+    items: isCashierRole(session.role) ? cashierPosDocument({ items }).items : items,
     salesPersonName: salesPersonNames.join(', '),
     returns: (linkedReturns || []).map((r) => ({
-      ...r,
+      ...(isCashierRole(session.role) ? cashierPosDocument(r) : r),
       _id: String(r._id),
       parentInvoiceId: r.parentInvoiceId ? String(r.parentInvoiceId) : '',
       exchangeInvoiceId: r.exchangeInvoiceId ? String(r.exchangeInvoiceId) : '',
@@ -142,6 +147,8 @@ export async function PUT(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, target);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, target);
+  if (ownerDenied) return ownerDenied;
 
   const denied = await screenDenial({
     session, ...POS, action: PERM.UPDATE, businessId: target.businessId,
@@ -433,8 +440,12 @@ export async function PUT(req, { params }) {
     doc.salesChannel = normaliseSalesChannel(body.data.salesChannel);
   }
 
-  /* never overwrite the document number on edit */
+  /* never overwrite the document number or original creator on edit */
   delete doc.invoiceNo;
+  delete doc.createdByUserId;
+  delete doc.createdByName;
+  doc.updatedByUserId = cashierOwnerId(session);
+  doc.updatedByName = String(session.name || session.email || '').trim();
 
   const updated = await PosInvoice.findByIdAndUpdate(id, doc, { new: true, runValidators: true });
   if (!updated) return json({ error: 'Not found' }, 404);
@@ -457,6 +468,8 @@ export async function DELETE(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, target);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, target);
+  if (ownerDenied) return ownerDenied;
 
   const denied = await screenDenial({
     session, ...POS, action: PERM.DELETE, businessId: target.businessId,

@@ -135,6 +135,9 @@ import mongoose, { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { Customer } from '@/lib/contacts';
+import { isCashierRole } from '@/lib/roles';
+import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertCashierDocumentAccess } from '@/lib/posOwnership';
 
 /* POST /api/invoice-email  (26-10-2026)
 
@@ -186,9 +189,15 @@ export async function POST(req) {
   await dbConnect();
   const invoice = await mongoose.connection.db.collection('posinvoice').findOne(
     { _id: new Types.ObjectId(invoiceId) },
-    { projection: { invoiceNo: 1, totalAmount: 1, date: 1, customerId: 1 } },
+    { projection: { invoiceNo: 1, totalAmount: 1, date: 1, customerId: 1, businessId: 1, locationId: 1, createdByUserId: 1 } },
   );
   if (!invoice) return json({ error: 'Invoice not found.' }, 404);
+  if (isCashierRole(session.role)) {
+    const deniedScope = await assertDocumentLocationAccess(session, invoice);
+    if (deniedScope) return deniedScope;
+    const ownerDenied = assertCashierDocumentAccess(session, invoice);
+    if (ownerDenied) return ownerDenied;
+  }
 
   const invoiceNo = invoice.invoiceNo || '';
   const amount = Math.trunc(Number(invoice.totalAmount || 0));

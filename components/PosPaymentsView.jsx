@@ -25,13 +25,24 @@ export default function PosPaymentsView({ id, onBack, backLabel = 'Back', onSave
   const { can } = useScope();
   const mayEdit = can(POS_BILLS_SCREEN, 'update');
   const [doc, setDoc] = useState(null);
+  const [loadError, setLoadError] = useState('');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(() => (
-    fetch('/api/sell-pos/' + id, { cache: 'no-store' })
-      .then((r) => r.json()).then((d) => setDoc(d.doc || null))
-  ), [id]);
+  const load = useCallback(() => {
+    setLoadError('');
+    return fetch('/api/sell-pos/' + id, { cache: 'no-store' })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.doc) {
+          setLoadError(d?.error || 'Unable to load POS payments.');
+          setDoc(null);
+          return;
+        }
+        setDoc(d.doc);
+      })
+      .catch(() => setLoadError('Unable to load POS payments.'));
+  }, [id]);
   useEffect(() => { setDoc(null); load(); }, [load]);
 
   /* Sends the edited split back. Only the rows carrying money are kept, so
@@ -55,6 +66,14 @@ export default function PosPaymentsView({ id, onBack, backLabel = 'Back', onSave
     }
   }
 
+  if (loadError) {
+    return (
+      <div className="p-6 space-y-3">
+        <div className="text-sm font-medium text-danger">{loadError}</div>
+        {onBack && <button type="button" className="btn" onClick={onBack}>{backLabel}</button>}
+      </div>
+    );
+  }
   if (!doc) return <div className="p-6">Loading payments...</div>;
   const payments = (doc.payments || []).filter((p) => Number(p.amount || 0) > 0);
   const displayedPayments = payments.length ? payments : (doc.paid > 0 ? [{ amount: doc.paid, method: doc.billingType || 'Cash', note: '' }] : []);

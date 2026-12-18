@@ -1,9 +1,12 @@
+import { cashierPosDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import dbConnect from '@/lib/db';
 import PosReturn from '@/models/PosReturn';
 import { requireSession } from '@/lib/session';
 import { validate } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertCashierDocumentAccess } from '@/lib/posOwnership';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 const FIELDS = [];
@@ -24,6 +27,8 @@ export async function GET(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, doc, 'processedByUserId');
+  if (ownerDenied) return ownerDenied;
 
   /* Scoped to the credit note's own business, not to whichever business the
      screen happens to be switched to - otherwise a restricted role could read
@@ -33,7 +38,7 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  return json({ doc: { ...doc, _id: String(doc._id) } });
+  return json({ doc: { ...(isCashierRole(session.role) ? cashierPosDocument(doc) : doc), _id: String(doc._id) } });
 }
 
 export async function PUT(req, { params }) {

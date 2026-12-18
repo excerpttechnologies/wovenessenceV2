@@ -197,6 +197,7 @@ export default function PrintPosPage() {
   const { id } = useParams();
   const router = useRouter();
   const [doc, setDoc] = useState(null);
+  const [loadError, setLoadError] = useState('');
   /* the paper last printed on, per PC - a counter with a thermal printer and
      a back office with an A4 one each keep their own */
   const [format, setFormat] = useState('receipt');
@@ -227,9 +228,21 @@ export default function PrintPosPage() {
     try { window.localStorage.setItem(FORMAT_KEY, k); } catch { /* not remembered, still used */ }
   };
   useEffect(() => {
+    let off = false;
+    setLoadError('');
     fetch('/api/sell-pos/' + id, { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((d) => setDoc(d.doc || null));
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (off) return;
+        if (!r.ok || !d.doc) {
+          setLoadError(d?.error || (r.status === 404 ? 'POS invoice not found.' : 'Unable to load POS invoice.'));
+          setDoc(null);
+          return;
+        }
+        setDoc(d.doc);
+      })
+      .catch(() => { if (!off) setLoadError('Unable to load POS invoice.'); });
+    return () => { off = true; };
   }, [id]);
 
   /* FOOTER TEMPLATE (user, 26-10-2026): the bill's company's Active templates
@@ -281,6 +294,14 @@ export default function PrintPosPage() {
     return () => window.removeEventListener('beforeprint', size);
   }, [doc, format]);
 
+  if (loadError) {
+    return (
+      <div className="p-6 space-y-3">
+        <div className="text-sm font-medium text-danger">{loadError}</div>
+        <button type="button" className="btn" onClick={() => router.back()}>Back</button>
+      </div>
+    );
+  }
   if (!doc) return <div className="p-6">Loading invoice...</div>;
 
   const items = doc.items || [];

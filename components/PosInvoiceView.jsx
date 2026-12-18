@@ -392,9 +392,8 @@ export default function PosInvoiceView({ id, onBack, backLabel = 'Back', endpoin
         <div><b>Sales Person:</b> {doc.salesPersonName || '-'}</div>
         {/* <div><b>Exempted:</b> {doc.exempted || 'NO'}</div> */}
         <div><b>Exempted / International:</b> {doc.exempted || 'NO'}</div>
-        {/* Created By (user, 26-10-2026): the bills do not record the user, so
-            it reads as POS and the company the bill was made in */}
-        <div><b>Created By:</b> POS{doc.businessName ? ' - ' + doc.businessName : ''}</div>
+        {/* Created By: prefers authoritative createdByName on new invoices, falling back to POS - Company */}
+        <div><b>Created By:</b> {doc.createdByName || ('POS' + (doc.businessName ? ' - ' + doc.businessName : ''))}</div>
         {doc.exchangeParentInvoiceNo && (
           <div>
             <b>Exchange Of:</b>{' '}

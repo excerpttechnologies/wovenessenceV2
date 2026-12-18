@@ -1,8 +1,11 @@
+import { cashierPosDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import dbConnect from '@/lib/db';
 import PosHold from '@/models/PosHold';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { assertCashierDocumentAccess } from '@/lib/posOwnership';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 
@@ -42,12 +45,14 @@ export async function GET(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, doc);
+  if (ownerDenied) return ownerDenied;
 
   let gate = await holdGate(session, doc, PERM.CREATE);
   if (gate) gate = await holdGate(session, doc, PERM.READ);
   if (gate) return json({ error: gate.message, code: gate.code }, 403);
 
-  return json({ doc: { ...doc, _id: String(doc._id) } });
+  return json({ doc: { ...(isCashierRole(session.role) ? cashierPosDocument(doc) : doc), _id: String(doc._id) } });
 }
 
 export async function DELETE(req, { params }) {
@@ -57,11 +62,13 @@ export async function DELETE(req, { params }) {
   const { id } = await params;
   await dbConnect();
 
-  const doc = await PosHold.findById(id).select('businessId locationId').lean();
+  const doc = await PosHold.findById(id).select('businessId locationId createdByUserId').lean();
   if (!doc) return json({ ok: true });
 
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, doc);
+  if (ownerDenied) return ownerDenied;
 
   let gate = await holdGate(session, doc, PERM.CREATE);
   if (gate) gate = await holdGate(session, doc, PERM.DELETE);

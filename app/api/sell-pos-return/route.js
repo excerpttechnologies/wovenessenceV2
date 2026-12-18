@@ -1,3 +1,5 @@
+import { cashierPosDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosReturn from '@/models/PosReturn';
@@ -12,6 +14,7 @@ import { withTransaction } from '@/lib/inventory';
 import { parseRequestedReturnItems, executePosReturnInTransaction } from '@/lib/posReturn';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { cashierOwnershipFilter } from '@/lib/posOwnership';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
@@ -43,7 +46,9 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const filter = {};
+  const filter = {
+    ...cashierOwnershipFilter(session, 'processedByUserId'),
+  };
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
   const y = sp.get('finYear'); if (y) filter.finYear = y;
@@ -94,9 +99,11 @@ export async function GET(req) {
     .limit(perPage)
     .lean();
 
+  const cashier = isCashierRole(session.role);
+  const responseRows = rows.map(r => ({ ...(cashier ? cashierPosDocument(r) : r), _id: String(r._id) }));
   return json({
-    rows: rows.map((r) => ({ ...r, _id: String(r._id) })),
-    labels: await resolveRefLabels(rows),
+    rows: responseRows,
+    labels: await resolveRefLabels(responseRows),
     total,
     page,
     pages: Math.max(1, Math.ceil(total / perPage)),

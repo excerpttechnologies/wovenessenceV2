@@ -1,3 +1,5 @@
+import { cashierPosDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
@@ -30,6 +32,7 @@ import {
   businessTimeZone,
 } from '@/lib/loyalty';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
@@ -79,7 +82,9 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const filter = {};
+  const filter = {
+    ...cashierOwnershipFilter(session),
+  };
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
   const y = sp.get('finYear'); if (y) filter.finYear = y;
@@ -137,7 +142,7 @@ export async function GET(req) {
   }
   const summaryCount = hasRange ? total : await PosInvoice.countDocuments(summaryFilter);
 
-  const idFields = ['businessId', 'locationId', 'customerId', 'counterId'];
+  const idFields = ['businessId', 'locationId', 'customerId', 'counterId', 'createdByUserId'];
   const toOid = (v) => (typeof v === 'string' && isValidObjectId(v) ? new Types.ObjectId(v) : v);
   const matchIds = Object.fromEntries(Object.entries(summaryFilter).map(([k, v]) => {
     if (!idFields.includes(k)) return [k, v];
@@ -397,7 +402,7 @@ export async function GET(req) {
     rows: rows.map((r) => {
       const customer = customerById.get(String(r.customerId));
       return {
-        ...r,
+        ...(isCashierRole(session.role) ? cashierPosDocument(r) : r),
         _id: String(r._id),
         businessName: businessById.get(String(r.businessId))?.name || businessById.get(String(r.businessId))?.businessPrintName || '',
         locationName: locationById.get(String(r.locationId))?.name || locationById.get(String(r.locationId))?.businessPrintName || '',
@@ -470,6 +475,10 @@ export const POST = handler(async (req) => {
   doc.customerId = body.data?.customerId && isValidObjectId(body.data.customerId) ? body.data.customerId : null;
   doc.customerContact = String(body.data?.customerContact || '');
   doc.counterId = body.data?.counterId && isValidObjectId(body.data.counterId) ? body.data.counterId : null;
+  doc.createdByUserId = cashierOwnerId(session);
+  doc.createdByName = String(session.name || session.email || '').trim();
+  delete doc.updatedByUserId;
+  delete doc.updatedByName;
   doc.billingType = String(body.data?.billingType || '');
   doc.exempted = String(body.data?.exempted || 'NO');
   /* Recorded at billing. Anything that is not explicitly Instagram - and

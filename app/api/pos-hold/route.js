@@ -1,3 +1,5 @@
+import { cashierPosDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosHold from '@/models/PosHold';
@@ -6,6 +8,7 @@ import SalesPerson from '@/models/SalesPerson';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
 import { roundRupee } from '@/lib/posRounding';
 
 /* A PARKED BILL IS PART OF MAKING A SALE, not a document of its own, so it
@@ -49,7 +52,9 @@ export async function GET(req) {
   }
   if (gate) return json({ error: gate.message, code: gate.code }, 403);
 
-  const filter = {};
+  const filter = {
+    ...cashierOwnershipFilter(session),
+  };
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
   const y = sp.get('finYear'); if (y) filter.finYear = y;
@@ -57,7 +62,7 @@ export async function GET(req) {
   const rows = await PosHold.find(filter).sort({ createdAt: -1 }).limit(50).lean();
 
   return json({
-    rows: rows.map((r) => ({ ...r, _id: String(r._id) })),
+    rows: rows.map((r) => ({ ...(isCashierRole(session.role) ? cashierPosDocument(r) : r), _id: String(r._id) })),
     total: rows.length,
   });
 }
@@ -174,6 +179,7 @@ export async function POST(req) {
     shippingDetails: data.shippingDetails || null,
     totalAmount: roundRupee(data.totalAmount || 0),
     totalQty: Number(data.totalQty || 0),
+    createdByUserId: cashierOwnerId(session),
     createdBy: session?.name || session?.email || '',
   };
 

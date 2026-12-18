@@ -5,6 +5,8 @@ import { escapeRegex } from '@/lib/validate';
 import { Customer } from '@/lib/contacts';
 import PosCounter from '@/models/PosCounter';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { isCashierRole } from '@/lib/roles';
+import { cashierOwnerId } from '@/lib/posOwnership';
 
 /* GET /api/pos-archive  (21-10-2026)
 
@@ -39,6 +41,10 @@ export async function GET(req) {
   const perPage = Math.min(500, Number(sp.get('perPage') || PER_PAGE));
 
   const filter = {};
+  if (isCashierRole(session.role)) {
+    const oid = cashierOwnerId(session);
+    filter.createdByUserId = oid ? idMatch(String(oid)) : { $in: [] };
+  }
   if (scope.businessIds?.length) filter.businessId = idMatch(scope.businessIds);
   if (scope.locationIds?.length) filter.locationId = idMatch(scope.locationIds);
   const y = sp.get('finYear'); if (y) filter.finYear = y;
