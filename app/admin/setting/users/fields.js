@@ -16,7 +16,7 @@ export const ROLE_OPTIONS = [
   { v: 'Admin', l: 'Admin - everything, including user management' },
   { v: 'Location Manager', l: 'Location Manager - receive, despatch, sell, bill, report' },
   { v: 'Location User', l: 'Location User - receive incoming stock, return, sell' },
-  { v: 'Cashier', l: 'Cashier' },
+  { v: 'Cashier', l: 'Cashier - the till only' },
 ];
 
 export const FIELDS = [

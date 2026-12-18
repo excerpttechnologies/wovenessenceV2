@@ -1,5 +1,3 @@
-import { isCashierRole } from '@/lib/roles';
-import { cashierBarcode } from '@/lib/cashierData';
 import { Types, isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireUser } from '@/lib/rbac';
@@ -72,7 +70,6 @@ const SIGNED_OF = {
 
 export const GET = handler(async (req) => {
   const session = await requireUser();
-  const cashier = isCashierRole(session.role);
   const sp = new URL(req.url).searchParams;
   await dbConnect();
 
@@ -278,7 +275,7 @@ export const GET = handler(async (req) => {
      sits and a code with no barcode row at that location falls back to the
      code's rate across locations. */
   const QTY_OF = { $max: [0, { $convert: { input: { $ifNull: ['$qtyNum', '$qty'] }, to: 'double', onError: 1, onNull: 1 } }] };
-  const rateRows = !cashier && codes.length
+  const rateRows = codes.length
     ? await BarcodeLabel.aggregate([
       {
         /* Every location's barcode rows, deliberately not narrowed to the
@@ -431,7 +428,7 @@ export const GET = handler(async (req) => {
       return {
         key: r.key,
         code: r.code,
-        itemName: item?.name || (!cashier ? r.name : '') || r.code,
+        itemName: item?.name || r.name || r.code,
         group: groupName.get(gid) || '(ungrouped)',
         groupId: gid,
         location: locName.get(r.locId) || '(unassigned)',
@@ -574,13 +571,14 @@ export const GET = handler(async (req) => {
         _id: String(e._id),
         at: e.at,
         type: String(e.type).replace(/_/g, ' '),
-        barcodeNo: cashier ? cashierBarcode(e.barcodeNo) : e.barcodeNo,
+        barcodeNo: e.barcodeNo,
         code: e.itemCode,
-        itemName: cashier ? itemByCode.get(String(e.itemCode))?.name || '' : e.itemName,
+        itemName: e.itemName,
         qty: r2(e.qty),
         from: evLocName.get(String(e.fromLocationId || '')) || '-',
         to: evLocName.get(String(e.toLocationId || '')) || '-',
-        ...(!cashier ? { refNo: e.refNo || '', reason: e.reason || '' } : {}),
+        refNo: e.refNo || '',
+        reason: e.reason || '',
         user: e.userName || e.userEmail || '',
       }));
   } else {
@@ -598,9 +596,6 @@ export const GET = handler(async (req) => {
       .filter((groupId) => groupId && groupById.has(groupId))
   ).size;
   const exporting = sp.get('export') === '1';
-  if (exporting && cashier && await screenDenial({ session, screen: SCREENS.ITEM_STOCK, action: PERM.DOWNLOAD, businessId: scope.businessId })) {
-    return json({ error: 'Export is outside Cashier permissions.' }, 403);
-  }
   const EXPORT_CAP = 20000;
   const p = paged(list, page, perPage);
   const rowsOut = exporting ? list.slice(0, EXPORT_CAP) : p.rows;
@@ -612,7 +607,7 @@ export const GET = handler(async (req) => {
       inwardQty: sum(finished, 'inward'),
       outwardQty: r2(-sum(finished, 'outwardAbs')),
       closeQty: sum(finished, 'closeQty'),
-      ...(!cashier ? { closeValue: sum(finished, 'closeValue') } : {}),
+      closeValue: sum(finished, 'closeValue'),
       receivedQty: sum(finished, 'received'),
       transferredInQty: sum(finished, 'transferredIn'),
       transferredOutQty: sum(finished, 'transferredOut'),
@@ -620,12 +615,12 @@ export const GET = handler(async (req) => {
       returnedQty: sum(finished, 'returned'),
     },
     sections: [{
-      rows: cashier ? rowsOut.map(({ closeValue, rate, ...safe }) => safe) : rowsOut,
+      rows: rowsOut,
       count: p.total,
       totals: tab === 'movementwise' ? { qty: sum(list, 'qty') } : {
         open: sum(list, 'open'), inward: sum(list, 'inward'),
         outward: r2(-sum(list, 'outwardAbs')), closeQty: sum(list, 'closeQty'),
-        ...(!cashier ? { closeValue: sum(list, 'closeValue') } : {}),
+        closeValue: sum(list, 'closeValue'),
       },
     }],
     total: p.total,

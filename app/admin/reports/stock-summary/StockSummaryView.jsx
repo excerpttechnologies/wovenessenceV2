@@ -57,7 +57,7 @@ function amount(value) {
 }
 
 export default function StockSummaryView() {
-  const { business, location, finYear, isLocationLocked, user, can } = useScope();
+  const { business, location, finYear, isLocationLocked } = useScope();
   const locationOptions = useOptions('companylocations');
   const [filters, setFilters] = useState({
     location: location || '',
@@ -88,10 +88,7 @@ export default function StockSummaryView() {
   const [totals, setTotals] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const canExport = user?.role !== 'Cashier' || can('/admin/reports/stock-summary', 'download');
-  const columns = user?.role === 'Cashier'
-    ? COLUMNS[tab].filter(column => !['cpValue', 'wspValue', 'ecomId'].includes(column.key))
-    : COLUMNS[tab];
+  const columns = COLUMNS[tab];
   const pageCount = Math.max(1, Math.ceil(total / rowsPerPage));
   const subGroupOptions = useMemo(
     () => groupOptions.filter((option) => option.parentId === filters.group),
@@ -357,7 +354,7 @@ export default function StockSummaryView() {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 text-[13px] text-ink">
           <strong>Total Records: {total}</strong>
-          {canExport && <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-sm" onClick={exportCsv} disabled={loading || !rows.length}>
               <Icon name="file" size={13} /> Export CSV
             </button>
@@ -367,7 +364,7 @@ export default function StockSummaryView() {
             <button type="button" className="btn btn-sm" onClick={printSummary} disabled={loading || !rows.length}>
               <Icon name="printer" size={13} /> Print
             </button>
-          </div>}
+          </div>
         </div>
         <div className="overflow-x-auto p-3">
           <table className="w-full border-collapse text-[12px]">

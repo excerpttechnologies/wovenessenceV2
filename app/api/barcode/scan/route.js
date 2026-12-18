@@ -1,5 +1,3 @@
-import { cashierScanUnit, cashierBarcode } from '@/lib/cashierData';
-import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
@@ -50,7 +48,6 @@ const NON_POS_SCAN_SCREENS = [
 
 export const POST = handler(async (req) => {
   const session = await requireUser();
-  const cashier = isCashierRole(session.role);
   const body = await req.json().catch(() => ({}));
   await dbConnect();
 
@@ -62,7 +59,6 @@ export const POST = handler(async (req) => {
   const scope = await resolveAuthorizedScope(session, {
     businessId: business,
     locationId: location,
-    requireLocation: cashier,
   });
   if (!scope.ok) return scopeErrorResponse(scope);
 
@@ -82,12 +78,6 @@ export const POST = handler(async (req) => {
       label: intent === 'POS_RETURN' ? 'POS Return' : 'POS',
     });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
-  } else if (cashier) {
-    const denied = intent !== 'LOOKUP' || await screenDenialAnyAction({
-      session, screens: [SCREENS.POS_RETURN], actions: [PERM.READ, PERM.CREATE],
-      businessId: scope.businessId, label: 'POS Return',
-    });
-    if (denied) return json({ error: 'This scan is outside Cashier permissions.' }, 403);
   } else {
     const denied = await screenDenialAnyAction({
       session,
@@ -102,11 +92,7 @@ export const POST = handler(async (req) => {
   let allowInvoiceReturn = false;
   let verifiedReturnableQty = null;
   if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId) && String(code || '').trim()) {
-    const inv = await PosInvoice.findOne({
-      _id: invoiceId,
-      ...(cashier ? { businessId: scope.businessId, locationId: scope.locationId } : {}),
-    }).select('businessId items').lean();
-    if (cashier && !inv) return json({ error: 'The POS invoice is unavailable at this location.' }, 404);
+    const inv = await PosInvoice.findById(invoiceId).select('businessId items').lean();
     if (inv) {
       const soldLinesList = (inv.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
       const candidates = await barcodeCandidates([code], {
@@ -127,8 +113,8 @@ export const POST = handler(async (req) => {
           const priorNos = (docsByKey.get(canonicalKey) || []).join(', ');
           throw new InventoryError(
             SCAN_ERRORS.ALREADY_RETURNED,
-            cashier ? 'This barcode was already returned in full.' : `Already returned in full: ${code}${priorNos ? ` (on ${priorNos})` : ''}.`,
-            { status: 409, barcodeNo: cashier ? cashierBarcode(matchedLines[0].barcodeNo) : code }
+            `Already returned in full: ${code}${priorNos ? ` (on ${priorNos})` : ''}.`,
+            { status: 409, barcodeNo: code }
           );
         }
         allowInvoiceReturn = true;
@@ -146,11 +132,6 @@ export const POST = handler(async (req) => {
     transferId,
     alreadyScanned: Array.isArray(scanned) ? scanned : [],
     allowInvoiceReturn,
-  }).catch(error => {
-    if (!cashier || !(error instanceof InventoryError)) throw error;
-    throw new InventoryError(error.code, 'This barcode is unavailable for this operation at the selected location.', {
-      status: error.status,
-    });
   });
 
   /* POS_RETURN scans resolve the unit's STOCK quantity - but what caps a
@@ -181,11 +162,6 @@ export const POST = handler(async (req) => {
 
   void session;
   const fullUnit = shape(unit);
-  if (cashier) {
-    const safe = cashierScanUnit({ ...fullUnit, barcodeNo: unit.barcodeNo, returnableQty: unit.returnableQty });
-    if (!safe.barcodeNo) return json({ error: 'No POS barcode number is assigned to this item.' }, 422);
-    return json({ ok: true, unit: safe });
-  }
   if (intent === 'SELL' || intent === 'POS_RETURN') {
     const invDenied = await screenDenialAny({
       session,

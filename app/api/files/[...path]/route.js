@@ -1,6 +1,5 @@
 import fs from 'fs/promises';
 import path from 'path';
-import { isCashierRole } from '@/lib/roles';
 import { requireSession } from '@/lib/session';
 import { resolveStored, mimeForStoredName } from '@/lib/uploads';
 
@@ -26,7 +25,6 @@ export async function GET(req, { params }) {
   if (!mime.startsWith('image/')) {
     const session = await requireSession();
     if (!session) return json({ error: 'Unauthorized' }, 401);
-    if (isCashierRole(session.role)) return json({ error: 'Forbidden' }, 403);
   }
 
   let data;
@@ -42,7 +40,7 @@ export async function GET(req, { params }) {
     'Content-Type': mime,
     'Content-Length': String(data.length),
     'Content-Disposition': `inline; filename="${filename}"`,
-    'Cache-Control': mime.startsWith('image/') ? 'public, max-age=31536000, immutable' : 'private, no-store',
+    'Cache-Control': 'public, max-age=31536000, immutable',
     'X-Content-Type-Options': 'nosniff',
     'Access-Control-Allow-Origin': '*',
   };

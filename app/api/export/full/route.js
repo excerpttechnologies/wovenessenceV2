@@ -1,6 +1,3 @@
-import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
-import { screenDenial, SCREENS, ACTIONS } from '@/lib/screenPermission';
-import { isCashierRole } from '@/lib/roles';
 import { requireSession } from '@/lib/session';
 import { buildFullExportWorkbook } from '@/lib/export/workbook';
 import {
@@ -123,15 +120,6 @@ export async function POST(req) {
     const body = await readJson(req);
     const endpoint = normalizeListEndpoint(body.endpoint);
     const params = sanitizeExportParams(body.params);
-    if (isCashierRole(session.role)) {
-      const screen = endpoint === '/api/sell-pos' ? SCREENS.POS
-        : endpoint === '/api/sell-pos-return' ? SCREENS.POS_RETURN : null;
-      if (!screen) return jsonError(403, 'Full export is unavailable for this screen.', 'SCREEN_FORBIDDEN');
-      const scope = await resolveAuthorizedScope(session, { businessId: params.business, locationId: params.location });
-      if (!scope.ok) return scopeErrorResponse(scope);
-      const denied = await screenDenial({ session, screen, action: ACTIONS.DOWNLOAD, businessId: scope.businessId });
-      if (denied) return jsonError(403, denied.message, denied.code);
-    }
     const title = String(body.title || labelForEndpoint(endpoint)).slice(0, 120);
     const fileBase = toFileBase(body.fileBase || title);
     const origin = appOrigin(req);

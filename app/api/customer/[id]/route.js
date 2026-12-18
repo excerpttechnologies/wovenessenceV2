@@ -1,5 +1,3 @@
-import { cashierCustomerDocument } from '@/lib/cashierData';
-import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { Customer } from '@/lib/contacts';
@@ -75,7 +73,7 @@ export async function GET(req, { params }) {
 
   return json({
     doc: {
-      ...(isCashierRole(session.role) ? cashierCustomerDocument(doc) : doc),
+      ...doc,
       _id: String(doc._id),
       locationIds: (Array.isArray(doc.locationIds) ? doc.locationIds : []).map(String),
       loyaltyPointsApplicable: normalizeCustomerLoyaltyApplicable(doc.loyaltyPointsApplicable),

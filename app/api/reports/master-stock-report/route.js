@@ -626,8 +626,6 @@
 
 import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
-import { cashierBarcode, cashierImage } from '@/lib/cashierData';
-import { isCashierRole } from '@/lib/roles';
 import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
@@ -1246,7 +1244,6 @@ const STOCK_QTY_EXPR = { $ifNull: [asNum('$qtyNum'), asNum('$qty')] };
 export async function GET(req) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
-  const cashier = isCashierRole(session.role);
 
   const sp = new URL(req.url).searchParams;
   await dbConnect();
@@ -1379,8 +1376,8 @@ export async function GET(req) {
       )];
     }
     const searchOrs = [
-      ...(allowBarcodeSearch ? [{ barcodeNo: rx }, ...(!cashier ? [{ oldBarcode: rx }, { barcodeGenerated: rx }] : [])] : []),
-      ...(allowItemSearch ? [{ itemCode: rx }, { printDescription: rx }, ...(!cashier ? [{ itemName: rx }, { supplierDescription: rx }] : [])] : []),
+      ...(allowBarcodeSearch ? [{ barcodeNo: rx }, { oldBarcode: rx }, { barcodeGenerated: rx }] : []),
+      ...(allowItemSearch ? [{ itemCode: rx }, { itemName: rx }, { printDescription: rx }, { supplierDescription: rx }] : []),
       ...(allowHsnSearch ? [{ hsn: rx }] : []),
       ...(allowSupSearch && supKeys.length ? [{ supplierId: { $in: supKeys } }] : []),
     ];
@@ -1407,7 +1404,8 @@ export async function GET(req) {
     ands.push({
       $or: [
         { barcodeNo: barcodeRx },
-        ...(!cashier ? [{ oldBarcode: barcodeRx }, { barcodeGenerated: barcodeRx }] : []),
+        { oldBarcode: barcodeRx },
+        { barcodeGenerated: barcodeRx },
       ],
     });
   }
@@ -1864,7 +1862,7 @@ export async function GET(req) {
       ...(allowAge ? { age } : {}),
       ...(allowDocNo ? { docNo: s(r.grcNo) } : {}),
       ...(msPolicy?.unrestricted ? { stockPoint: s(r.stockPoint) } : {}),
-      ...(allowBarcodeNo ? { barcodeNumber: (cashier ? cashierBarcode(r.barcodeNo) : s(r.barcodeNo)) || EMPTY } : {}),
+      ...(allowBarcodeNo ? { barcodeNumber: s(r.barcodeNo) || EMPTY } : {}),
       ...(allowCloseQty ? { closeQty } : {}),
       ...(allowCloseValue ? { closeValue: r2(closeQty * costPrice) } : {}),
       ...(allowCostPrice ? { costPrice: r2(costPrice) } : {}),
@@ -1876,7 +1874,7 @@ export async function GET(req) {
       ...(allowWsp ? { wsp: num(r.wspPrice) } : {}),
       ...(allowEcom ? { ecom: num(r.dpPrice) } : {}),
       ...(allowUom ? { uom: s(r.uom) || EMPTY } : {}),
-      ...(allowImage ? { imageUrl: cashier ? cashierImage(img) : img, itemImageUrl: cashier ? cashierImage(imageUrl(item?.image || '')) : imageUrl(item?.image || '') } : {}),
+      ...(allowImage ? { imageUrl: img, itemImageUrl: imageUrl(item?.image || '') } : {}),
     };
   };
   const mapped = rows.map(mapRow);

@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { cashierApiAllowed } from '@/lib/cashierApi';
-import { POS_BILLS_SCREEN, isCashierRole, roleScreenDenial } from '@/lib/roles';
+import { POS_BILLS_SCREEN, ROLES, roleScreenDenial } from '@/lib/roles';
 
 /* Gates /admin/* behind a valid session cookie and bounces signed-in users
    away from /login. Verifies the same HMAC that lib/auth.js signs, using Web
@@ -35,7 +34,7 @@ export async function middleware(req) {
   const { pathname, search } = req.nextUrl;
   const session = await readValidSession(req.cookies.get(COOKIE)?.value);
   const ok = Boolean(session);
-  const isCashier = isCashierRole(session?.role);
+  const isCashier = session?.role === ROLES.CASHIER;
   const homePath = isCashier ? POS_BILLS_SCREEN : '/admin';
 
   /* The ERP is the product here, not the marketing site: opening the domain
@@ -47,16 +46,6 @@ export async function middleware(req) {
     url.pathname = ok ? homePath : '/login';
     url.search = '';
     return NextResponse.redirect(url);
-  }
-
-  if (pathname.startsWith('/api/')) {
-    if (!ok) return NextResponse.next();
-    const path = pathname.replace(/\/$/, '');
-    const headers = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
-    if (isCashier && !cashierApiAllowed(path, req.method)) {
-      return NextResponse.json({ error: 'This operation is outside Cashier permissions.', code: 'SCREEN_FORBIDDEN' }, { status: 403, headers });
-    }
-    return NextResponse.next({ headers });
   }
 
   if (pathname.startsWith('/admin')) {
@@ -96,5 +85,5 @@ export async function middleware(req) {
 }
 
 export const config = {
-  matcher: ['/', '/admin/:path*', '/login', '/api/:path*'],
+  matcher: ['/', '/admin/:path*', '/login'],
 };

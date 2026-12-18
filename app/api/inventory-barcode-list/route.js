@@ -1,5 +1,3 @@
-import { cashierBarcode, cashierImage } from '@/lib/cashierData';
-import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import Grc from '@/models/Grc';
@@ -25,7 +23,6 @@ export async function GET(req) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
 
-  const cashier = isCashierRole(session.role);
   await dbConnect();
   const sp = new URL(req.url).searchParams;
 
@@ -35,7 +32,7 @@ export async function GET(req) {
   const business = sp.get('business');
   const location = sp.get('location');
 
-  const scope = await resolveAuthorizedScope(session, { businessId: business, locationId: location, requireLocation: cashier });
+  const scope = await resolveAuthorizedScope(session, { businessId: business, locationId: location });
   if (!scope.ok) return scopeErrorResponse(scope);
 
   /* Barcode Item read, or POS read - see BARCODE_LIST_SCREENS. Only
@@ -47,7 +44,6 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  if (cashier && sp.get('groupBy') !== 'barcode') return json({ error: 'Use POS barcode search.' }, 403);
   const filter = {};
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
@@ -107,11 +103,15 @@ export async function GET(req) {
     const barcodeRx = { $regex: barcodeSearchPattern(search), $options: 'i' };
     filter.$or = [
       { barcodeNo: barcodeRx },
-      ...(!cashier ? [{ barcodeGenerated: barcodeRx }, { oldBarcode: barcodeRx }] : []),
+      { barcodeGenerated: barcodeRx },
+      { oldBarcode: barcodeRx },
       { itemCode: rx },
       { printDescription: rx },
+      { supplierDescription: rx },
       { retailPrice: rx },
-      ...(!cashier ? [{ supplierDescription: rx }, { finalNet: rx }, { offerPrice: rx }, { wspPrice: rx }] : []),
+      { finalNet: rx },
+      { offerPrice: rx },
+      { wspPrice: rx },
     ];
   }
 
@@ -119,7 +119,7 @@ export async function GET(req) {
      grc ids first, then constrain BarcodeLabel.grcId to that set. */
   const supplierId = sp.get('supplierId');
   const grcNo = (sp.get('grcNo') || '').trim();
-  const canSeeCostAndSupplier = !cashier && !(await screenDenialAny({
+  const canSeeCostAndSupplier = !(await screenDenialAny({
     session,
     screens: [
       SCREENS.BARCODE_ITEM,
@@ -157,7 +157,7 @@ export async function GET(req) {
      same rows scanBarcode would sell from. The Inventory > Barcode Item
      list does not pass this and keeps its per-record rows. */
   if (sp.get('groupBy') === 'barcode') {
-    const wantLoc = String(scope.locationId || location || '');
+    const wantLoc = String(location || '');
     const wantBiz = String(scope.businessFilter || business || '');
     const cand = await BarcodeLabel.find(filter)
       .sort({ createdAt: -1 })
@@ -166,7 +166,7 @@ export async function GET(req) {
 
     const groups = new Map();
     for (const r of cand) {
-      const key = cashier ? cashierBarcode(r.barcodeNo) : String(r.barcodeNo || r.barcodeGenerated || '').trim();
+      const key = String(r.barcodeNo || r.barcodeGenerated || '').trim();
       if (!key) continue;
       const at = String(r.currentLocationId || r.locationId || '');
       if (wantBiz && String(r.businessId || '') !== wantBiz) continue;
@@ -187,7 +187,7 @@ export async function GET(req) {
     const total = all.length;
     const slice = all.slice((page - 1) * perPage, page * perPage);
 
-    const grcIds = canSeeCostAndSupplier ? [...new Set(slice.map((g) => g.rep.grcId).filter(Boolean))] : [];
+    const grcIds = [...new Set(slice.map((g) => g.rep.grcId).filter(Boolean))];
     const grcs = grcIds.length
       ? await Grc.find({ _id: { $in: grcIds } }).select('_id grcNumber').lean()
       : [];
@@ -199,10 +199,10 @@ export async function GET(req) {
         return {
           _id: String(r._id),
           barcodeNo: r.barcodeNo || '',
-          ...(!cashier ? { barcodeGenerated: r.barcodeGenerated || '' } : {}),
+          barcodeGenerated: r.barcodeGenerated || '',
           itemCode: r.itemCode || '',
-          itemId: r.printDescription || (!cashier ? r.supplierDescription : '') || r.itemCode || '',
-          description: r.printDescription || (!cashier ? r.supplierDescription : '') || '',
+          itemId: r.printDescription || r.supplierDescription || r.itemCode || '',
+          description: r.printDescription || r.supplierDescription || '',
           uom: r.uom || '',
           hsn: r.hsn || '',
           gst: Number(String(r.gst || '').match(/[\d.]+/)?.[0] || 0),
@@ -213,8 +213,7 @@ export async function GET(req) {
             cp: Number(r.finalNet || r.purRate) || 0,
             grcNo: grcNumberById[r.grcId] || '',
           } : {}),
-          productImageUrl: cashier ? cashierImage(imageUrl(r.imageUrl || r.filePath, r.barcodeNo))
-            : imageUrl(r.imageUrl || r.filePath || '', r.barcodeGenerated || r.barcodeNo, r.oldBarcode),
+          productImageUrl: imageUrl(r.imageUrl || r.filePath || '', r.barcodeGenerated || r.barcodeNo, r.oldBarcode),
         };
       }),
       labels: {},

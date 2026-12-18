@@ -1,4 +1,3 @@
-import { CASHIER_INWARD_ACTIONS, RECEIVED_DC_SCREEN } from '@/lib/roles';
 import { NAV } from '@/config/nav';
 import {
   MASTER_STOCK_PERMISSION_GROUPS,
@@ -82,7 +81,7 @@ export const ROLES = [
     k: 'Cashier',
     label: 'Cashier',
     tone: 'pill-grey',
-    description: 'Bills sales, processes POS returns, and receives Delivery Challans at assigned inward locations.',
+    description: 'The till only - sells, refunds, and reads reports.',
   },
 ];
 
@@ -111,7 +110,7 @@ export const ACTIONS = [
 ];
 
 const STANDARD_ACTIONS = ACTIONS.filter((a) => a.k !== 'accept' && a.k !== 'reject');
-const RECEIVE_ACTIONS = ACTIONS.filter((a) => ['read', 'accept', 'reject', 'download'].includes(a.k));
+const RECEIVE_ACTIONS = ACTIONS.filter((a) => ['read', 'accept', 'reject'].includes(a.k));
 
 export function actionsForResource(resourceOrHref) {
   const href = typeof resourceOrHref === 'string' ? resourceOrHref : (resourceOrHref?.k || resourceOrHref?.href || '');
@@ -275,7 +274,6 @@ const RULES = {
       Reports: READ,
     },
     resources: {
-      [RECEIVED_DC_SCREEN]: CASHIER_INWARD_ACTIONS,
       '/admin/transaction/sell/pos': [...WRITE, 'adjustStock'],
       '/admin/transaction/sell/pos-return': WRITE,
       '/admin/cashregister': READ,

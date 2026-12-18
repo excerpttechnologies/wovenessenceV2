@@ -5714,8 +5714,6 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
-import { isCashierRole } from '@/lib/roles';
-import { cashierOptionAllowed } from '@/lib/cashierApi';
 import { getSessionLocationAccess, resolveAuthorizedScope } from '@/lib/locationAccess';
 import { contactTypeDisplayName, contactTypeOption, distinctContactTypeOptions } from '@/lib/contactTypeLabels';
 import {
@@ -6167,7 +6165,6 @@ export async function GET(req) {
  
   const sp = new URL(req.url).searchParams;
   const ref = sp.get('ref');
-  if (isCashierRole(session.role) && !cashierOptionAllowed(ref)) return json({ error: 'Forbidden' }, 403);
   const entry = REFS[ref];
   await dbConnect();
 

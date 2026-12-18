@@ -10,8 +10,7 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { isCashierRole } from '@/lib/roles';
-import StoreDeliveryChallan, { DC_STATUS, MODULE } from '@/models/StoreDeliveryChallan';
+import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import PurchaseInvoice from '@/models/PurchaseInvoice';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
@@ -19,13 +18,13 @@ import { restoreDespatchedStock } from '@/lib/storeStock';
 import { quoteStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
 import { deriveReceivingStatus, deriveInvoiceStatus } from '@/lib/interStoreWorkflow';
 import CompanyLocation from '@/models/CompanyLocation';
-import { assertDocumentLocationAccess, getSessionLocationAccess, resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { assertDocumentLocationAccess, getSessionLocationAccess } from '@/lib/locationAccess';
 import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
 
 /* /api/is-delivery-challan/<id> - read one, edit its header, delete one. */
 
 const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delivery challans' };
-const json = (d, s = 200) => Response.json(d, { status: s, headers: { 'Cache-Control': 'private, no-store' } });
+const json = (d, s = 200) => Response.json(d, { status: s });
 
 export async function GET(req, { params }) {
   const session = await requireSession();
@@ -37,47 +36,6 @@ export async function GET(req, { params }) {
   await dbConnect();
   const doc = await StoreDeliveryChallan.findById(id).lean();
   if (!doc) return json({ doc: null }, 404);
-
-  if (isCashierRole(session.role)) {
-    const query = new URL(req.url).searchParams;
-    if (query.has('dispatch') || query.has('invoicePreview')) return json({ error: 'Forbidden' }, 403);
-    if (doc.module !== MODULE || !doc.toLocationId) return json({ doc: null }, 404);
-    const scope = await resolveAuthorizedScope(session, {
-      businessId: doc.toBusinessId,
-      locationId: doc.toLocationId,
-      requireLocation: true,
-    });
-    if (!scope.ok) return scopeErrorResponse(scope);
-    const screen = SCREENS.IS_DELIVERY_CHALLAN_RECEIVED;
-    const permission = { session, screen, businessId: scope.businessId, locationId: scope.locationId };
-    const denied = await screenDenial({ ...permission, action: PERM.READ });
-    if (denied) return json({ error: denied.message, code: denied.code }, 403);
-    const [items, parties, invoices, printDenied] = await Promise.all([
-      storeDisplayLines(doc, { challan: true, inwardSummary: true }),
-      storeDocumentParties(doc),
-      StoreSalesInvoice.find({
-        module: MODULE,
-        $or: [{ deliveryChallanIds: doc._id }, ...(doc.salesInvoiceId ? [{ _id: doc.salesInvoiceId }] : [])],
-      }).select('invoiceNo status').sort({ invoiceDate: 1, _id: 1 }).lean(),
-      screenDenial({ ...permission, action: PERM.DOWNLOAD }),
-    ]);
-    return json({
-      inwardSummary: true,
-      mayPrint: !printDenied,
-      doc: {
-        dcNo: doc.dcNo,
-        dcDate: doc.dcDate,
-        fromBusinessName: parties.seller?.businessPrintName || parties.seller?.name || '',
-        toBusinessName: parties.buyer?.businessPrintName || parties.buyer?.name || '',
-        fromLocationName: parties.source?.name || '',
-        toLocationName: parties.destination?.name || doc.toLocationName || '',
-        receivingStatus: deriveReceivingStatus(doc),
-        invoiceStatus: deriveInvoiceStatus(doc, invoices),
-        salesInvoiceNo: invoices.map(invoice => invoice.invoiceNo).filter(Boolean).join(', '),
-        items,
-      },
-    });
-  }
 
   const locDenied = await assertDocumentLocationAccess(session, doc, {
     locationKeys: ['locationId', 'toLocationId', 'fromLocationId'],

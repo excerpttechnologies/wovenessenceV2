@@ -1,7 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Icon from '@/components/Icon';
-import { RECEIVED_DC_SCREEN, isCashierRole } from '@/lib/roles';
 import { useScope } from '@/components/ScopeContext';
 import { useClientTable } from '@/components/NumberedPager';
 import MasterDataScopePanel from './MasterDataScopePanel';
@@ -562,10 +561,7 @@ export default function RolesPermissionsPage() {
         body: JSON.stringify({
           business: scope.business,
           role,
-          permissions: {
-            ...(isCashierRole(role) ? { [RECEIVED_DC_SCREEN]: [] } : {}),
-            ...toApi(matrix[role]),
-          },
+          permissions: toApi(matrix[role]),
           navbarVisibility: cleanNavPayload,
           masterStockFields: msFields[role] || [],
         }),
