@@ -17,6 +17,7 @@ import { Customer, Supplier } from '@/lib/contacts';
 import {
   json, num, r2, requireReportScope, scopeFilter, dateRange, pageOf,
 } from '@/lib/reports';
+import { isShipmentEnabled } from '@/lib/posShipping';
 
 const ALL_TYPES = [
   'POS B2B', 'POS B2C', 'POSR B2B', 'POSR B2C', 'SI B2B', 'SR B2B',
@@ -182,7 +183,7 @@ function lineRows(document, kind, contactById, locationById, hsnById, hsnByCode)
     };
   });
 
-  if (isPos && document.shippingDetails?.enabled && Number(document.shippingDetails.totalAmount || 0) > 0) {
+  if (isPos && isShipmentEnabled(document.shippingDetails?.enabled) && Number(document.shippingDetails.totalAmount || 0) > 0) {
     const sd = document.shippingDetails;
     const sRate = r2(sd.gstRate || 0);
     const sIgst = r2(sd.igst || 0);

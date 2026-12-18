@@ -1,8 +1,10 @@
 'use client';
 import {
+  DEFAULT_SHIPMENT_DETAILS,
   SHIPMENT_PROVIDERS,
   SHIPMENT_GST_RATES,
   computeShipmentTotals,
+  isShipmentEnabled,
   providerDisplayLabel,
 } from '@/lib/posShipping';
 
@@ -19,23 +21,36 @@ export default function PosShipmentControls({
   compact = false,
 }) {
   const current = value || {};
-  const enabled = Boolean(current.enabled);
-  const provider = SHIPMENT_PROVIDERS.includes(current.provider) ? current.provider : 'Porter';
+  const enabled = isShipmentEnabled(current.enabled);
+  const provider = enabled && SHIPMENT_PROVIDERS.includes(current.provider) ? current.provider : (enabled ? 'Porter' : '');
   const gstRate = current.gstRate ?? 18;
-  const taxInclusive = Boolean(current.taxInclusive);
-  const amountInput = current.amountInput !== undefined
-    ? current.amountInput
-    : (Number(current.amount || 0) > 0 ? String(current.amount) : '');
+  const taxInclusive = enabled && Boolean(current.taxInclusive);
+  const amountInput = !enabled
+    ? ''
+    : (current.amountInput !== undefined
+      ? current.amountInput
+      : (Number(current.amount || 0) > 0 ? String(current.amount) : ''));
 
   const computed = computeShipmentTotals(
-    { ...current, amount: amountInput === '' ? 0 : Number(amountInput) },
+    enabled ? { ...current, provider, amount: amountInput === '' ? 0 : Number(amountInput) } : DEFAULT_SHIPMENT_DETAILS,
     { isInterstate },
   );
 
   function updateField(patch) {
+    const nextEnabled = patch.enabled !== undefined ? isShipmentEnabled(patch.enabled) : enabled;
+    if (!nextEnabled) {
+      onChange({
+        ...DEFAULT_SHIPMENT_DETAILS,
+        enabled: false,
+        amountInput: '',
+        legacyAmount: 0,
+      });
+      return;
+    }
     const merged = {
       ...current,
-      provider,
+      enabled: true,
+      provider: provider || 'Porter',
       gstRate,
       taxInclusive,
       amountInput,
@@ -63,11 +78,17 @@ export default function PosShipmentControls({
           checked={enabled}
           onChange={(e) => {
             const checked = e.target.checked;
+            if (!checked) {
+              updateField({ enabled: false });
+              return;
+            }
             updateField({
-              enabled: checked,
-              provider: current.provider || 'Porter',
+              enabled: true,
+              provider: SHIPMENT_PROVIDERS.includes(current.provider) ? current.provider : 'Porter',
+              customProvider: current.customProvider || '',
               gstRate: current.gstRate ?? 18,
-              amountInput: checked ? amountInput : '',
+              taxInclusive: Boolean(current.taxInclusive),
+              amountInput,
             });
           }}
         />

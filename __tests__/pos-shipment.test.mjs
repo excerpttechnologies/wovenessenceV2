@@ -8,21 +8,34 @@ import {
   computeShipmentTotals,
   validateShipmentInput,
   isInterstatePosSupply,
+  isShipmentEnabled,
   providerDisplayLabel,
   resolveInvoiceShipping,
 } from '../lib/posShipping.js';
+import { resolveServerPosShipment } from '../lib/posShippingServer.js';
 import { round2, roundRupee } from '../lib/posRounding.js';
 
 test('POS shipment defaults and disabled state keep charges zero', () => {
   assert.equal(DEFAULT_SHIPMENT_DETAILS.enabled, false);
+  assert.equal(DEFAULT_SHIPMENT_DETAILS.provider, '');
   assert.deepEqual(SHIPMENT_PROVIDERS, ['Porter', 'Rapido', 'Other']);
   assert.ok(SHIPMENT_GST_RATES.includes(18));
 
-  const off = computeShipmentTotals({ enabled: false, provider: 'Porter', amount: 150, gstRate: 18 });
-  assert.equal(off.enabled, false);
-  assert.equal(off.taxableAmount, 0);
-  assert.equal(off.totalGst, 0);
-  assert.equal(off.totalAmount, 0);
+  assert.equal(isShipmentEnabled(false), false);
+  assert.equal(isShipmentEnabled('false'), false);
+  assert.equal(isShipmentEnabled('FALSE'), false);
+  assert.equal(isShipmentEnabled(null), false);
+  assert.equal(isShipmentEnabled(true), true);
+  assert.equal(isShipmentEnabled('true'), true);
+
+  for (const disabledVal of [false, 'false', null, undefined]) {
+    const off = computeShipmentTotals({ enabled: disabledVal, provider: 'Porter', amount: 150, gstRate: 18 });
+    assert.equal(off.enabled, false);
+    assert.equal(off.provider, '');
+    assert.equal(off.taxableAmount, 0);
+    assert.equal(off.totalGst, 0);
+    assert.equal(off.totalAmount, 0);
+  }
 });
 
 test('Tax-exclusive shipment ₹150 @ 18% intrastate yields ₹13.50 CGST + ₹13.50 SGST = ₹177.00', () => {
@@ -147,7 +160,51 @@ test('POS API, MultiplePayDialog, PosTill, Print, View, and GST reports wire shi
   assert.match(dialogSrc, /shipmentEditedAfterPay/);
   assert.match(tillSrc, /showShipmentControls/);
   assert.match(tillSrc, /shippingDetails/);
+  assert.equal(printSrc, /resolveInvoiceShipping/.test(printSrc) ? printSrc : ''); // sanity
   assert.match(printSrc, /resolveInvoiceShipping/);
   assert.match(printSrc, /SHIPMENT_SAC_CODE/);
   assert.match(viewSrc, /resolveInvoiceShipping/);
+
+  const paymentsViewSrc = fs.readFileSync('components/PosPaymentsView.jsx', 'utf8');
+  const posHoldSrc = fs.readFileSync('app/api/pos-hold/route.js', 'utf8');
+  const controlsSrc = fs.readFileSync('components/PosShipmentControls.jsx', 'utf8');
+  assert.match(paymentsViewSrc, /resolveInvoiceShipping/);
+  assert.match(posHoldSrc, /resolveServerPosShipment/);
+  assert.match(controlsSrc, /isShipmentEnabled/);
+});
+
+test('Disabled shipment ignores stale numeric shipping and string "false" on server and invoice view', async () => {
+  const res1 = await resolveServerPosShipment({
+    shipping: 177,
+    shippingDetails: { enabled: false, amount: 150, totalAmount: 177, provider: 'Porter' },
+    allowLegacyFallback: false,
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.shipping, 0);
+  assert.equal(res1.shippingDetails.enabled, false);
+  assert.equal(res1.shippingDetails.totalAmount, 0);
+
+  const res2 = await resolveServerPosShipment({
+    shipping: 150,
+    shippingDetails: { enabled: 'false', amount: 150 },
+    allowLegacyFallback: false,
+  });
+  assert.equal(res2.ok, true);
+  assert.equal(res2.shipping, 0);
+  assert.equal(res2.shippingDetails.enabled, false);
+
+  const viewDisabled = resolveInvoiceShipping({
+    shipping: 0,
+    shippingDetails: { enabled: 'false', amount: 150, totalAmount: 177 },
+  });
+  assert.equal(viewDisabled.enabled, false);
+  assert.equal(viewDisabled.totalAmount, 0);
+
+  const onlineLegacyShipping = resolveInvoiceShipping({
+    shipping: 173.72,
+    shippingDetails: { enabled: false, provider: 'Porter', amount: 0, totalAmount: 0 },
+  });
+  assert.equal(onlineLegacyShipping.enabled, false);
+  assert.equal(onlineLegacyShipping.legacy, true);
+  assert.equal(onlineLegacyShipping.totalAmount, 173.72);
 });

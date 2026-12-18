@@ -9,7 +9,8 @@ import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
-import { roundRupee } from '@/lib/posRounding';
+import { round2, roundRupee } from '@/lib/posRounding';
+import { resolveServerPosShipment } from '@/lib/posShippingServer';
 
 /* A PARKED BILL IS PART OF MAKING A SALE, not a document of its own, so it
    answers to the POS screen rather than to one of its own. Parking needs
@@ -154,9 +155,24 @@ export async function POST(req) {
     }
   }
 
+  const holdBusinessId = scope.businessId || (body.business && isValidObjectId(body.business) ? body.business : null);
+  const holdLocationId = scope.locationId || (body.location && isValidObjectId(body.location) ? body.location : null);
+  const shipResolved = await resolveServerPosShipment({
+    shipping: data.shipping,
+    shippingDetails: data.shippingDetails,
+    businessId: holdBusinessId,
+    locationId: holdLocationId,
+    customerId: data.customerId && isValidObjectId(data.customerId) ? data.customerId : null,
+    customerSnapshot: data.customerSnapshot || null,
+    allowLegacyFallback: false,
+  });
+  if (!shipResolved.ok) {
+    return json({ error: shipResolved.error, code: shipResolved.code }, 422);
+  }
+
   const doc = {
-    businessId: scope.businessId || (body.business && isValidObjectId(body.business) ? body.business : null),
-    locationId: scope.locationId || (body.location && isValidObjectId(body.location) ? body.location : null),
+    businessId: holdBusinessId,
+    locationId: holdLocationId,
     finYear: body.finYear || '',
 
     /* Time-of-day label, which is how a cashier actually refers to a parked
@@ -175,9 +191,13 @@ export async function POST(req) {
     salesPerson: String(data.salesPerson || ''),
 
     items,
-    shipping: Number(data.shipping || 0),
-    shippingDetails: data.shippingDetails || null,
-    totalAmount: roundRupee(data.totalAmount || 0),
+    shipping: shipResolved.shipping,
+    shippingDetails: shipResolved.shippingDetails,
+    totalAmount: roundRupee(
+      round2(items.reduce((sum, l) => sum + (l?.isReturn ? -1 : 1) * Number(l?.netAmount || 0), 0) + shipResolved.shipping)
+      || data.totalAmount
+      || 0,
+    ),
     totalQty: Number(data.totalQty || 0),
     createdByUserId: cashierOwnerId(session),
     createdBy: session?.name || session?.email || '',

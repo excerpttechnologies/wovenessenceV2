@@ -525,6 +525,7 @@ export const POST = handler(async (req) => {
     locationId: doc.locationId || scope.locationId || body.location,
     customerId: doc.customerId,
     customerSnapshot: body.data?.customerSnapshot,
+    allowLegacyFallback: false,
   });
   if (!shipResolved.ok) {
     return json({ error: shipResolved.error, code: shipResolved.code }, 422);

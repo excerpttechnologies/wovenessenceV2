@@ -3,7 +3,7 @@ import { useState } from 'react';
 import Icon from '@/components/Icon';
 import PosShipmentControls from '@/components/PosShipmentControls';
 import { round2 } from '@/lib/posRounding';
-import { computeShipmentTotals, validateShipmentInput } from '@/lib/posShipping';
+import { DEFAULT_SHIPMENT_DETAILS, computeShipmentTotals, isShipmentEnabled, validateShipmentInput } from '@/lib/posShipping';
 
 /* The MULTIPLE PAYMENT dialog.
 
@@ -142,13 +142,16 @@ export default function MultiplePayDialog({
 
   function handleSubmit() {
     setShipError('');
+    const normalizedShipment = showShipmentControls && isShipmentEnabled(shipmentDetails?.enabled)
+      ? shipmentDetails
+      : { ...DEFAULT_SHIPMENT_DETAILS, enabled: false };
     if (showShipmentControls && shipmentDetails) {
       const check = validateShipmentInput(shipmentDetails);
       if (!check.ok) {
         setShipError(check.error);
         return;
       }
-      if (shipmentDetails.enabled) {
+      if (isShipmentEnabled(shipmentDetails.enabled)) {
         if (shipmentEditedAfterPay && balance > 0) {
           setShipError(`Shipment charges changed. Remaining balance ₹${money(balance)} must be adjusted in payment methods before submitting.`);
           return;
@@ -159,7 +162,7 @@ export default function MultiplePayDialog({
         }
       }
     }
-    onSubmit({ payments, sellNote, staffNote, salesChannel, shipmentDetails });
+    onSubmit({ payments, sellNote, staffNote, salesChannel, shipmentDetails: normalizedShipment });
   }
 
   return (

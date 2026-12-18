@@ -222,6 +222,7 @@ export async function PUT(req, { params }) {
         locationId: target.locationId,
         customerId: body.data?.customerId !== undefined ? body.data.customerId : target.customerId,
         customerSnapshot: body.data?.customerSnapshot !== undefined ? body.data.customerSnapshot : target.customerSnapshot,
+        allowLegacyFallback: body.data?.shippingDetails === undefined && !target.shippingDetails?.enabled,
       });
       if (!shipResolved.ok) {
         return json({ error: shipResolved.error, code: shipResolved.code }, 422);
