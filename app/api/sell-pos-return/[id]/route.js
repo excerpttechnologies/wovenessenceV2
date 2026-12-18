@@ -52,11 +52,13 @@ export async function PUT(req, { params }) {
   /* Before validate(), and scoped on the stored record rather than on the
      body, so the caller cannot name a business it may edit and then save over
      one it may not. */
-  const target = await PosReturn.findById(id).select('businessId locationId').lean();
+  const target = await PosReturn.findById(id).select('businessId locationId processedByUserId').lean();
   if (!target) return json({ error: 'Not found' }, 404);
 
   const locDenied = await assertDocumentLocationAccess(session, target);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, target, 'processedByUserId');
+  if (ownerDenied) return ownerDenied;
 
   const denied = await screenDenial({
     session, ...POS_RETURN, action: PERM.UPDATE, businessId: target.businessId,
@@ -84,11 +86,13 @@ export async function DELETE(req, { params }) {
   const { id } = await params;
   await dbConnect();
 
-  const target = await PosReturn.findById(id).select('businessId locationId').lean();
+  const target = await PosReturn.findById(id).select('businessId locationId processedByUserId').lean();
   if (!target) return json({ ok: true });
 
   const locDenied = await assertDocumentLocationAccess(session, target);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, target, 'processedByUserId');
+  if (ownerDenied) return ownerDenied;
 
   const denied = await screenDenial({
     session, ...POS_RETURN, action: PERM.DELETE, businessId: target.businessId,

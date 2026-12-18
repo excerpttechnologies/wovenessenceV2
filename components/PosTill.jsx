@@ -9632,6 +9632,12 @@ function CustomerForm({
 }
 
 export default function PosTill() {
+  const { user, userReady } = useScope();
+  if (!userReady || !user) return null;
+  return <PosTillSession key={String(user.id)} />;
+}
+
+function PosTillSession() {
   const router = useRouter();
   const sp = useSearchParams();
   const { can, permsReady, isCompanyLocked, isLocationLocked, user } = useScope();
@@ -10816,7 +10822,9 @@ export default function PosTill() {
      emptied (Clear Screen, Hold, last line removed) and when it is saved,
      so a billed sale can never come back. Stock is re-checked by the server
      on save as always. */
-  const draftKey = business && location ? `posTillDraft:${business}:${location}:${finYear}` : '';
+  const draftKey = business && location && user?.id
+    ? `posTillDraft:${isCashier ? user.id + ':' : ''}${business}:${location}:${finYear}`
+    : '';
   const draftLoadedRef = useRef('');      // the scope whose copy has been read
   const draftJustLoadedRef = useRef(false);
   useEffect(() => {

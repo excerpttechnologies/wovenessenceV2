@@ -14,7 +14,7 @@ import { withTransaction } from '@/lib/inventory';
 import { parseRequestedReturnItems, executePosReturnInTransaction } from '@/lib/posReturn';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { cashierOwnershipFilter } from '@/lib/posOwnership';
+import { assertCashierDocumentAccess, cashierOwnershipFilter } from '@/lib/posOwnership';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
@@ -73,16 +73,10 @@ export async function GET(req) {
   }
 
 
-  /* "unconverted" upstream documents: a GRC with no purchase invoice yet, a
-     GRT with no debit note yet. $eq: null matches missing AND null - passing
-     '' here would be cast against an ObjectId path and throw. */
-  const unconverted = sp.get('unconverted');
-  if (unconverted) filter[unconverted] = { $eq: null };
-
   const search = (sp.get('search') || '').trim();
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
-    filter.$or = [{ invoiceNo: rx }];
+    filter.invoiceNo = rx;
   }
 
   const total = await PosReturn.countDocuments(filter);
@@ -174,6 +168,8 @@ export const POST = handler(async (req) => {
   if (!invoice) return json({ errors: { parentInvoiceId: 'That invoice was not found.' } }, 422);
   const invDenied = await assertDocumentLocationAccess(session, invoice);
   if (invDenied) return invDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, invoice);
+  if (ownerDenied) return ownerDenied;
   if (businessId && String(invoice.businessId) !== String(businessId)) {
     return json({ errors: { parentInvoiceId: 'That invoice belongs to a different business.' } }, 422);
   }

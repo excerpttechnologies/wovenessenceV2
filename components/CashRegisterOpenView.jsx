@@ -98,22 +98,22 @@ export default function CashRegisterOpenView() {
             Register closed
           </div>
           <div>
-            <Line icon="register" label="Expected Balance" value={'₹ ' + money(done.expectedBalance)} />
+            {done.expectedBalance != null && <Line icon="register" label="Expected Balance" value={'₹ ' + money(done.expectedBalance)} />}
             <Line icon="register" label="Counted (Closing)" value={'₹ ' + money(done.closingBalance)} />
-            <Line
+            {done.differenceBalance != null && <Line
               icon="chart"
               label="Difference"
               value={'₹ ' + money(done.differenceBalance)}
               tone={num(done.differenceBalance) === 0 ? 'green' : undefined}
-            />
+            />}
           </div>
-          <div className="border-t border-line bg-[#f7f9fc] px-4 py-2.5 text-center text-[13px] text-inkmuted">
+          {done.differenceBalance != null && <div className="border-t border-line bg-[#f7f9fc] px-4 py-2.5 text-center text-[13px] text-inkmuted">
             {num(done.differenceBalance) === 0
               ? 'Balanced.'
               : num(done.differenceBalance) > 0
                 ? 'Over by ₹ ' + money(Math.abs(num(done.differenceBalance))) + '.'
                 : 'Short by ₹ ' + money(Math.abs(num(done.differenceBalance))) + '.'}
-          </div>
+          </div>}
         </div>
       )}
 

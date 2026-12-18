@@ -1,3 +1,5 @@
+import { cashierRegisterDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import dbConnect from '@/lib/db';
 import CashRegister, { OPEN, CLOSED } from '@/models/CashRegister';
 import PosInvoice from '@/models/PosInvoice';
@@ -44,7 +46,7 @@ export async function GET(req, { params }) {
   if (!doc) return json({ doc: null }, 404);
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
-  return json({ doc: { ...doc, _id: String(doc._id) } });
+  return json({ doc: { ...(isCashierRole(session.role) ? cashierRegisterDocument(doc) : doc), _id: String(doc._id) } });
 }
 
 export async function PUT(req, { params }) {
@@ -104,9 +106,11 @@ export async function PUT(req, { params }) {
   return json({
     ok: true,
     id,
-    expectedBalance: expected,
     closingBalance: closing,
-    differenceBalance: r2(closing - expected),
+    ...(!isCashierRole(session.role) ? {
+      expectedBalance: expected,
+      differenceBalance: r2(closing - expected),
+    } : {}),
   });
 }
 

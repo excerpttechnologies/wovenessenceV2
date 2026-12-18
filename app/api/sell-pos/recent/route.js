@@ -10,6 +10,7 @@ import { barcodeCandidates, lineBarcodeSpellings } from '@/lib/inventory';
 import { openSaleQtyForBarcode } from '@/lib/posReturn';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { cashierOwnershipFilter } from '@/lib/posOwnership';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 
@@ -87,7 +88,7 @@ export async function GET(req) {
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
 
-  const invoices = await PosInvoice.find(filter)
+  const invoices = await PosInvoice.find({ ...filter, ...cashierOwnershipFilter(session) })
     .sort({ date: -1, createdAt: -1 })
     .limit(LIMIT)
     .lean();

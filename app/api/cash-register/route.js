@@ -1,3 +1,5 @@
+import { cashierRegisterDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import CashRegister, { OPEN } from '@/models/CashRegister';
@@ -58,13 +60,15 @@ export async function GET(req) {
   const status = sp.get('status');
   if (status) filter.status = status;
 
+  const cashier = isCashierRole(session.role);
   const total = await CashRegister.countDocuments(filter);
   /* column-header sort (lib/listSort.js); without ?sortBy= the query
      below runs exactly as before */
   const rows = (await sortedPage(CashRegister, filter, sp, {
     page,
     perPage,
-    keys: ['openedAt', 'closedAt', 'status', 'openingBalance', 'closingBalance', 'expectedBalance', 'differenceBalance'],
+    keys: ['openedAt', 'closedAt', 'status', 'openingBalance', 'closingBalance',
+      ...(!cashier ? ['expectedBalance', 'differenceBalance'] : [])],
   })) ?? await CashRegister.find(filter)
     .sort({ openedAt: -1 })
     .skip((page - 1) * perPage)
@@ -75,7 +79,7 @@ export async function GET(req) {
   const openCount = await CashRegister.countDocuments({ ...baseFilter, status: OPEN });
 
   return json({
-    rows: rows.map((r) => ({ ...r, _id: String(r._id) })),
+    rows: rows.map(r => ({ ...(cashier ? cashierRegisterDocument(r) : r), _id: String(r._id) })),
     labels: {},
     hasOpen: openCount > 0,
     total,

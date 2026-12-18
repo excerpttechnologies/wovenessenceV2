@@ -13,7 +13,7 @@ import { validate } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { assertCashierDocumentAccess, cashierOwnerId } from '@/lib/posOwnership';
+import { assertCashierDocumentAccess, cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
 import PosReturn from '@/models/PosReturn';
 import StockMovement from '@/models/StockMovement';
 import { withTransaction, returnSoldUnits, loadUnits, sellUnits, BARCODE_STATUS, InventoryError } from '@/lib/inventory';
@@ -45,6 +45,8 @@ export async function GET(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
+  const ownerDenied = assertCashierDocumentAccess(session, doc);
+  if (ownerDenied) return ownerDenied;
 
   /* Scoped to the bill's own business, not to whichever business the screen
      happens to be switched to - otherwise a restricted role could read a
@@ -60,7 +62,7 @@ export async function GET(req, { params }) {
     doc.locationId ? CompanyLocation.findById(doc.locationId).lean() : null,
     doc.customerId ? Customer.findById(doc.customerId).lean() : null,
     doc.counterId ? PosCounter.findById(doc.counterId).lean() : null,
-    PosReturn.find({ parentInvoiceId: doc._id }).sort({ date: -1, createdAt: -1 }).lean(),
+    PosReturn.find({ parentInvoiceId: doc._id, ...cashierOwnershipFilter(session, 'processedByUserId') }).sort({ date: -1, createdAt: -1 }).lean(),
   ]);
   /* The sales person is recorded per LINE (the till's Sales Person column),
      as a Staff Management -> Sales Persons id. Resolved to names here so the

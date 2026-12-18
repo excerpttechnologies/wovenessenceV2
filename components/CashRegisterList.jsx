@@ -195,7 +195,8 @@ function CloseDialog({ row, onClose, onDone }) {
 
 export default function CashRegisterList() {
   const router = useRouter();
-  const { business, location, finYear } = useScope();
+  const { business, location, finYear, user } = useScope();
+  const showRegisterTotals = user?.role !== 'Cashier';
 
   const [state, setState] = useState({ rows: [], page: 1, pages: 1, total: 0, hasOpen: false });
   const [loading, setLoading] = useState(true);
@@ -264,8 +265,8 @@ export default function CashRegisterList() {
             setClosingRow(null);
             const diff = Number(d.differenceBalance || 0);
             setFlash(
-              diff === 0
-                ? 'Register closed and balanced.'
+              d.differenceBalance == null ? 'Register closed.'
+                : diff === 0 ? 'Register closed and balanced.'
                 : 'Register closed. ' + (diff > 0 ? 'Over' : 'Short') + ' by ₹ '
                   + Math.abs(diff).toFixed(2) + '.'
             );
@@ -324,16 +325,18 @@ export default function CashRegisterList() {
                   <SortHeader label="Status" sortKey="status" sort={sort} onSort={(next) => { setSort(next); setPage(1); }} />
                   <SortHeader label="Opening Bal" sortKey="openingBalance" sort={sort} onSort={(next) => { setSort(next); setPage(1); }} className="text-right" />
                   <SortHeader label="Closing Bal" sortKey="closingBalance" sort={sort} onSort={(next) => { setSort(next); setPage(1); }} className="text-right" />
-                  <SortHeader label="Expected Bal" sortKey="expectedBalance" sort={sort} onSort={(next) => { setSort(next); setPage(1); }} className="text-right" />
-                  <SortHeader label="Difference Bal" sortKey="differenceBalance" sort={sort} onSort={(next) => { setSort(next); setPage(1); }} className="text-right" />
+                  {showRegisterTotals && <>
+                    <SortHeader label="Expected Bal" sortKey="expectedBalance" sort={sort} onSort={(next) => { setSort(next); setPage(1); }} className="text-right" />
+                    <SortHeader label="Difference Bal" sortKey="differenceBalance" sort={sort} onSort={(next) => { setSort(next); setPage(1); }} className="text-right" />
+                  </>}
                 </tr>
               </thead>
               <tbody>
                 {loading && (
-                  <tr><td colSpan={8} className="dt-empty"><span className="spin" /></td></tr>
+                  <tr><td colSpan={showRegisterTotals ? 8 : 6} className="dt-empty"><span className="spin" /></td></tr>
                 )}
                 {!loading && state.rows.length === 0 && (
-                  <tr><td colSpan={8} className="dt-empty">No Data..</td></tr>
+                  <tr><td colSpan={showRegisterTotals ? 8 : 6} className="dt-empty">No Data..</td></tr>
                 )}
                 {!loading && state.rows.map((row) => {
                   const isOpen = row.status === 'Open';
@@ -372,15 +375,12 @@ export default function CashRegisterList() {
                       </td>
                       <td className="text-right">{money(row.openingBalance)}</td>
                       <td className="text-right">{money(row.closingBalance)}</td>
-                      <td className="text-right">{money(row.expectedBalance)}</td>
-                      <td
-                        className={
-                          'text-right '
-                          + (!isOpen && diff !== 0 ? 'font-bold text-danger' : '')
-                        }
-                      >
-                        {money(row.differenceBalance)}
-                      </td>
+                      {showRegisterTotals && <>
+                        <td className="text-right">{money(row.expectedBalance)}</td>
+                        <td className={'text-right ' + (!isOpen && diff !== 0 ? 'font-bold text-danger' : '')}>
+                          {money(row.differenceBalance)}
+                        </td>
+                      </>}
                     </tr>
                   );
                 })}

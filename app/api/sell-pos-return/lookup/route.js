@@ -1,5 +1,6 @@
 import { cashierBarcode, cashierCustomerSnapshot, cashierImage } from '@/lib/cashierData';
 import { isCashierRole } from '@/lib/roles';
+import { cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
@@ -60,6 +61,7 @@ export const GET = handler(async (req) => {
   const barcode = (sp.get('barcode') || '').trim();
 
   const scopeFilter = {
+    ...cashierOwnershipFilter(session),
     ...(authScope.businessFilter ? { businessId: authScope.businessFilter } : {}),
     ...(authScope.locationFilter ? { locationId: authScope.locationFilter } : {}),
   };
@@ -190,9 +192,14 @@ export const GET = handler(async (req) => {
 
   /* what earlier credits already took back (quantity-aware per barcode) */
   const priorReturns = await PosReturn.find({ parentInvoiceId: invoice._id })
-    .select('invoiceNo date items refundAmount').lean();
+    .select('invoiceNo date items refundAmount processedByUserId').lean();
 
-  const { qtyByKey, docsByKey } = returnedQtyByBarcode(priorReturns);
+  const ownerId = cashier ? String(cashierOwnerId(session) || '') : '';
+  const visibleReturns = cashier
+    ? priorReturns.filter(row => ownerId && String(row.processedByUserId || '') === ownerId)
+    : priorReturns;
+  const { qtyByKey } = returnedQtyByBarcode(priorReturns);
+  const { docsByKey } = returnedQtyByBarcode(visibleReturns);
 
   /* SOLD QTY PER BARCODE, summed across every invoice line carrying it -
      returns are tracked per barcode, so a barcode split over two lines must
@@ -300,7 +307,7 @@ export const GET = handler(async (req) => {
       stockPointId: invoice.stockPointId ? String(invoice.stockPointId) : '',
     },
     lines,
-    priorReturns: priorReturns.map((r) => ({
+    priorReturns: visibleReturns.map((r) => ({
       invoiceNo: r.invoiceNo, date: r.date, refundAmount: r.refundAmount,
       count: (r.items || []).length,
       qty: round3((r.items || []).reduce((a, l) => a + (Number(l.qty) || 0), 0)),

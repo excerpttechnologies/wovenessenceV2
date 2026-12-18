@@ -32,7 +32,7 @@ import {
   businessTimeZone,
 } from '@/lib/loyalty';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { cashierOwnerId } from '@/lib/posOwnership';
+import { assertCashierDocumentAccess, cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
@@ -82,7 +82,7 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const filter = {};
+  const filter = cashierOwnershipFilter(session);
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
   const y = sp.get('finYear'); if (y) filter.finYear = y;
@@ -92,12 +92,6 @@ export async function GET(req) {
   const to = sp.get('endDate');
   if (from) filter.date = { ...(filter.date || {}), $gte: new Date(from) };
   if (to) filter.date = { ...(filter.date || {}), $lte: new Date(to + 'T23:59:59') };
-
-  /* "unconverted" upstream documents: a GRC with no purchase invoice yet, a
-     GRT with no debit note yet. $eq: null matches missing AND null - passing
-     '' here would be cast against an ObjectId path and throw. */
-  const unconverted = sp.get('unconverted');
-  if (unconverted) filter[unconverted] = { $eq: null };
 
   const search = (sp.get('search') || '').trim();
   if (search) {
@@ -744,6 +738,8 @@ export const POST = handler(async (req) => {
       }
       const credLocDenied = await assertDocumentLocationAccess(session, existingCredit);
       if (credLocDenied) return credLocDenied;
+      const creditOwnerDenied = assertCashierDocumentAccess(session, existingCredit, 'processedByUserId');
+      if (creditOwnerDenied) return creditOwnerDenied;
       if (doc.businessId && String(existingCredit.businessId) !== String(doc.businessId)) {
         return json({ error: 'Return credit note belongs to a different business.', code: 'BUSINESS_MISMATCH' }, 422);
       }
@@ -783,9 +779,14 @@ export const POST = handler(async (req) => {
       }
     } else if (exchangeInvoiceId) {
       parentInv = await PosInvoice.findById(exchangeInvoiceId).lean();
+      if (isCashierRole(session.role) && !parentInv) {
+        return json({ error: 'Original POS invoice was not found for this exchange.', code: 'NOT_FOUND' }, 422);
+      }
     }
 
     if (parentInv) {
+      const parentOwnerDenied = assertCashierDocumentAccess(session, parentInv);
+      if (parentOwnerDenied) return parentOwnerDenied;
       doc.exchangeParentInvoiceId = parentInv._id;
       doc.exchangeParentInvoiceNo = parentInv.invoiceNo || '';
     }

@@ -1,5 +1,6 @@
 import { cashierScanUnit, cashierBarcode } from '@/lib/cashierData';
 import { isCashierRole } from '@/lib/roles';
+import { cashierOwnershipFilter } from '@/lib/posOwnership';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
@@ -101,11 +102,17 @@ export const POST = handler(async (req) => {
 
   let allowInvoiceReturn = false;
   let verifiedReturnableQty = null;
-  if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId) && String(code || '').trim()) {
-    const inv = await PosInvoice.findOne({
+  let returnInvoice = null;
+  if (intent === 'POS_RETURN' && cashier && !isValidObjectId(invoiceId)) {
+    return json({ error: 'Select a POS invoice before scanning the return.' }, 422);
+  }
+  if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId)) {
+    returnInvoice = await PosInvoice.findOne({
       _id: invoiceId,
+      ...cashierOwnershipFilter(session),
       ...(cashier ? { businessId: scope.businessId, locationId: scope.locationId } : {}),
     }).select('businessId items').lean();
+    const inv = returnInvoice;
     if (cashier && !inv) return json({ error: 'The POS invoice is unavailable at this location.' }, 404);
     if (inv) {
       const soldLinesList = (inv.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
@@ -161,7 +168,7 @@ export const POST = handler(async (req) => {
     if (verifiedReturnableQty !== null) {
       unit.returnableQty = verifiedReturnableQty;
     } else {
-      const inv = await PosInvoice.findById(invoiceId).select('items').lean();
+      const inv = returnInvoice;
       if (inv) {
         const unitCode = String(unit.barcodeNo || unit.barcodeGenerated || '').trim();
         const key = unitCode ? barcodeKey(unitCode) : '';

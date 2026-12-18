@@ -7,7 +7,7 @@ import {
   cashierOwnershipFilter,
   assertCashierDocumentAccess,
 } from '../lib/posOwnership.js';
-import { cashierPosDocument } from '../lib/cashierData.js';
+import { cashierPosDocument, cashierRegisterDocument } from '../lib/cashierData.js';
 import { ROLES, roleScreenDenial, POS_BILLS_SCREEN } from '../lib/roles.js';
 
 const HSR1_ID = '6a1111111111111111111111';
@@ -100,7 +100,7 @@ test('cashierPosDocument preserves creator IDs while keeping supplier/cost field
   assert.equal(roleScreenDenial(ROLES.CASHIER, POS_BILLS_SCREEN, 'delete')?.code, 'CASHIER_POS_READ_ONLY');
 });
 
-test('Cashier POS invoice history uses branch and screen access while other ownership rules still apply', () => {
+test('POS invoice reads use both branch scope and authenticated creator ownership', () => {
   const invoiceReaders = [
     ['app/api/sell-pos/route.js', /resolveAuthorizedScope/],
     ['app/api/sell-pos/[id]/route.js', /assertDocumentLocationAccess/],
@@ -113,13 +113,14 @@ test('Cashier POS invoice history uses branch and screen access while other owne
     const reader = src.split(/\nexport async function GET\(/)[1]?.split(/\nexport /)[0] || '';
     assert.match(reader, scopeCheck, file);
     assert.match(reader, /screenDenial/, file);
-    assert.doesNotMatch(reader, /cashierOwnershipFilter|assertCashierDocumentAccess/, file);
+    assert.match(reader, /cashierOwnershipFilter|assertCashierDocumentAccess/, file);
+    assert.doesNotMatch(reader, /filter\[unconverted\]/, file);
   }
   for (const file of ['invoice-share', 'invoice-email', 'invoice-whatsapp']) {
     const src = fs.readFileSync(`app/api/${file}/route.js`, 'utf8');
     assert.match(src, /assertDocumentLocationAccess\(session, invoice\)/, file);
     assert.match(src, /screenDenial\(\{ session, screen: SCREENS\.POS, action: ACTIONS\.READ/, file);
-    assert.doesNotMatch(src, /assertCashierDocumentAccess/, file);
+    assert.match(src, /assertCashierDocumentAccess\(session, invoice\)/, file);
   }
 
   const routeChecks = [
@@ -131,7 +132,8 @@ test('Cashier POS invoice history uses branch and screen access while other owne
     ['app/api/pos-hold/route.js', /cashierOwnershipFilter/, /cashierOwnerId/],
     ['app/api/pos-hold/[id]/route.js', /assertCashierDocumentAccess/],
     ['app/api/reports/pos-credit-note/route.js', /cashierOwnershipFilter/],
-    ['app/api/sell-pos-return/route.js', /cashierOwnershipFilter/],
+    ['app/api/sell-pos-return/route.js', /cashierOwnershipFilter/, /assertCashierDocumentAccess/],
+    ['app/api/barcode/scan/route.js', /cashierOwnershipFilter/],
     ['app/api/sell-pos-return/[id]/route.js', /assertCashierDocumentAccess/],
   ];
 
@@ -150,6 +152,48 @@ test('Cashier POS invoice history uses branch and screen access while other owne
   // Customer return/exchange lookup stays functional without leaking supplier/cost
   const recentSrc = fs.readFileSync('app/api/sell-pos/recent/route.js', 'utf8');
   assert.match(recentSrc, /cashierBarcode/);
+  assert.match(recentSrc, /PosInvoice\.find\(\{ \.\.\.filter, \.\.\.cashierOwnershipFilter\(session\)/);
   const lookupSrc = fs.readFileSync('app/api/sell-pos-return/lookup/route.js', 'utf8');
   assert.match(lookupSrc, /cashierBarcode/);
+  assert.match(lookupSrc, /const scopeFilter = \{\s*\.\.\.cashierOwnershipFilter\(session\)/);
+});
+
+
+test('the same branch and counter produce separate cashier totals and a consolidated admin total', () => {
+  const fixtures = [
+    { createdByUserId: HSR1_ID, totalAmount: 2500 },
+    { createdByUserId: HSR2_ID, totalAmount: 1800 },
+    { createdByUserId: HSR1_ID, totalAmount: 3000 },
+    { createdByUserId: HSR2_ID, totalAmount: 2200 },
+  ].map(invoice => ({ ...invoice, businessId: 'same-business', locationId: 'same-location', counterId: 'same-counter' }));
+  const legacy = { ...fixtures[0], createdByUserId: null, totalAmount: 100 };
+
+  for (const [id, role, expectedCount, expectedAmount] of [
+    [HSR1_ID, ROLES.CASHIER, 2, 5500],
+    [HSR2_ID, ROLES.CASHIER, 2, 4000],
+    [HSR1_ID, ROLES.ADMIN, 4, 9500],
+    [HSR2_ID, ROLES.SUPER_ADMIN, 4, 9500],
+  ]) {
+    const filter = cashierOwnershipFilter({ id, role });
+    const visible = fixtures.filter(invoice => !filter.createdByUserId || String(filter.createdByUserId) === invoice.createdByUserId);
+    assert.equal(visible.length, expectedCount);
+    assert.equal(visible.reduce((sum, invoice) => sum + invoice.totalAmount, 0), expectedAmount);
+    for (const invoice of visible) assert.equal(assertCashierDocumentAccess({ id, role }, invoice), null);
+    if (role === ROLES.CASHIER) {
+      assert.equal(assertCashierDocumentAccess({ id, role }, legacy).status, 403);
+    } else {
+      assert.equal(assertCashierDocumentAccess({ id, role }, legacy), null);
+    }
+  }
+});
+
+test('Cashier register responses omit consolidated sales and derived branch balances', () => {
+  assert.deepEqual(cashierRegisterDocument({
+    closingBalance: 1600,
+    openingBalance: 500,
+    expectedBalance: 1200,
+    differenceBalance: 400,
+    cashSales: 900,
+    cashReturns: 200,
+  }), { closingBalance: 1600, openingBalance: 500 });
 });
