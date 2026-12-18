@@ -45,8 +45,6 @@ export async function GET(req, { params }) {
 
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
-  const ownerDenied = assertCashierDocumentAccess(session, doc);
-  if (ownerDenied) return ownerDenied;
 
   /* Scoped to the bill's own business, not to whichever business the screen
      happens to be switched to - otherwise a restricted role could read a

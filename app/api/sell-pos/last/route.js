@@ -4,7 +4,6 @@ import PosInvoice from '@/models/PosInvoice';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
-import { cashierOwnershipFilter } from '@/lib/posOwnership';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 
@@ -39,9 +38,7 @@ export async function GET(req) {
   if (gate) gate = await screenDenial({ session, ...POS, action: PERM.CREATE, businessId: scope.businessId || b });
   if (gate) return json({ error: gate.message, code: gate.code }, 403);
 
-  const filter = {
-    ...cashierOwnershipFilter(session),
-  };
+  const filter = {};
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
   if (y) filter.finYear = y;

@@ -32,7 +32,7 @@ import {
   businessTimeZone,
 } from '@/lib/loyalty';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
+import { cashierOwnerId } from '@/lib/posOwnership';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
@@ -82,9 +82,7 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const filter = {
-    ...cashierOwnershipFilter(session),
-  };
+  const filter = {};
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;
   const y = sp.get('finYear'); if (y) filter.finYear = y;
@@ -142,7 +140,7 @@ export async function GET(req) {
   }
   const summaryCount = hasRange ? total : await PosInvoice.countDocuments(summaryFilter);
 
-  const idFields = ['businessId', 'locationId', 'customerId', 'counterId', 'createdByUserId'];
+  const idFields = ['businessId', 'locationId', 'customerId', 'counterId'];
   const toOid = (v) => (typeof v === 'string' && isValidObjectId(v) ? new Types.ObjectId(v) : v);
   const matchIds = Object.fromEntries(Object.entries(summaryFilter).map(([k, v]) => {
     if (!idFields.includes(k)) return [k, v];

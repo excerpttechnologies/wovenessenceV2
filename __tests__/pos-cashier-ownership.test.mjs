@@ -100,21 +100,36 @@ test('cashierPosDocument preserves creator IDs while keeping supplier/cost field
   assert.equal(roleScreenDenial(ROLES.CASHIER, POS_BILLS_SCREEN, 'delete')?.code, 'CASHIER_POS_READ_ONLY');
 });
 
-test('All POS endpoints, exports, print, share, and reports enforce Cashier ownership without breaking return lookup', () => {
+test('Cashier POS invoice history uses branch and screen access while other ownership rules still apply', () => {
+  const invoiceReaders = [
+    ['app/api/sell-pos/route.js', /resolveAuthorizedScope/],
+    ['app/api/sell-pos/[id]/route.js', /assertDocumentLocationAccess/],
+    ['app/api/sell-pos/last/route.js', /resolveAuthorizedScope/],
+    ['app/api/reports/pos-summary/route.js', /requireReportScope/],
+    ['app/api/reports/pos-report/route.js', /requireReportScope/],
+  ];
+  for (const [file, scopeCheck] of invoiceReaders) {
+    const src = fs.readFileSync(file, 'utf8');
+    const reader = src.split(/\nexport async function GET\(/)[1]?.split(/\nexport /)[0] || '';
+    assert.match(reader, scopeCheck, file);
+    assert.match(reader, /screenDenial/, file);
+    assert.doesNotMatch(reader, /cashierOwnershipFilter|assertCashierDocumentAccess/, file);
+  }
+  for (const file of ['invoice-share', 'invoice-email', 'invoice-whatsapp']) {
+    const src = fs.readFileSync(`app/api/${file}/route.js`, 'utf8');
+    assert.match(src, /assertDocumentLocationAccess\(session, invoice\)/, file);
+    assert.match(src, /screenDenial\(\{ session, screen: SCREENS\.POS, action: ACTIONS\.READ/, file);
+    assert.doesNotMatch(src, /assertCashierDocumentAccess/, file);
+  }
+
   const routeChecks = [
-    ['app/api/sell-pos/route.js', /cashierOwnershipFilter/, /createdByUserId/, /cashierOwnerId/],
+    ['app/api/sell-pos/route.js', /createdByUserId/, /cashierOwnerId/],
     ['app/api/sell-pos/[id]/route.js', /assertCashierDocumentAccess/, /delete doc\.createdByUserId/, /updatedByUserId/],
     ['app/api/sell-pos/[id]/archive/route.js', /assertCashierDocumentAccess/],
-    ['app/api/sell-pos/last/route.js', /cashierOwnershipFilter/],
-    ['app/api/invoice-share/route.js', /assertCashierDocumentAccess/],
-    ['app/api/invoice-email/route.js', /assertCashierDocumentAccess/],
-    ['app/api/invoice-whatsapp/route.js', /assertCashierDocumentAccess/],
     ['app/api/pos-archive/route.js', /cashierOwnerId/, /createdByUserId/],
     ['app/api/pos-archive/[id]/route.js', /assertCashierDocumentAccess/],
     ['app/api/pos-hold/route.js', /cashierOwnershipFilter/, /cashierOwnerId/],
     ['app/api/pos-hold/[id]/route.js', /assertCashierDocumentAccess/],
-    ['app/api/reports/pos-summary/route.js', /cashierOwnershipFilter/],
-    ['app/api/reports/pos-report/route.js', /cashierOwnershipFilter/],
     ['app/api/reports/pos-credit-note/route.js', /cashierOwnershipFilter/],
     ['app/api/sell-pos-return/route.js', /cashierOwnershipFilter/],
     ['app/api/sell-pos-return/[id]/route.js', /assertCashierDocumentAccess/],

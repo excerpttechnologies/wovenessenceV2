@@ -408,7 +408,6 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { cashierOwnershipFilter } from '@/lib/posOwnership';
 import PosInvoice from '@/models/PosInvoice';
 import PosCounter from '@/models/PosCounter';
 import {
@@ -484,7 +483,6 @@ export async function GET(req) {
   const filter = {
     ...invoiceScope,
     ...dateRange(sp, 'date'),
-    ...cashierOwnershipFilter(session),
   };
   const locationId = sp.get('locationId');
   if (locationId && isValidObjectId(locationId)) filter.locationId = locationId;

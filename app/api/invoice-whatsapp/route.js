@@ -3,7 +3,7 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { isCashierRole } from '@/lib/roles';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { assertCashierDocumentAccess } from '@/lib/posOwnership';
+import { screenDenial, SCREENS, ACTIONS } from '@/lib/screenPermission';
 
 /* POST /api/invoice-whatsapp  (27-10-2026)
 
@@ -79,14 +79,14 @@ export async function POST(req) {
   await dbConnect();
   const invoice = await mongoose.connection.db.collection('posinvoice').findOne(
     { _id: new Types.ObjectId(invoiceId) },
-    { projection: { invoiceNo: 1, totalAmount: 1, businessId: 1, locationId: 1, createdByUserId: 1 } },
+    { projection: { invoiceNo: 1, totalAmount: 1, businessId: 1, locationId: 1 } },
   );
   if (!invoice) return json({ error: 'Invoice not found.' }, 404);
   if (isCashierRole(session.role)) {
     const deniedScope = await assertDocumentLocationAccess(session, invoice);
     if (deniedScope) return deniedScope;
-    const ownerDenied = assertCashierDocumentAccess(session, invoice);
-    if (ownerDenied) return ownerDenied;
+    const denied = await screenDenial({ session, screen: SCREENS.POS, action: ACTIONS.READ, businessId: invoice.businessId });
+    if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
   const invoiceNo = invoice.invoiceNo || '-';
