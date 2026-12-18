@@ -1,3 +1,4 @@
+import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
@@ -6,7 +7,7 @@ import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess
 import { withTransaction } from '@/lib/inventory';
 import { rejectInterStoreChallan, InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
 
-const json = (d, s = 200) => Response.json(d, { status: s });
+const json = (d, s = 200) => Response.json(d, { status: s, headers: { 'Cache-Control': 'private, no-store' } });
 
 export async function POST(req, { params }) {
   const session = await requireSession();
@@ -21,6 +22,7 @@ export async function POST(req, { params }) {
   const scope = await resolveAuthorizedScope(session, {
     businessId: body.business,
     locationId: body.location,
+    requireLocation: true,
   });
   if (!scope.ok) return scopeErrorResponse(scope);
 
@@ -29,6 +31,7 @@ export async function POST(req, { params }) {
     screen: SCREENS.IS_DELIVERY_CHALLAN_RECEIVED,
     action: PERM.REJECT,
     businessId: scope.businessId || body.business,
+    locationId: scope.locationId,
     label: 'inter store delivery challan received',
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
@@ -38,13 +41,19 @@ export async function POST(req, { params }) {
   }
 
   try {
-    const result = await withTransaction((dbSession) => rejectInterStoreChallan({
-      challanId: id,
-      locationId: scope.locationId,
-      reason: body.reason,
-      user: session,
-      session: dbSession,
-    }));
+    const result = await withTransaction((dbSession) => {
+      if (!dbSession && isCashierRole(session.role)) {
+        throw new InterStoreWorkflowError('Stock receiving is temporarily unavailable.', 503, 'TRANSACTION_REQUIRED');
+      }
+      return rejectInterStoreChallan({
+        challanId: id,
+        businessId: scope.businessId,
+        locationId: scope.locationId,
+        reason: body.reason,
+        user: session,
+        session: dbSession,
+      });
+    });
 
     return json({
       ok: true,
@@ -52,13 +61,16 @@ export async function POST(req, { params }) {
         _id: String(result.challan._id),
         dcNo: result.challan.dcNo,
         receivingStatus: result.challan.receivingStatus,
-        rejectionReason: result.challan.rejectionReason,
+        ...(!isCashierRole(session.role) ? { rejectionReason: result.challan.rejectionReason } : {}),
         rejectedAt: result.challan.rejectedAt,
         rejectedBy: result.challan.rejectedBy,
       },
     });
   } catch (err) {
     if (err instanceof InterStoreWorkflowError || err.status) {
+      if (isCashierRole(session.role) && (!err.code || err.code === 'WORKFLOW_CONFLICT' || err.status >= 500)) {
+        return json({ error: 'The Delivery Challan could not be processed. Refresh the list and check its status.' }, err.status || 409);
+      }
       return json({ error: err.message, code: err.code || 'WORKFLOW_ERROR' }, err.status || 409);
     }
     throw err;

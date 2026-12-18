@@ -330,7 +330,7 @@ export function ScopeProvider({ children }) {
   const can = useCallback((screen, action) => {
     if (isPosBillMutation(screen, action) && !user && !Object.hasOwn(perms, 'role')) return false;
     if (roleScreenDenial(perms.role ?? user?.role, screen, action)) return false;
-    if (!perms.governed) return true;
+    if (!perms.governed) return (perms.role ?? user?.role) !== 'Cashier';
     if (!screen) return true;
     const held = perms.screens?.[screen];
     return Array.isArray(held) && held.includes(action);

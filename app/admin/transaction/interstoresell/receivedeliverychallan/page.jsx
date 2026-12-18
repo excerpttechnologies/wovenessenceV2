@@ -6,6 +6,7 @@ import Icon from '@/components/Icon';
 import NumberedPager from '@/components/NumberedPager';
 import StoreTradeDocument from '@/components/StoreTradeDocument';
 import { useScope } from '@/components/ScopeContext';
+import { isCashierRole } from '@/lib/roles';
 import { fmt } from '@/lib/format';
 
 const SCREEN = '/admin/transaction/interstoresell/receivedeliverychallan';
@@ -25,7 +26,8 @@ const RECEIVING_STATUS_LABELS = {
 };
 
 export default function DeliveryChallanReceivedPage() {
-  const { business, location, finYear, businessReady, locationReady, can } = useScope();
+  const { business, location, finYear, businessReady, locationReady, can, user } = useScope();
+  const cashier = isCashierRole(user?.role);
   const scopePending = !businessReady || !locationReady;
 
   const mayAccept = can(SCREEN, 'accept');
@@ -273,7 +275,7 @@ export default function DeliveryChallanReceivedPage() {
                             <button
                               type="button"
                               className="btn btn-sm bg-green-600 text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
-                              disabled={!row.canAct}
+                              disabled={!row.canAct || acting}
                               title={row.waitingMessage || 'Accept Delivery Challan'}
                               onClick={() => setAcceptTarget(row)}
                             >
@@ -285,7 +287,7 @@ export default function DeliveryChallanReceivedPage() {
                             <button
                               type="button"
                               className="btn btn-sm bg-red-600 text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-                              disabled={!row.canAct}
+                              disabled={!row.canAct || acting}
                               title={row.waitingMessage || 'Reject Delivery Challan'}
                               onClick={() => { setRejectTarget(row); setRejectReason(''); }}
                             >
@@ -368,7 +370,7 @@ export default function DeliveryChallanReceivedPage() {
                     <button
                       type="button"
                       className="btn bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
-                      disabled={!viewRow.canAct}
+                      disabled={!viewRow.canAct || acting}
                       onClick={() => { setRejectTarget(viewRow); setRejectReason(''); }}
                     >
                       Reject
@@ -378,7 +380,7 @@ export default function DeliveryChallanReceivedPage() {
                     <button
                       type="button"
                       className="btn bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
-                      disabled={!viewRow.canAct}
+                      disabled={!viewRow.canAct || acting}
                       onClick={() => setAcceptTarget(viewRow)}
                     >
                       Accept
@@ -407,7 +409,7 @@ export default function DeliveryChallanReceivedPage() {
                 {acceptTarget.salesInvoiceNo ? <> against Sales Invoice <strong>{acceptTarget.salesInvoiceNo}</strong></> : null}?
               </p>
               <p className="text-xs text-inkmuted">
-                {acceptTarget.dcType === 'return'
+                {cashier ? 'Confirm receipt at this location.' : acceptTarget.dcType === 'return'
                   ? 'Accepting this return Delivery Challan reconciles the returned goods back into warehouse stock without duplicate entries.'
                   : 'This will automatically generate the corresponding Purchase Invoice under Purchases without duplicating stock movement.'}
               </p>

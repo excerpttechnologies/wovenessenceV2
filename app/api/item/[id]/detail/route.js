@@ -73,6 +73,7 @@ import Item from '@/models/Item';
 import Hsn from '@/models/Hsn';
 import Uom from '@/models/Uom';
 import Tax from '@/models/Tax';
+import { isCashierRole } from '@/lib/roles';
 import { requireSession } from '@/lib/session';
 import {
   screenDenialAny, SCREENS, ACTIONS as PERM, ITEM_LOOKUP_SCREENS,
@@ -115,7 +116,7 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const canSeeFullItem = !(await screenDenialAny({
+  const canSeeFullItem = !isCashierRole(session.role) && !(await screenDenialAny({
     session,
     screens: [
       SCREENS.ITEM,

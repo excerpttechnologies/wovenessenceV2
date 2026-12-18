@@ -1,3 +1,4 @@
+import { isCashierRole } from '@/lib/roles';
 import { Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireUser } from '@/lib/rbac';
@@ -14,6 +15,7 @@ const toId = (value) => new Types.ObjectId(String(value));
 
 export const GET = handler(async (req) => {
   const session = await requireUser();
+  const cashier = isCashierRole(session.role);
   const sp = new URL(req.url).searchParams;
   await dbConnect();
   const scope = await requireReportScope(session, sp);
@@ -150,7 +152,7 @@ export const GET = handler(async (req) => {
     if (filtersStockType && String(label.goodsType || '') !== filtersStockType) return false;
     if (itemTerm) {
       const code = String(item?.itemCode || label.itemCode || '').toLowerCase();
-      const name = String(item?.name || label.itemName || '').toLowerCase();
+      const name = String(item?.name || (cashier ? label.printDescription : label.itemName) || '').toLowerCase();
       if (!code.includes(itemTerm) && !name.includes(itemTerm)) return false;
     }
     return true;
@@ -177,7 +179,7 @@ export const GET = handler(async (req) => {
         subGroup: subGroup?.parentId ? subGroup.name : '',
         itemCode: item?.itemCode || label.itemCode || '',
         ecomId: label.ecomId || customFields.ecomId || label.barcodeGenerated || label.barcodeNo || '',
-        itemName: item?.name || label.itemName || '',
+        itemName: item?.name || (cashier ? label.printDescription : label.itemName) || '',
         printDescription: label.printDescription || '',
         consignment: label.consignment || customFields.consignment || 'No',
         qty: r2(qty),
@@ -205,7 +207,7 @@ export const GET = handler(async (req) => {
           group: group?.name || (subGroup && !subGroup.parentId ? subGroup.name : '(ungrouped)'),
           subGroup: subGroup?.parentId ? subGroup.name : '',
           itemCode: item?.itemCode || label.itemCode || '',
-          itemName: item?.name || label.itemName || '',
+          itemName: item?.name || (cashier ? label.printDescription : label.itemName) || '',
           qty: 0,
           cpValue: 0,
           rspValue: 0,
@@ -243,15 +245,18 @@ export const GET = handler(async (req) => {
     wspValue: sum.wspValue + row.wspValue,
   }), { qty: 0, cpValue: 0, rspValue: 0, wspValue: 0 });
 
-  const stockTypes = [...new Set(allLabels.map((label) => String(label.goodsType || '').trim()).filter(Boolean))]
+  const stockTypes = [...new Set((cashier ? eligible : allLabels).map((label) => String(label.goodsType || '').trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b));
   const exporting = sp.get('export') === '1';
+  if (exporting && cashier && await screenDenial({ session, screen: SCREENS.STOCK_SUMMARY, action: PERM.DOWNLOAD, businessId: scope.businessId })) {
+    return json({ error: 'Export is outside Cashier permissions.' }, 403);
+  }
   const EXPORT_CAP = 20000;
   const p = exporting
     ? rows.slice(0, EXPORT_CAP)
     : rows.slice((page - 1) * perPage, page * perPage);
   return json({
-    rows: p,
+    rows: cashier ? p.map(({ cpValue, wspValue, ecomId, ...safe }) => safe) : p,
     total: rows.length,
     pages: Math.max(1, Math.ceil(rows.length / perPage)),
     page,
@@ -259,7 +264,7 @@ export const GET = handler(async (req) => {
     ...(exporting && rows.length > EXPORT_CAP
       ? { note: `Exported the first ${EXPORT_CAP} of ${rows.length} rows. Narrow filters to take the rest.` }
       : {}),
-    totals: Object.fromEntries(Object.entries(totals).map(([key, value]) => [key, r2(value)])),
+    totals: Object.fromEntries(Object.entries(totals).filter(([key]) => !cashier || key === 'qty' || key === 'rspValue').map(([key, value]) => [key, r2(value)])),
     groups: groups.map((group) => ({
       value: String(group._id),
       label: group.name || '',

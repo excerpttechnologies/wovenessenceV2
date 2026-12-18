@@ -4492,7 +4492,9 @@ export default function ReportView({ spec, toolbar = null }) {
     return out;
   }, [isMasterStock, applied, msPolicy]);
 
-  const canExportReport = !isMasterStock || can('/admin/report/master-stock-report', 'download');
+  const canExportReport = isMasterStock
+    ? can('/admin/report/master-stock-report', 'download')
+    : perms?.role !== 'Cashier' || can('/admin/reports/' + spec.slug, 'download');
   const drilldownFlags = useMemo(() => {
     if (!isMasterStock) return { item: true, supplier: true, barcode: true, showCount: true };
     return {

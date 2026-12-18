@@ -1,3 +1,5 @@
+import { cashierImage } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import Item from '@/models/Item';
@@ -77,7 +79,8 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const canSeeFullItem = !(await screenDenialAny({
+  const cashier = isCashierRole(session.role);
+  const canSeeFullItem = !cashier && !(await screenDenialAny({
     session,
     screens: ITEM_MASTER_VIEW_SCREENS,
     action: PERM.READ,
@@ -105,7 +108,10 @@ export async function GET(req) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
     /* a barcode may be typed with or without the spaces around '*' */
     const barcodeRx = { $regex: barcodeSearchPattern(search), $options: 'i' };
-    const barcodeRows = await BarcodeLabel.find({ $or: [{ barcodeGenerated: barcodeRx }, { oldBarcode: barcodeRx }] }).select('itemCode imageUrl').limit(100).lean();
+    const barcodeRows = await BarcodeLabel.find(cashier
+      ? { barcodeNo: barcodeRx, businessId: scope.businessId || { $in: scope.businessIds }, locationId: scope.locationFilter }
+      : { $or: [{ barcodeGenerated: barcodeRx }, { oldBarcode: barcodeRx }] }
+    ).select('itemCode imageUrl').limit(100).lean();
     const barcodeCodes = barcodeRows.map((row) => row.itemCode).filter(Boolean);
     barcodeRows.forEach((row) => { if (row.itemCode && row.imageUrl) barcodeImageByCode[String(row.itemCode)] = row.imageUrl; });
     const ecommerceMatches = await EcommerceProduct.find({
@@ -139,7 +145,8 @@ export async function GET(req) {
   const shapedRows = rows.map((r) => ({
     ...shapeRow(r),
     _id: String(r._id),
-    image: getImageUrl(r.image || barcodeImageByCode[String(r.itemCode)] || ''),
+    image: cashier ? cashierImage(getImageUrl(r.image || barcodeImageByCode[String(r.itemCode)] || ''))
+      : getImageUrl(r.image || barcodeImageByCode[String(r.itemCode)] || ''),
   }));
   return json({
     rows: shapedRows,
