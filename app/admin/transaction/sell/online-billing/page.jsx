@@ -499,6 +499,14 @@ function escHtml(v) {
     .replace(/"/g, '&quot;');
 }
 
+function orderReference(row) {
+  return row.erpInvoiceNo || row.invoiceNo || 'Unavailable';
+}
+
+function orderTitle(row) {
+  return (row.erpInvoiceNo ? 'Online Bill ' : 'Online Order ') + orderReference(row);
+}
+
 function openPrintSlip(row) {
   const win = window.open('', '_blank', 'width=900,height=720');
   if (!win) {
@@ -534,7 +542,7 @@ function openPrintSlip(row) {
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Online Bill ${escHtml(row.erpInvoiceNo || 'Not billed')}</title>
+  <title>${escHtml(orderTitle(row))}</title>
   <style>
     body { font-family: Arial, sans-serif; color: #111; margin: 24px; font-size: 13px; }
     h2 { margin: 0 0 4px; font-size: 18px; }
@@ -556,7 +564,8 @@ function openPrintSlip(row) {
       <div>Website Order Slip</div>
     </div>
     <div style="text-align:right">
-      <div><strong>Bill No:</strong> ${escHtml(row.erpInvoiceNo || 'Not billed')}</div>
+      <div><strong>${row.erpInvoiceNo ? 'Bill No' : 'Order No'}:</strong> ${escHtml(orderReference(row))}</div>
+      ${row.erpInvoiceNo && row.invoiceNo && row.invoiceNo !== row.erpInvoiceNo ? `<div><strong>Order No:</strong> ${escHtml(row.invoiceNo)}</div>` : ''}
       <div><strong>Date:</strong> ${escHtml(fmtIstDateTime(row.createdAt || row.date))}</div>
       <div><strong>Payment:</strong> ${escHtml(row.billingType)} (${escHtml(row.paymentStatus)})</div>
     </div>
@@ -642,21 +651,23 @@ const BASE_CONFIG = {
   ],
   filters: [
     { k: 'invoiceNo', label: 'Order / Invoice No', type: 'text' },
-    { k: 'startDate', label: 'Start Date', type: 'date', def: 'today' },
-    { k: 'endDate', label: 'End Date', type: 'date', def: 'today' },
+    { k: 'startDate', label: 'Start Date', type: 'date' },
+    { k: 'endDate', label: 'End Date', type: 'date' },
   ],
   columns: [
     { k: 'date', t: 'Date', value: (row) => fmtIstDateTime(row.createdAt || row.date) },
     {
       k: 'invoiceNo',
-      t: 'Order No',
-      value: (row) => row.erpInvoiceNo || 'Not billed',
-      render: (row) =>
-        row.erpInvoiceNo ? (
-          <span className="font-semibold text-ink">{row.erpInvoiceNo}</span>
-        ) : (
-          <span className="text-xs text-inkmuted">Not billed</span>
-        ),
+      t: 'Order / Bill No',
+      value: orderReference,
+      render: (row) => (
+        <span className="inline-flex flex-col leading-tight">
+          <span className="font-semibold text-ink">{orderReference(row)}</span>
+          {row.erpInvoiceNo && row.invoiceNo && row.invoiceNo !== row.erpInvoiceNo && (
+            <span className="text-[11px] text-inkmuted">{row.invoiceNo}</span>
+          )}
+        </span>
+      ),
     },
     {
       k: 'customerName',
@@ -734,7 +745,7 @@ function OrderPreviewModal({ row, onClose }) {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
           <div>
             <h2 className="text-base font-bold text-ink">
-              Online Bill {row.erpInvoiceNo || 'Not billed'}
+              {orderTitle(row)}
             </h2>
             <p className="text-xs text-inkmuted">
               {fmtIstDateTime(row.createdAt || row.date)} · {row.billingType} ({row.paymentStatus}) · Status: {row.orderStatus}
