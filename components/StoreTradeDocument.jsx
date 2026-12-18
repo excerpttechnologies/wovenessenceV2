@@ -188,6 +188,41 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
   </article>;
 }
 
+function InwardSummary({ doc, preview = false }) {
+  const status = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected' }[doc.receivingStatus];
+  return <article className={styles.sheet}>
+    <h2 className="mb-2 text-center text-lg font-bold">Delivery Challan Inward Summary</h2>
+    <div className="mb-3 grid grid-cols-2 gap-x-4 text-sm">
+      <div><strong>DC No.</strong> {doc.dcNo}</div>
+      <div><strong>Date</strong> {date(doc.dcDate)}</div>
+      <div><strong>From</strong> {[doc.fromBusinessName, doc.fromLocationName].filter(Boolean).join(' / ')}</div>
+      <div><strong>To</strong> {[doc.toBusinessName, doc.toLocationName].filter(Boolean).join(' / ')}</div>
+      <div><strong>Sales Invoice No.</strong> {doc.salesInvoiceNo || '?'}</div>
+      <div><strong>Receiving Status</strong> {status}</div>
+    </div>
+    <div className={preview ? 'overflow-x-auto' : undefined}>
+      <table className={styles.table}>
+        <Heads labels={['SL NO', 'BARCODE', 'ITEM CODE', 'ITEM NAME',
+          ...(preview ? ['PRINT DESCRIPTION', 'IMAGE'] : []), 'HSN', 'UOM', 'QTY', 'RSP',
+          ...(preview ? ['RECEIVING STATUS'] : [])]} />
+        <tbody>{doc.items.map((item, index) => <tr key={index}>
+          <td>{index + 1}</td>
+          <td>{item.barcodeNo}</td>
+          <td>{item.itemCode}</td>
+          <td>{item.itemName}</td>
+          {preview && <td>{item.printDescription}</td>}
+          {preview && <td><ProductImage src={item.image} name={item.itemName || item.itemCode} size={34} /></td>}
+          <td>{item.hsn}</td>
+          <td>{item.uom}</td>
+          <td className={styles.number}>{quantity.format(item.qty ?? 0)}</td>
+          <td className={styles.number}>{item.rsp == null ? '?' : inr(item.rsp)}</td>
+          {preview && <td>{status}</td>}
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </article>;
+}
+
 export default function StoreTradeDocument({ kind, id, onClose, printPreview = false, sales = false, statutoryPrint = false }) {
   const challan = kind === 'challan';
   const route = challan ? 'deliverychallan' : 'salesinvoice';
@@ -262,11 +297,12 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       consolidated={useConsolidatedOnPrint}
     />
   );
-  const printSheet = data && (challan ? <StoreChallanPrintSheet {...data} /> : invoiceSheet);
+  const printSheet = data && (data.inwardSummary ? (data.mayPrint && <InwardSummary doc={data.doc} />)
+    : challan ? <StoreChallanPrintSheet {...data} /> : invoiceSheet);
   /* The challan has ONE document design: the print sheet. The list's View
      popup and the print page both render it (preview styling on screen), so
      what the operator sees is exactly what comes out of the printer. */
-  const screenSheet = data && (challan
+  const screenSheet = data && (data.inwardSummary ? <InwardSummary doc={data.doc} preview /> : challan
     ? <StoreChallanPrintSheet {...data} preview />
     : invoiceSheet);
   const title = challan ? 'Delivery Challan' : 'Sales Invoice';
@@ -289,7 +325,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
           onChange={() => setRevision(value => value + 1)}
         />
       )}
-      {data && <button type="button" className="btn btn-primary" disabled={!challan && Boolean(data.dispatchHold)} onClick={print}>Print</button>}
+      {data && (!data.inwardSummary || data.mayPrint) && <button type="button" className="btn btn-primary" disabled={!challan && Boolean(data.dispatchHold)} onClick={print}>Print</button>}
       {onClose
         ? <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
         : <Link className="btn btn-ghost" href={'/admin/transaction/' + (sales ? 'sell/' : 'interstoresell/') + route}>Back</Link>}
@@ -298,7 +334,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       {data ? screenSheet : <p role={problem ? 'alert' : 'status'}>{problem || 'Loading document…'}</p>}
       {data && (data.dispatchHold || problem) && <p role="alert" className="mt-2 font-semibold">{data.dispatchHold || problem}</p>}
       {!challan && sales && !printPreview && data && <GstzenInvoiceStatus kind="sales" id={id} onChange={() => setRevision(value => value + 1)} />}
-      {challan && !printPreview && data?.doc && (
+      {challan && !printPreview && data?.doc && !data.inwardSummary && (
         <div className="mt-4 space-y-3">
           {(data.doc.dcType === 'return' || data.doc.receivingStatus === 'accepted' || data.doc.receivingStatus === 'rejected' || data.doc.linkedPurchaseInvoice || data.doc.sourcePurchaseInvoice) && (
             <div className="rounded border border-line bg-[#fafafa] p-3 text-sm">

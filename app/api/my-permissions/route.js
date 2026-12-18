@@ -1,6 +1,8 @@
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { effectivePermissions } from '@/lib/screenPermission';
+import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { isCashierRole } from '@/lib/roles';
 import { storeMenuProfile } from '@/lib/storeLocations';
 
 /* /api/my-permissions?business=<id>
@@ -33,11 +35,17 @@ export async function GET(req) {
   const sp = new URL(req.url).searchParams;
   await dbConnect();
 
-  const businessId = sp.get('business');
-  const locationId = sp.get('location');
+  let businessId = sp.get('business');
+  let locationId = sp.get('location');
+  if (isCashierRole(session.role)) {
+    const scope = await resolveAuthorizedScope(session, { businessId, locationId });
+    if (!scope.ok) return scopeErrorResponse(scope);
+    businessId = scope.businessId;
+    locationId = scope.locationId;
+  }
 
   const [perms, storeMenu] = await Promise.all([
-    effectivePermissions({ session, businessId }),
+    effectivePermissions({ session, businessId, locationId }),
     storeMenuProfile({ businessId, locationId }),
   ]);
 

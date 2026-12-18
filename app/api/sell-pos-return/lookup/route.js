@@ -1,3 +1,5 @@
+import { cashierBarcode, cashierCustomerSnapshot, cashierImage } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
@@ -30,6 +32,7 @@ const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
 export const GET = handler(async (req) => {
   const session = await requirePermission(PERMISSIONS.POS_RETURN);
+  const cashier = isCashierRole(session.role);
   const sp = new URL(req.url).searchParams;
   await dbConnect();
 
@@ -247,8 +250,8 @@ export const GET = handler(async (req) => {
     }
 
     return {
-      barcodeNo: code,
-      barcodeGenerated: key ? generatedOf.get(key) || '' : '',
+      barcodeNo: cashier ? cashierBarcode(code) : code,
+      ...(!cashier ? { barcodeGenerated: key ? generatedOf.get(key) || '' : '' } : {}),
       itemCode: l.itemCode || l.code || '',
       itemName: l.itemName || l.name || '',
       description: l.description || '',
@@ -273,9 +276,9 @@ export const GET = handler(async (req) => {
       refundValue: returnable ? availAmounts.netAmount : 0,
       taxAmount: returnable ? availAmounts.taxAmount : 0,
       taxableAmount: returnable ? availAmounts.taxableAmount : 0,
-      image: imageUrl(l.image || ''),
+      image: cashier ? cashierImage(imageUrl(l.image)) : imageUrl(l.image || ''),
 
-      returnable,
+      returnable: cashier ? returnable && Boolean(cashierBarcode(code)) : returnable,
       blockedReason,
       returnedOn: priorDocs.join(', '),
     };
@@ -289,7 +292,7 @@ export const GET = handler(async (req) => {
       date: invoice.date,
       customerId: invoice.customerId ? String(invoice.customerId) : '',
       customerContact: invoice.customerContact || '',
-      customerSnapshot: invoice.customerSnapshot || null,
+      customerSnapshot: cashier ? cashierCustomerSnapshot(invoice.customerSnapshot) : invoice.customerSnapshot || null,
       totalAmount: invoice.totalAmount,
       paid: invoice.paid,
       billingType: invoice.billingType,

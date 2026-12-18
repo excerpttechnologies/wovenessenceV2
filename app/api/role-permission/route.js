@@ -1,6 +1,7 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import RolePermission from '@/models/RolePermission';
+import { RECEIVED_DC_SCREEN, cashierInwardActions, isCashierRole } from '@/lib/roles';
 import { ROLES as USER_ROLES } from '@/models/User';
 import Role from '@/models/Role';
 import { handler, json } from '@/lib/apiError';
@@ -126,6 +127,7 @@ export const GET = handler(async (req) => {
   const masterStockFields = {};
   rows.forEach((r) => {
     const cleaned = cleanPermissions(r.permissions);
+    if (isCashierRole(r.role)) cleaned[RECEIVED_DC_SCREEN] = cashierInwardActions(r.permissions);
     roles[r.role] = cleaned;
     navbarVisibility[r.role] = cleanNavbarVisibility(r.navbarVisibility, cleaned);
     if (Array.isArray(r.masterStockFields)) {
@@ -170,6 +172,11 @@ export const POST = handler(async (req) => {
   }
 
   const permissions = cleanPermissions(body.permissions);
+  if (isCashierRole(role) && Object.hasOwn(body.permissions || {}, RECEIVED_DC_SCREEN)) {
+    permissions[RECEIVED_DC_SCREEN] = cashierInwardActions({
+      [RECEIVED_DC_SCREEN]: permissions[RECEIVED_DC_SCREEN] || [],
+    });
+  }
   const hasMsFields = Array.isArray(body.masterStockFields);
   const navbarVisibility = cleanNavbarVisibility(body.navbarVisibility, permissions);
   const updateSet = {

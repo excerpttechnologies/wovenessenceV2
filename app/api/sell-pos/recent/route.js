@@ -1,3 +1,5 @@
+import { cashierBarcode } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
@@ -119,7 +121,7 @@ export async function GET(req) {
           || [inv.customerSnapshot?.firstName, inv.customerSnapshot?.lastName].filter(Boolean).join(' ')
           || 'Walk-in Customer',
         totalAmount: Number(inv.totalAmount || 0),
-        barcodeNo: line.barcodeNo || '',
+        barcodeNo: isCashierRole(session.role) ? cashierBarcode(line.barcodeNo) : line.barcodeNo || '',
         itemCode: line.itemCode || line.code || '',
         itemName: line.itemName || line.name || '',
         qty: Number(line.qty || 0),

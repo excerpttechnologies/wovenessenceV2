@@ -1,3 +1,4 @@
+import { cashierInwardLocations, isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
@@ -12,7 +13,7 @@ import CompanyLocation from '@/models/CompanyLocation';
 import { escapeRegex } from '@/lib/validate';
 import { deriveReceivingStatus, deriveInvoiceStatus } from '@/lib/interStoreWorkflow';
 
-const json = (d, s = 200) => Response.json(d, { status: s });
+const json = (d, s = 200) => Response.json(d, { status: s, headers: { 'Cache-Control': 'private, no-store' } });
 const PER_PAGE = 10;
 
 export async function GET(req) {
@@ -33,6 +34,7 @@ export async function GET(req) {
     screen: SCREENS.IS_DELIVERY_CHALLAN_RECEIVED,
     action: PERM.READ,
     businessId: scope.businessId,
+    locationId: scope.locationId,
     label: 'inter store delivery challan received',
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
@@ -42,7 +44,15 @@ export async function GET(req) {
 
   // Strictly show Delivery Challans addressed TO the active/authorized destination location(s)
   const filter = { module: MODULE };
-  if (scope.locationFilter) {
+  const cashier = isCashierRole(session.role);
+  if (cashier) {
+    const locations = cashierInwardLocations(scope.access, scope);
+    filter.$or = locations.map(({ locationId, businessId }) => ({
+      toLocationId: locationId,
+      toBusinessId: { $in: [businessId, null] },
+    }));
+    if (!filter.$or.length) return json({ error: 'No authorized receiving locations.' }, 403);
+  } else if (scope.locationFilter) {
     filter.toLocationId = scope.locationFilter;
   } else if (scope.businessFilter) {
     const ownLocs = await CompanyLocation.find({ businessId: scope.businessFilter }).select('_id').lean();
@@ -112,8 +122,7 @@ export async function GET(req) {
         $or: [
           { dcNo: rx },
           { toLocationName: rx },
-          { remarks: rx },
-          { returnReason: rx },
+          ...(!cashier ? [{ remarks: rx }, { returnReason: rx }] : []),
           ...(matchedDcIds.length ? [{ _id: { $in: matchedDcIds } }] : []),
         ],
       },
@@ -140,13 +149,14 @@ export async function GET(req) {
     bizIds.length ? Business.find({ _id: { $in: bizIds } }).select('name businessPrintName gstin').lean() : [],
     locIds.length ? CompanyLocation.find({ _id: { $in: locIds } }).select('name businessId gstin').lean() : [],
     dcIds.length ? StoreSalesInvoice.find({
+      ...(cashier ? { module: MODULE } : {}),
       $or: [{ deliveryChallanIds: { $in: dcIds } }, { _id: { $in: rawRows.map((d) => d.salesInvoiceId).filter(Boolean) } }],
-    }).select('invoiceNo invoiceDate status netValue deliveryChallanIds').lean() : [],
-    (dcIds.length || piIds.length) ? PurchaseInvoice.find({
+    }).select(cashier ? 'invoiceNo status deliveryChallanIds' : 'invoiceNo invoiceDate status netValue deliveryChallanIds').lean() : [],
+    !cashier && (dcIds.length || piIds.length) ? PurchaseInvoice.find({
       sourceType: 'interStoreSell',
       $or: [{ deliveryChallanId: { $in: dcIds } }, ...(piIds.length ? [{ _id: { $in: piIds } }] : [])],
     }).select('purchaseInvoiceNo deliveryChallanId netPurchaseAmt status').lean() : [],
-    retIds.length ? StoreSalesReturn.find({ _id: { $in: retIds } }).select('returnNo netValue').lean() : [],
+    !cashier && retIds.length ? StoreSalesReturn.find({ _id: { $in: retIds } }).select('returnNo netValue').lean() : [],
   ]);
 
   const locMap = new Map(locations.map((l) => [String(l._id), l]));
@@ -169,9 +179,12 @@ export async function GET(req) {
     }
   }
 
+  const invById = new Map(invoices.map(invoice => [String(invoice._id), invoice]));
   const rows = rawRows.map((dc) => {
     const idStr = String(dc._id);
-    const linkedInvoices = invByDcId.get(idStr) || [];
+    const related = invByDcId.get(idStr) || [];
+    const directLink = invById.get(String(dc.salesInvoiceId || ''));
+    const linkedInvoices = directLink && !related.includes(directLink) ? [...related, directLink] : related;
     const fromLocDoc = locMap.get(String(dc.locationId || ''));
     const toLocDoc = locMap.get(String(dc.toLocationId || ''));
     const fromBizDoc = bizMap.get(String(dc.fromBusinessId || dc.businessId || fromLocDoc?.businessId || ''));
@@ -182,7 +195,7 @@ export async function GET(req) {
 
     const receivingStatus = deriveReceivingStatus(dc);
     const invoiceStatus = deriveInvoiceStatus(dc, linkedInvoices);
-    const hasSalesInvoice = linkedInvoices.length > 0 && invoiceStatus !== 'cancelled';
+    const hasSalesInvoice = linkedInvoices.some(invoice => invoice.status !== 'cancelled') && invoiceStatus !== 'cancelled';
     const isReturn = dc.dcType === 'return';
     const canAct = receivingStatus === 'pending' && dc.status !== 'cancelled' && (isReturn || hasSalesInvoice);
 
@@ -202,19 +215,21 @@ export async function GET(req) {
       toLocationId: String(dc.toLocationId || ''),
       itemCount: Array.isArray(dc.items) ? dc.items.length : 0,
       totalQty: Number(dc.totalQty) || 0,
-      salesInvoiceIds: linkedInvoices.map((i) => String(i._id)),
+      ...(!cashier ? { salesInvoiceIds: linkedInvoices.map((i) => String(i._id)) } : {}),
       salesInvoiceNo: linkedInvoices.map((i) => i.invoiceNo).filter(Boolean).join(', '),
       hasSalesInvoice,
       canAct,
       waitingMessage: (!isReturn && !hasSalesInvoice && dc.status !== 'cancelled')
         ? 'Waiting for the sending business to generate the Sales Invoice.'
         : '',
-      purchaseInvoiceId: piDoc ? String(piDoc._id) : '',
-      purchaseInvoiceNo: piDoc?.purchaseInvoiceNo || '',
-      sourcePurchaseInvoiceNo: srcPiDoc?.purchaseInvoiceNo || '',
-      purchaseReturnNo: retDoc?.returnNo || '',
-      returnReason: dc.returnReason || '',
-      rejectionReason: dc.rejectionReason || '',
+      ...(!cashier ? {
+        purchaseInvoiceId: piDoc ? String(piDoc._id) : '',
+        purchaseInvoiceNo: piDoc?.purchaseInvoiceNo || '',
+        sourcePurchaseInvoiceNo: srcPiDoc?.purchaseInvoiceNo || '',
+        purchaseReturnNo: retDoc?.returnNo || '',
+        returnReason: dc.returnReason || '',
+        rejectionReason: dc.rejectionReason || '',
+      } : {}),
       acceptedAt: dc.acceptedAt || null,
       acceptedBy: dc.acceptedBy || '',
       rejectedAt: dc.rejectedAt || null,

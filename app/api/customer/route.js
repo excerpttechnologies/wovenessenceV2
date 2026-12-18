@@ -127,6 +127,8 @@ import dbConnect from '@/lib/db';
 import { Customer } from '@/lib/contacts';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
+import { cashierCustomerDocument } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { validate, escapeRegex } from '@/lib/validate';
@@ -310,17 +312,19 @@ export async function GET(req) {
   const bizNameById = new Map(bizDocs.map((b) => [String(b._id), b.shortName || b.name || '']));
   const locNameById = new Map(locDocs.map((l) => [String(l._id), l.shortName || l.name || '']));
 
+  const cashier = isCashierRole(session.role);
+  const responseRows = rows.map((r) => ({
+    ...(cashier ? cashierCustomerDocument(r) : r),
+    _id: String(r._id),
+    businessId: r.businessId ? String(r.businessId) : '',
+    createdLocationId: r.createdLocationId ? String(r.createdLocationId) : '',
+    sourceBusinessName: r.businessId ? (bizNameById.get(String(r.businessId)) || '') : '',
+    sourceLocationName: r.createdLocationId ? (locNameById.get(String(r.createdLocationId)) || '') : '',
+    locationIds: (Array.isArray(r.locationIds) ? r.locationIds : []).map(String),
+  }));
   return json({
-    rows: rows.map((r) => ({
-      ...r,
-      _id: String(r._id),
-      businessId: r.businessId ? String(r.businessId) : '',
-      createdLocationId: r.createdLocationId ? String(r.createdLocationId) : '',
-      sourceBusinessName: r.businessId ? (bizNameById.get(String(r.businessId)) || '') : '',
-      sourceLocationName: r.createdLocationId ? (locNameById.get(String(r.createdLocationId)) || '') : '',
-      locationIds: (Array.isArray(r.locationIds) ? r.locationIds : []).map(String),
-    })),
-    labels: isPosLookup ? {} : await resolveRefLabels(rows),
+    rows: responseRows,
+    labels: isPosLookup ? {} : await resolveRefLabels(responseRows),
     total,
     page,
     pages: Math.max(1, Math.ceil(total / perPage)),
