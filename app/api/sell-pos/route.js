@@ -1208,7 +1208,7 @@ import {
 import { checkLoyaltyOtpToken, markLoyaltyOtpUsed } from '@/lib/loyaltyOtp';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { assertCashierDocumentAccess, cashierOwnerId } from '@/lib/posOwnership';
-import { cashierHasBranchHistory, cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
+import { assertCashierHistoryAccess, cashierHasBranchHistory, cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
 import { istDateString } from '@/lib/stockAge';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
@@ -1972,7 +1972,13 @@ export const POST = handler(async (req) => {
     }
 
     if (parentInv) {
-      const parentOwnerDenied = assertCashierDocumentAccess(session, parentInv);
+      const isBarcodeExchange = !existingCredit && returnLines.length > 0;
+      if (isBarcodeExchange && isCashierRole(session.role) && String(parentInv.locationId) !== String(scope.locationId)) {
+        return json({ error: 'Original invoice is unavailable at the selected location.', code: 'WRONG_LOCATION' }, 403);
+      }
+      const parentOwnerDenied = isBarcodeExchange
+        ? await assertCashierHistoryAccess(session, parentInv)
+        : assertCashierDocumentAccess(session, parentInv);
       if (parentOwnerDenied) return parentOwnerDenied;
       doc.exchangeParentInvoiceId = parentInv._id;
       doc.exchangeParentInvoiceNo = parentInv.invoiceNo || '';

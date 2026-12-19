@@ -8,13 +8,15 @@ import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { barcodeCandidates, lineBarcodeSpellings } from '@/lib/inventory';
 import { openSaleQtyForBarcode } from '@/lib/posReturn';
+import { barcodeKey } from '@/lib/barcodeValue';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
-import { cashierOwnershipFilter } from '@/lib/posOwnership';
+import { cashierHistoryOwnershipFilter } from '@/lib/posHistory';
+import { can, PERMISSIONS } from '@/lib/rbac';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 
-/* /api/sell-pos/recent?code=<barcode|item code>&business=&location=
+/* /api/sell-pos/recent?code=<barcode|item code|invoice number>&business=&location=
 
    The past sales that contain a given piece, newest first. The till uses it in
    exchange mode: the operator scans what the customer is handing back and
@@ -64,6 +66,15 @@ export async function GET(req) {
   if (gate) return json({ error: gate.message, code: gate.code }, 403);
 
   const b = scope.businessId || sp.get('business');
+  const cashier = isCashierRole(session.role);
+  if (cashier) {
+    const returnDenied = await screenDenial({
+      session, screen: SCREENS.POS_RETURN, action: PERM.CREATE, businessId: b, label: 'POS returns',
+    });
+    if (returnDenied || !can(session, PERMISSIONS.POS_RETURN)) {
+      return json({ error: returnDenied?.message || 'You do not have permission to process POS exchanges.', code: returnDenied?.code || 'FORBIDDEN' }, 403);
+    }
+  }
 
   /* The line stores the unit's own number; the label in hand may carry its
      composed value or its old barcode. So the code is resolved to the units
@@ -72,7 +83,13 @@ export async function GET(req) {
      itself ignoring case. */
   const candidates = await barcodeCandidates([code], { businessId: b && isValidObjectId(b) ? b : null });
   const exact = { $regex: '^' + escapeRegex(code) + '$', $options: 'i' };
+  const historyScope = {
+    ...cashierHistoryOwnershipFilter(session),
+    ...(scope.businessFilter ? { businessId: scope.businessFilter } : {}),
+    ...(scope.locationFilter ? { locationId: scope.locationFilter } : {}),
+  };
   const filter = {
+    ...historyScope,
     items: {
       $elemMatch: {
         isReturn: { $ne: true },
@@ -85,13 +102,15 @@ export async function GET(req) {
     },
   };
 
-  if (scope.businessFilter) filter.businessId = scope.businessFilter;
-  if (scope.locationFilter) filter.locationId = scope.locationFilter;
-
-  const invoices = await PosInvoice.find({ ...filter, ...cashierOwnershipFilter(session) })
+  const findInvoices = (query) => PosInvoice.find(query)
     .sort({ date: -1, createdAt: -1 })
     .limit(LIMIT)
     .lean();
+  const itemMatches = await findInvoices(filter);
+  const byInvoiceNumber = itemMatches.length === 0;
+  const invoices = byInvoiceNumber
+    ? await findInvoices({ ...historyScope, invoiceNo: exact })
+    : itemMatches;
 
   const returns = invoices.length
     ? await PosReturn.find({
@@ -105,37 +124,45 @@ export async function GET(req) {
     returnsByParent.get(pid).push(r);
   });
 
-  /* Only the matching sale line is of interest - an invoice may carry twenty
-     others and any prior return line (`isReturn: true`) must not masquerade
-     as a returnable purchase. */
+  // Item searches keep their existing single matching line per bill. An
+  // exact bill-number search offers each sold barcode once on that bill.
   const rows = invoices
-    .map((inv) => {
+    .flatMap((inv) => {
       const prior = returnsByParent.get(String(inv._id)) || [];
-      const { line, soldQty, returnedQty, availableQty } = openSaleQtyForBarcode(inv, code, candidates, prior);
-      if (!line) return null;
+      const codes = byInvoiceNumber
+        ? new Map((inv.items || []).filter((line) => line?.barcodeNo && !line.isReturn)
+          .map((line) => [barcodeKey(line.barcodeNo), line.barcodeNo])).values()
+        : [code];
+      return Array.from(codes).flatMap((lookupCode) => {
+        const { line, soldQty, returnedQty, availableQty } = openSaleQtyForBarcode(
+          inv, lookupCode, byInvoiceNumber ? [] : candidates, prior,
+        );
+        if (!line) return [];
+        const barcodeNo = cashier ? cashierBarcode(line.barcodeNo) : line.barcodeNo || '';
+        if (byInvoiceNumber && !barcodeNo) return [];
 
-      return {
-        _id: String(inv._id),
-        invoiceNo: inv.invoiceNo || '',
-        date: inv.date,
-        customerName: inv.customerSnapshot?.businessName
-          || [inv.customerSnapshot?.firstName, inv.customerSnapshot?.lastName].filter(Boolean).join(' ')
-          || 'Walk-in Customer',
-        totalAmount: Number(inv.totalAmount || 0),
-        barcodeNo: isCashierRole(session.role) ? cashierBarcode(line.barcodeNo) : line.barcodeNo || '',
-        itemCode: line.itemCode || line.code || '',
-        itemName: line.itemName || line.name || '',
-        qty: Number(line.qty || 0),
-        soldQty,
-        returnedQty,
-        availableQty,
-        rsp: Number(line.rsp || line.rate || 0),
-        discountPct: Number(line.discountPct || 0),
-        netAmount: Number(line.netAmount || 0),
-        salesPerson: line.salesPerson ? String(line.salesPerson) : '',
-      };
+        return [{
+          _id: String(inv._id),
+          invoiceNo: inv.invoiceNo || '',
+          date: inv.date,
+          customerName: inv.customerSnapshot?.businessName
+            || [inv.customerSnapshot?.firstName, inv.customerSnapshot?.lastName].filter(Boolean).join(' ')
+            || 'Walk-in Customer',
+          totalAmount: Number(inv.totalAmount || 0),
+          barcodeNo,
+          itemCode: line.itemCode || line.code || '',
+          itemName: line.itemName || line.name || '',
+          qty: Number(line.qty || 0),
+          soldQty,
+          returnedQty,
+          availableQty,
+          rsp: Number(line.rsp || line.rate || 0),
+          discountPct: Number(line.discountPct || 0),
+          netAmount: Number(line.netAmount || 0),
+          salesPerson: line.salesPerson ? String(line.salesPerson) : '',
+        }];
+      });
     })
-    .filter(Boolean)
     .sort((a, b) => Number(b.availableQty > 0.0005) - Number(a.availableQty > 0.0005));
 
   return json({ rows });

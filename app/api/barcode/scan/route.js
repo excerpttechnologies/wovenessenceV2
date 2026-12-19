@@ -1,13 +1,13 @@
 import { cashierScanUnit, cashierBarcode } from '@/lib/cashierData';
 import { isCashierRole } from '@/lib/roles';
-import { cashierOwnershipFilter } from '@/lib/posOwnership';
+import { cashierHistoryOwnershipFilter } from '@/lib/posHistory';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
 import PosReturn from '@/models/PosReturn';
 import { returnedQtyByBarcode } from '@/lib/posReturn';
 import { barcodeKey } from '@/lib/barcodeValue';
-import { requireUser } from '@/lib/rbac';
+import { can, PERMISSIONS, requireUser } from '@/lib/rbac';
 import { handler, json } from '@/lib/apiError';
 import { scanBarcode, shape, barcodeCandidates, linesAnswering, InventoryError, SCAN_ERRORS } from '@/lib/inventory';
 import { screenDenial, screenDenialAny, screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
@@ -103,13 +103,22 @@ export const POST = handler(async (req) => {
   let allowInvoiceReturn = false;
   let verifiedReturnableQty = null;
   let returnInvoice = null;
+  if (intent === 'POS_RETURN' && cashier) {
+    const denied = await screenDenial({
+      session, screen: SCREENS.POS_RETURN, action: PERM.CREATE,
+      businessId: scope.businessId, label: 'POS returns',
+    });
+    if (denied || !can(session, PERMISSIONS.POS_RETURN)) {
+      return json({ error: denied?.message || 'You do not have permission to process POS exchanges.', code: denied?.code || 'FORBIDDEN' }, 403);
+    }
+  }
   if (intent === 'POS_RETURN' && cashier && !isValidObjectId(invoiceId)) {
     return json({ error: 'Select a POS invoice before scanning the return.' }, 422);
   }
   if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId)) {
     returnInvoice = await PosInvoice.findOne({
       _id: invoiceId,
-      ...cashierOwnershipFilter(session),
+      ...cashierHistoryOwnershipFilter(session),
       ...(cashier ? { businessId: scope.businessId, locationId: scope.locationId } : {}),
     }).select('businessId items').lean();
     const inv = returnInvoice;

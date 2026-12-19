@@ -15912,10 +15912,6 @@ function PosTillSession() {
     const query = String(raw || '').trim().toUpperCase();
     if (!query) return;
 
-    /* An exchange line has to be traceable to the sale it is coming back
-       from, so the invoice number is collected before anything is scanned. */
-
-
     if (!business || !location) {
       setMsg('Choose the business and location before scanning.');
       beep('err');
@@ -15959,15 +15955,18 @@ function PosTillSession() {
       return;
     }
 
-    /* Exchange (first return): the piece decides the invoice, not the other way
-       round. Its past sales are listed and the operator picks one; the actual
-       return scan runs from that choice in takeExchangePick(). */
+    // For the first return, find the original sale by item or invoice number.
     if (isReturnLeg) {
       setExchangeBusy(true);
       try {
         const qs = new URLSearchParams({ code: query, business, location: location || '' });
         const r = await fetch('/api/sell-pos/recent?' + qs, { cache: 'no-store' });
-        const d = await r.json();
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          setMsg(d.error || 'Could not look up past sales.');
+          beep('err');
+          return;
+        }
         const rows = d.rows || [];
         if (!rows.length) {
           setMsg(`No past sale found for "${query}".`);
@@ -15977,7 +15976,7 @@ function PosTillSession() {
         setExchangePick({ code: query, rows });
         setCode('');
       } catch {
-        setMsg('Could not look up past sales for that item.');
+        setMsg('Could not look up past sales.');
         beep('err');
       } finally {
         setExchangeBusy(false);
@@ -16941,7 +16940,7 @@ function PosTillSession() {
           nothing. The Calculator above is the only one of the five that was
           ever wired, and it stays. */}</div>
       <div className={'grid grid-cols-1 gap-2 px-4 ' + ((canReadSalesPerson && canReadCustomer) ? 'md:grid-cols-[1fr_1fr_0.85fr_0.7fr]' : (canReadSalesPerson || canReadCustomer) ? 'md:grid-cols-[1fr_1fr_0.7fr]' : 'md:grid-cols-[1fr_0.7fr]')}><input className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" type="date" value={saleDate} disabled={dateLocked} title={dateLocked ? 'Cashier cannot change the invoice date' : undefined} onChange={(e) => { if (!dateLocked) setSaleDate(e.target.value); }} />{canReadSalesPerson && <MultiSelect mode="single" options={salesPeople} value={salesPerson} placeholder="Sales Person" onChange={pickHeaderSalesPerson} />}{canReadCustomer && <div className="flex items-center gap-2"><div className="min-w-0 flex-1"><MultiSelect mode="single" options={customerOptions} value={customer} placeholder="Walk-in Customer / phone number" filterLocally={false} onSearch={setCustomerSearch} onChange={selectCustomer} /></div></div>}<input className="f-input" value={cashier} readOnly /></div>
-      <div className="mt-2 grid grid-cols-1 items-center gap-2 px-4 md:grid-cols-[1fr_1.5fr_1fr_auto]"><select className="f-input" value={payMode} onChange={(e) => setPayMode(e.target.value)}>{PAYMENT_MODES.map((mode) => <option key={mode}>{mode}</option>)}</select><div className="relative"><input ref={scanRef} data-scan-target="" className="f-input" placeholder="Scan barcode, or type a product name / SKU" value={code} /* typed in CAPITALS (user, 26-10-2026) - the screen only showed capitals, the value stayed as typed */ onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (['Enter', 'F9', 'Tab'].includes(e.key)) { /* ONE SCAN = ONE ADD (user, 18-12-2026): the window scanner hook (useScanner) already added a fast scanner scan and called preventDefault - do not add it a second time here */ const handledByScanner = Boolean(e.nativeEvent?.defaultPrevented); e.preventDefault(); if (!handledByScanner) scan(); } }} />{scanBusy && <span className="absolute right-2 top-2 text-[11px] text-inkmuted">checking...</span>}{itemSuggestions.length > 0 && <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-auto rounded border border-line bg-white shadow-lg">{itemSuggestions.map((item) => <button type="button" key={item._id} className="flex w-full items-center gap-2 border-b border-line px-3 py-2 text-left text-[12px] hover:bg-[#f4f7fb]" onClick={() => addBarcodeItem(item)}><ProductImage src={item.productImageUrl} alt={item.itemId || item.itemCode} size={44} /><span className="min-w-0 flex-1"><b className="block truncate">{item.itemId || item.description || item.itemCode}</b><span className="text-inkmuted">{item.barcodeNo} · RSP {money(item.rsp)}{item.availableQty ? ' · ' + item.availableQty + ' ' + (item.uom || '') + ' avail' : ''}</span></span></button>)}</div>}</div><select className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" value={counter} disabled={counterLocked} title={counterLocked ? 'Your assigned cash counter' : undefined} onChange={(e) => setCounter(e.target.value)}><option value="">Select Cash Counter</option>{counterChoices.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><div className="flex items-center gap-3 whitespace-nowrap"><button type="button" className="btn bg-danger px-2 py-1 text-white disabled:opacity-50" title={!canPosReturn ? 'Requires POS Return permission' : (editId ? 'Return or exchange items from this invoice' : 'Process a customer return against a previous bill')} disabled={permsReady && !canPosReturn} onClick={() => { if (!canPosReturn) { setMsg('You do not have permission to process POS returns.'); beep('err'); return; } if (editId) { setReturnModalExchangeHint(false); setShowReturnModal(true); return; } const activeCode = activeRow !== null ? (items[activeRow]?.barcodeNo || '') : ''; const qs = new URLSearchParams({ business: business || '', location: location || '', finYear: finYear || '' }); if (customer && customer !== 'walkin') qs.set('customer', customer); if (activeCode) qs.set('barcode', activeCode); const w = window.open(`/admin/transaction/sell/pos-return/add?${qs}`, '_blank'); if (w) { try { w.opener = null; } catch { /* cross-origin */ } } }}><Icon name="undo" size={13} /> Return / Refund</button><label className={'flex items-center gap-1 ' + (permsReady && !canPosReturn ? 'cursor-not-allowed opacity-50' : 'cursor-pointer')} title={!canPosReturn ? 'Requires POS Return permission' : (editId ? 'Return an item from this invoice and start a new exchange sale' : 'Take goods back against a previous bill')}><input type="checkbox" disabled={permsReady && !canPosReturn} checked={isExchange} onChange={(e) => { if (!canPosReturn) { setMsg('You do not have permission to process POS returns / exchanges.'); beep('err'); return; } if (editId) { setReturnModalExchangeHint(true); setShowReturnModal(true); return; } setIsExchange(e.target.checked); setExchangeScanMode('return'); setExchangePick(null); if (!e.target.checked && !items.some((r) => r.isReturn)) { setExchangeInvoiceId(''); setExchangeParentNo(''); setExchangeReturnId(''); setExchangeReturnNo(''); } }} /> Exchange</label></div></div>
+      <div className="mt-2 grid grid-cols-1 items-center gap-2 px-4 md:grid-cols-[1fr_1.5fr_1fr_auto]"><select className="f-input" value={payMode} onChange={(e) => setPayMode(e.target.value)}>{PAYMENT_MODES.map((mode) => <option key={mode}>{mode}</option>)}</select><div className="relative"><input ref={scanRef} data-scan-target="" className="f-input" placeholder={isExchange && exchangeScanMode === "return" && !exchangeInvoiceId ? "Scan barcode or enter original bill number" : "Scan barcode, or type a product name / SKU"} value={code} /* typed in CAPITALS (user, 26-10-2026) - the screen only showed capitals, the value stayed as typed */ onChange={(e) => setCode(e.target.value.toUpperCase())} onKeyDown={(e) => { if (['Enter', 'F9', 'Tab'].includes(e.key)) { /* ONE SCAN = ONE ADD (user, 18-12-2026): the window scanner hook (useScanner) already added a fast scanner scan and called preventDefault - do not add it a second time here */ const handledByScanner = Boolean(e.nativeEvent?.defaultPrevented); e.preventDefault(); if (!handledByScanner) scan(); } }} />{scanBusy && <span className="absolute right-2 top-2 text-[11px] text-inkmuted">checking...</span>}{itemSuggestions.length > 0 && <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-auto rounded border border-line bg-white shadow-lg">{itemSuggestions.map((item) => <button type="button" key={item._id} className="flex w-full items-center gap-2 border-b border-line px-3 py-2 text-left text-[12px] hover:bg-[#f4f7fb]" onClick={() => addBarcodeItem(item)}><ProductImage src={item.productImageUrl} alt={item.itemId || item.itemCode} size={44} /><span className="min-w-0 flex-1"><b className="block truncate">{item.itemId || item.description || item.itemCode}</b><span className="text-inkmuted">{item.barcodeNo} · RSP {money(item.rsp)}{item.availableQty ? ' · ' + item.availableQty + ' ' + (item.uom || '') + ' avail' : ''}</span></span></button>)}</div>}</div><select className="f-input disabled:cursor-not-allowed disabled:bg-[#f3f4f6]" value={counter} disabled={counterLocked} title={counterLocked ? 'Your assigned cash counter' : undefined} onChange={(e) => setCounter(e.target.value)}><option value="">Select Cash Counter</option>{counterChoices.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><div className="flex items-center gap-3 whitespace-nowrap"><button type="button" className="btn bg-danger px-2 py-1 text-white disabled:opacity-50" title={!canPosReturn ? 'Requires POS Return permission' : (editId ? 'Return or exchange items from this invoice' : 'Process a customer return against a previous bill')} disabled={permsReady && !canPosReturn} onClick={() => { if (!canPosReturn) { setMsg('You do not have permission to process POS returns.'); beep('err'); return; } if (editId) { setReturnModalExchangeHint(false); setShowReturnModal(true); return; } const activeCode = activeRow !== null ? (items[activeRow]?.barcodeNo || '') : ''; const qs = new URLSearchParams({ business: business || '', location: location || '', finYear: finYear || '' }); if (customer && customer !== 'walkin') qs.set('customer', customer); if (activeCode) qs.set('barcode', activeCode); const w = window.open(`/admin/transaction/sell/pos-return/add?${qs}`, '_blank'); if (w) { try { w.opener = null; } catch { /* cross-origin */ } } }}><Icon name="undo" size={13} /> Return / Refund</button><label className={'flex items-center gap-1 ' + (permsReady && !canPosReturn ? 'cursor-not-allowed opacity-50' : 'cursor-pointer')} title={!canPosReturn ? 'Requires POS Return permission' : (editId ? 'Return an item from this invoice and start a new exchange sale' : 'Take goods back against a previous bill')}><input type="checkbox" disabled={permsReady && !canPosReturn} checked={isExchange} onChange={(e) => { if (!canPosReturn) { setMsg('You do not have permission to process POS returns / exchanges.'); beep('err'); return; } if (editId) { setReturnModalExchangeHint(true); setShowReturnModal(true); return; } setIsExchange(e.target.checked); setExchangeScanMode('return'); setExchangePick(null); if (!e.target.checked && !items.some((r) => r.isReturn)) { setExchangeInvoiceId(''); setExchangeParentNo(''); setExchangeReturnId(''); setExchangeReturnNo(''); } }} /> Exchange</label></div></div>
       </div>{selectedProduct && <div className="flex shrink-0 flex-col items-center justify-center gap-1 border-l border-line px-4 py-2"><ProductImage src={selectedProduct.image} alt={selectedProduct.name} size={170} width={300} onOpen={() => setPreviewImage({ src: selectedProduct.image, alt: selectedProduct.name })} /><span className="max-w-[300px] truncate text-[12px] font-semibold">{selectedProduct.barcode || selectedProduct.code}</span></div>}</div>
       {/* The customer summary strip that used to sit here - name, contact id,
           phone, Bills / Spent / Last, and an expandable purchase history - has
@@ -17280,7 +17279,7 @@ function PosTillSession() {
         <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 p-4 pt-20" onClick={() => setExchangePick(null)}>
           <div className="w-full max-w-3xl rounded-lg bg-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <h2 className="text-[15px] font-semibold">Recent sales of {exchangePick.code}</h2>
+              <h2 className="text-[15px] font-semibold">Past sales for {exchangePick.code}</h2>
               <button type="button" aria-label="Close" className="flex h-7 w-7 items-center justify-center rounded-full bg-danger text-white" onClick={() => setExchangePick(null)}><Icon name="x" size={14} /></button>
             </div>
             <div className="max-h-[60vh] overflow-y-auto p-4">
@@ -17290,7 +17289,7 @@ function PosTillSession() {
                   {exchangePick.rows.map((row) => {
                     const returnedFull = Number(row.availableQty ?? 1) <= 0.0005;
                     return (
-                    <tr key={row._id} className={returnedFull ? 'opacity-60' : undefined}>
+                    <tr key={row._id + ':' + row.barcodeNo} className={returnedFull ? 'opacity-60' : undefined}>
                       <td>
                         <button type="button" className="btn btn-primary px-2 py-1 disabled:opacity-50" disabled={exchangeBusy || returnedFull} onClick={() => takeExchangePick(row)}>
                           {returnedFull ? 'Returned' : exchangeBusy ? 'Working...' : 'Select'}
