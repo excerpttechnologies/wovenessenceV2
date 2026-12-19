@@ -2887,7 +2887,9 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
     setPage(1);
   }, [slugPath, search, business, location, finYear]);
  
-  const visible = columns.filter((c) => !hidden.includes(c.t));
+  const listColumns = columns.filter((c) => !c.hideInList);
+  const visible = listColumns.filter((c) => !hidden.includes(c.t));
+  const exportColumns = columns.filter((c) => !hidden.includes(c.t));
 
   /* A human name for a row, for the delete confirmation. The first column
      is what the table leads with, so it is what the operator recognises.
@@ -3066,7 +3068,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
      seven cannot be resolved from the labels page one happened to bring. */
   const exportRowsFrom = (rows, labels) =>
     rows.map((r) =>
-      visible.map((c) => {
+      exportColumns.map((c) => {
         const v = c.value ? c.value(r) : r[c.k];
         if (c.f === "pill") return String(v || "");
         if (c.f === "dash") return v ? String(v) : "";
@@ -3075,13 +3077,13 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
         return fmt(c.f, v, labels);
       }),
     );
-  const exportHeaders = () => visible.map((c) => c.t);
+  const exportHeaders = () => exportColumns.map((c) => c.t);
 
   /* Which columns Excel may keep as real numbers, so a sheet of amounts can
      still be summed. Only `amount` qualifies: everything else this app writes
      - a date, an invoice number with its leading zeros, a phone number - is
      corrupted by Excel's guessing. See toXlsHtml in lib/format.js. */
-  const exportNumericCols = () => visible
+  const exportNumericCols = () => exportColumns
     .map((c, idx) => (c.f === "amount" || c.f === "wholeAmount" ? idx : -1))
     .filter((idx) => idx >= 0);
   const fileBase = String(slugPath).replace(/\//g, "-");
@@ -3488,7 +3490,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
  
         <div className="card-body">
           <Toolbar
-            columns={columns}
+            columns={listColumns}
             hidden={hidden}
             onToggleColumn={(t) =>
               setHidden((h) =>

@@ -17,7 +17,8 @@ const CONFIG = {
   serialNumber: true,  // Enable serial numbers
   columns: [
     { k: "itemCode", t: "Item Code" },
-    { k: "itemType", t: "Item Type" },
+    // Keep Item Type in the record preview and exports.
+    { k: "itemType", t: "Item Type", hideInList: true },
     { k: "hsnId", t: "HSN Code", f: "ref" },
     { k: "uomId", t: "UOM", f: "ref" },
     // { k: "prefix", t: "Prefix" },
