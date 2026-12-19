@@ -78,7 +78,7 @@ export const POST = handler(async (req) => {
     const denied = await screenDenialAnyAction({
       session,
       screens: allowedScreens,
-      actions: [PERM.READ, PERM.CREATE, PERM.UPDATE],
+      actions: cashier && intent === 'SELL' ? [PERM.READ, PERM.CREATE] : [PERM.READ, PERM.CREATE, PERM.UPDATE],
       businessId: scope.businessId || business,
       label: intent === 'POS_RETURN' ? 'POS Return' : 'POS',
     });

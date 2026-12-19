@@ -102,8 +102,8 @@ test('cashierPosDocument preserves creator IDs while keeping supplier/cost field
   assert.equal(shaped.supplierName, undefined);
   assert.equal(shaped.purRate, undefined);
 
-  // Existing Cashier POS edit/delete mutation lock remains intact
-  assert.equal(roleScreenDenial(ROLES.CASHIER, POS_BILLS_SCREEN, 'update')?.code, 'CASHIER_POS_READ_ONLY');
+  // Cashier updates defer to the saved permission matrix and invoice guards.
+  assert.equal(roleScreenDenial(ROLES.CASHIER, POS_BILLS_SCREEN, 'update'), null);
   assert.equal(roleScreenDenial(ROLES.CASHIER, POS_BILLS_SCREEN, 'delete')?.code, 'CASHIER_POS_READ_ONLY');
 });
 

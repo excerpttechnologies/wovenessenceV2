@@ -589,6 +589,7 @@ import { withTransaction, returnSoldUnits, loadUnits, sellUnits, BARCODE_STATUS,
 import { roleScreenDenial } from '@/lib/roles';
 import { roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
+import { CASHIER_PRICE_EDIT_ERROR, matchCashierInvoiceLines, restoreSavedPriceFields } from '@/lib/posInvoiceEdit';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 const FIELDS = [];
@@ -704,8 +705,7 @@ export async function GET(req, { params }) {
 export async function PUT(req, { params }) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
-  const restriction = roleScreenDenial(session.role, POS.screen, PERM.UPDATE);
-  if (restriction) return json({ error: restriction.message, code: restriction.code }, 403);
+  const cashier = isCashierRole(session.role);
 
   const { id } = await params;
   if (!isValidObjectId(id)) return json({ error: 'Invalid POS invoice ID.' }, 400);
@@ -728,6 +728,17 @@ export async function PUT(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  const submittedItems = body.data?.items;
+  const cashierLines = cashier && submittedItems !== undefined
+    ? matchCashierInvoiceLines(submittedItems, target.items || [])
+    : null;
+  if (cashier && submittedItems !== undefined && !cashierLines) {
+    return json({ error: CASHIER_PRICE_EDIT_ERROR, code: 'CASHIER_PRICE_EDIT_FORBIDDEN' }, 403);
+  }
+  if (cashierLines && !cashierLines.length) {
+    return json({ error: 'Keep at least one item on the invoice.', code: 'ITEMS_REQUIRED' }, 422);
+  }
+
   /* EDIT GUARD 1 - a bill with POS returns is finalized history: returned
      units must stay returned and the return ledger must not be rewritten.
      Those bills are corrected through the return/exchange flow instead. */
@@ -749,7 +760,8 @@ export async function PUT(req, { params }) {
   const { errors, doc, ok } = validate(FIELDS, body.data || {});
   if (!ok) return json({ errors }, 422);
 
-  if (Array.isArray(body.data?.items)) {
+  let reconcileStock;
+  if (Array.isArray(submittedItems)) {
     /* EDIT GUARD 3 - stock reconciliation. Items can now be added, removed, or
        have quantities changed. We compute the DELTA per barcode and apply:
        - Reductions/removals: returnSoldUnits (credit back to stock)
@@ -760,7 +772,8 @@ export async function PUT(req, { params }) {
        the stored value is from the ORIGINAL sale, so a price or discount
        edit would otherwise leave stale line totals and a wrong bill total.
        Same formula normaliseLines() applies on create. */
-    doc.items = body.data.items.map((l) => {
+    const lines = cashierLines || submittedItems.map(input => ({ input }));
+    doc.items = lines.map(({ input: l, original }) => {
       const rate = Number(l.rsp ?? l.rate ?? l.price ?? 0) || 0;
       const qty = Number(l.qty) || 0;
       const gross = rate * qty;
@@ -774,13 +787,14 @@ export async function PUT(req, { params }) {
          as normaliseLines on create and the till's rows map. */
       const discountLine = hasAmt ? amt : round2((gross * discountPct) / 100);
       const netAmount = Math.round((gross - discountLine) * 100) / 100;
-      return {
+      const edited = {
         ...l,
         rate: rate || l.rate,
         discountPct: hasAmt && gross > 0 ? (amt / gross) * 100 : discountPct,
         discountAmt: hasAmt ? amt : '',
         netAmount,
       };
+      return original ? restoreSavedPriceFields(edited, original) : edited;
     });
     /* Recompute the money figures exactly as POST does - a price or discount
        edit that left totalAmount/roundOff/sellDue stale would corrupt the
@@ -813,10 +827,8 @@ export async function PUT(req, { params }) {
     doc.totalAmount = roundRupee(rawNetTotal);
     doc.roundOff = round2(doc.totalAmount - rawNetTotal);
 
-    /* Stock reconciliation: compute deltas and apply inside transaction.
-       This runs BEFORE the invoice update so we can roll back on failure. */
-    try {
-      await withTransaction(async (dbSession) => {
+    /* Compute and apply the existing stock deltas inside a transaction. */
+    reconcileStock = async (dbSession) => {
         const oldItems = (target.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
         const newItems = (doc.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
 
@@ -852,6 +864,10 @@ export async function PUT(req, { params }) {
         if (deltas.size === 0) {
           /* No stock changes - skip reconciliation */
           return;
+        }
+        if (cashier && !dbSession) {
+          throw new InventoryError('INVOICE_UPDATE_REQUIRES_TRANSACTION',
+            'Stock changes are temporarily unavailable. Invoice was not updated.', { status: 503 });
         }
 
         /* Load all units for affected barcodes */
@@ -950,13 +966,17 @@ export async function PUT(req, { params }) {
             qtyByUnit: sellQtyByUnit,
           });
         }
-      });
-    } catch (err) {
-      console.error('POS invoice edit stock reconciliation failed:', err);
-      return json({
-        error: err.message || 'Stock reconciliation failed. Invoice was not updated.',
-        code: err.code || 'STOCK_RECONCILIATION_FAILED',
-      }, 500);
+    };
+    if (!cashier) {
+      try {
+        await withTransaction(reconcileStock);
+      } catch (err) {
+        console.error('POS invoice edit stock reconciliation failed:', err);
+        return json({
+          error: err.message || 'Stock reconciliation failed. Invoice was not updated.',
+          code: err.code || 'STOCK_RECONCILIATION_FAILED',
+        }, 500);
+      }
     }
   }
   if (Array.isArray(body.data?.payments)) {
@@ -1027,6 +1047,26 @@ export async function PUT(req, { params }) {
   if (!target.amendedAt) {
     doc.originalDate = target.date || null;
     doc.originalTotalAmount = Number(target.totalAmount || 0);
+  }
+
+  if (cashier) {
+    // Match the version validated above, so an overlapping edit cannot be
+    // overwritten with stale prices. Stock and the invoice save commit together.
+    const version = { _id: id, updatedAt: Object.hasOwn(target, 'updatedAt') ? target.updatedAt : { $exists: false } };
+    try {
+      const updated = await withTransaction(async (dbSession) => {
+        const options = { new: true, runValidators: true, ...(dbSession ? { session: dbSession } : {}) };
+        if (!dbSession && reconcileStock) await reconcileStock(null);
+        const result = await PosInvoice.findOneAndUpdate(version, doc, options);
+        if (result && dbSession && reconcileStock) await reconcileStock(dbSession);
+        return result;
+      });
+      if (!updated) return json({ error: 'This invoice was updated. Reload it before saving.', code: 'INVOICE_CHANGED' }, 409);
+    } catch (err) {
+      console.error('POS cashier invoice edit failed:', err);
+      return json({ error: err.message || 'Invoice was not updated.', code: err.code || 'INVOICE_UPDATE_FAILED' }, err.status || 500);
+    }
+    return json({ ok: true, id });
   }
 
   const updated = await PosInvoice.findByIdAndUpdate(id, doc, { new: true, runValidators: true });

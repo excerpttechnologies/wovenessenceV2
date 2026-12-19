@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cashierApiAllowed } from '@/lib/cashierApi';
-import { POS_BILLS_SCREEN, isCashierRole, roleScreenDenial } from '@/lib/roles';
+import { POS_BILLS_SCREEN, isCashierRole } from '@/lib/roles';
 
 /* Gates /admin/* behind a valid session cookie and bounces signed-in users
    away from /login. Verifies the same HMAC that lib/auth.js signs, using Web
@@ -65,16 +65,6 @@ export async function middleware(req) {
       url.pathname = '/login';
       url.search = '?next=' + encodeURIComponent(pathname + search);
       return NextResponse.redirect(url);
-    }
-    if ((pathname === '/admin/pos/add' || pathname === '/admin/pos/add/') && req.nextUrl.searchParams.get('invoice')) {
-      // Set the status before Next.js can start streaming the edit page.
-      const restriction = roleScreenDenial(session.role, POS_BILLS_SCREEN, 'update');
-      if (restriction) {
-        return new NextResponse(restriction.message, {
-          status: 403,
-          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'private, no-store' },
-        });
-      }
     }
     if (isCashier && (pathname === '/admin' || pathname === '/admin/')) {
       const url = req.nextUrl.clone();

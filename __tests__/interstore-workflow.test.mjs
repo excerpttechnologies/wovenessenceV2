@@ -129,7 +129,7 @@ test('inward grant is destination-scoped and survives an existing Cashier matrix
     const effective = await effectivePermissions(args);
     const allowed = index < 3;
     assert.equal(Boolean(effective.navbar[screen]), allowed, destination.name);
-    assert.deepEqual(effective.screens[SCREENS.POS], ['read', 'create']);
+    assert.deepEqual(effective.screens[SCREENS.POS], ['read', 'create', 'update']);
     assert.deepEqual(effective.masterStock.fields, ['masterStock.columns.rsp']);
     const nav = filterNavItems(NAV, {
       user: session,
@@ -245,6 +245,7 @@ test('cashier API boundary limits reports, exports and challan methods', () => {
   assert.ok(cashierApiAllowed(path + '/accept', 'POST'));
   assert.ok(cashierApiAllowed(path + '/reject', 'POST'));
   assert.ok(cashierApiAllowed('/api/sell-pos-return/lookup', 'GET'));
+  assert.ok(cashierApiAllowed('/api/sell-pos/' + id(99), 'PUT'));
   assert.ok(cashierOptionAllowed('companylocations'));
   assert.equal(cashierOptionAllowed('supplier-code'), false);
   assert.equal(cashierOptionAllowed('grc-number'), false);
@@ -253,6 +254,7 @@ test('cashier API boundary limits reports, exports and challan methods', () => {
     ['/api/is-purchases', 'GET'], ['/api/ai-assistant/chat', 'POST'],
     ['/api/reports/master-stock-report/supplier-details', 'GET'], ['/api/export/rows', 'POST'],
     ['/api/sell-pos/' + id(99), 'DELETE'],
+    ['/api/sell-pos/' + id(99), 'PATCH'], ['/api/sell-pos-return/' + id(99), 'PUT'],
   ]) assert.equal(cashierApiAllowed(route, method), false, route);
 });
 
