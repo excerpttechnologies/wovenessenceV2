@@ -2627,7 +2627,7 @@ function ActionMenu({ items, open, onToggle, onGo, onAction, emptyReason = '' })
    filters, page and search are kept. */
 export default function ListView({ cfg, slug, reloadKey = 0 }) {
   const router = useRouter();
-  const { business, location, finYear, businessReady, locationReady, can } = useScope();
+  const { business, location, finYear, businessReady, locationReady, permsReady, can } = useScope();
 
   /* Which screen this list IS, for permission purposes. basePath + slugPath
      is already the sidebar href the permission matrix is keyed by
@@ -2643,6 +2643,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
   const mayUpdate = can(screenKey, 'update');
   const mayDelete = can(screenKey, 'delete');
   const mayDownload = can(screenKey, 'download');
+  const mayPrint = !cfg.printAction || (permsReady && can(screenKey, 'read'));
   const [state, setState] = useState({
     rows: [],
     labels: {},
@@ -3751,22 +3752,18 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
                                   </button>
                                 );
                               if (a === "print")
-                                return (
+                                return mayPrint && (
                                   <button
                                     key={a}
-                                    className="act-btn act-blue"
-                                    title="Print"
-                                    /* window.print() here prints the LIST,
-                                       which globals.css blanks at print time
-                                       (only .print-doc is visible). A screen
-                                       that has a real print page names it in
-                                       cfg.printHref; the old behaviour stays
-                                       for any list that does not. */
+                                    type="button"
+                                    className={`act-btn ${cfg.printAction?.color || "act-blue"}`}
+                                    title={cfg.printAction?.title || "Print"}
+                                    aria-label={cfg.printAction?.title || "Print"}
                                     onClick={() => (cfg.printHref
                                       ? router.push(cfg.printHref(row))
                                       : window.print())}
                                   >
-                                    <Icon name="file" size={12} />
+                                    <Icon name={cfg.printAction?.icon || "file"} size={12} />
                                   </button>
                                 );
                               return (

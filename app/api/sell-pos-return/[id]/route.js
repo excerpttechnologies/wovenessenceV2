@@ -100,8 +100,12 @@
 // }
 import { cashierPosDocument } from '@/lib/cashierData';
 import { isCashierRole } from '@/lib/roles';
+import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosReturn from '@/models/PosReturn';
+import Business from '@/models/Business';
+import CompanyLocation from '@/models/CompanyLocation';
+import { Customer } from '@/lib/contacts';
 import { requireSession } from '@/lib/session';
 import { validate } from '@/lib/validate';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
@@ -121,6 +125,7 @@ export async function GET(req, { params }) {
   if (!session) return json({ error: 'Unauthorized' }, 401);
 
   const { id } = await params;
+  if (!isValidObjectId(id)) return json({ error: 'Invalid POS return ID.' }, 400);
   await dbConnect();
 
   const doc = await PosReturn.findById(id).lean();
@@ -139,7 +144,37 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  return json({ doc: { ...(isCashierRole(session.role) ? cashierPosDocument(doc) : doc), _id: String(doc._id) } });
+  const result = { ...(isCashierRole(session.role) ? cashierPosDocument(doc) : doc), _id: String(doc._id) };
+  if (new URL(req.url).searchParams.get('print') !== '1') return json({ doc: result });
+
+  // The return's own branch supplies the letterhead, including for returns
+  // without a parent invoice or when the cashier cannot read the parent sale.
+  const letterhead = 'name businessPrintName addressLine1 addressLine2 city state zipCode gstin';
+  const [business, location, customer] = await Promise.all([
+    doc.businessId ? Business.findById(doc.businessId).select(letterhead).lean() : null,
+    doc.locationId ? CompanyLocation.findById(doc.locationId).select(`${letterhead} landmark`).lean() : null,
+    doc.customerId ? Customer.findOne({ _id: doc.customerId, contactKind: 'Customer' })
+      .select('contactId businessName firstName middleName lastName').lean() : null,
+  ]);
+  return Response.json({
+    doc: result,
+    print: {
+      businessName: business?.businessPrintName || business?.name || location?.businessPrintName || '',
+      locationName: location?.name || location?.businessPrintName || '',
+      address: [
+        location?.addressLine1 || business?.addressLine1,
+        location?.addressLine2 || business?.addressLine2,
+        location?.landmark,
+        location?.city || business?.city,
+        location?.state || business?.state,
+        location?.zipCode || business?.zipCode,
+      ].filter(Boolean).join(', '),
+      gstin: location?.gstin || business?.gstin || '',
+      customerCode: doc.customerCode || customer?.contactId || '',
+      customerName: doc.customerName || customer?.businessName
+        || [customer?.firstName, customer?.middleName, customer?.lastName].filter(Boolean).join(' '),
+    },
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function PUT(req, { params }) {

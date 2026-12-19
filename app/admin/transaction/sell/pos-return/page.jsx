@@ -17,7 +17,9 @@ const CONFIG = {
   actionPosition: "right",
   nowrapHead: true,
   actionVariant: "icons",
-  actionIcons: ["view", "edit"],
+  actionIcons: ["view", "edit", "print"],
+  printAction: { title: "Print Return Invoice", icon: "printer", color: "act-green" },
+  printHref: (row) => "/admin/transaction/sell/pos-return/print/" + row._id,
   filters: [
     { k: "invoiceNo", label: "Invoice No", type: "text" },
     { k: "startDate", label: "From Date", type: "date" },
