@@ -828,6 +828,11 @@ export const NAV = [
         icon: LuScanBarcode,
         href: '/admin/staff-management/barcode-scan-user',
       },
+      {
+        label: 'Ecom Register',
+        icon: LuUserRound,
+        href: '/admin/staff-management/ecom-register',
+      },
     ],
   },
   
