@@ -100,6 +100,7 @@ const StoreDeliveryChallanSchema = new mongoose.Schema(
     sourcePurchaseInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'purchaseInvoice', default: null, index: true },
     sourceSalesInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesInvoice', default: null, index: true },
     sourceDeliveryChallanId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeDeliveryChallan', default: null },
+    unacceptedReturnInvoiceIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     returnReason: { type: String, default: '' },
     returnStockMoved: { type: Boolean, default: false },
     returnStockMovedAt: { type: Date, default: null },

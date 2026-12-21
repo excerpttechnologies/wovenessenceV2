@@ -37,7 +37,7 @@ export async function GET(req) {
     if (invoiceImport) {
       if (!scope.businessId || !scope.locationId) return json({ error: 'Select a source business and location.' }, 422);
       const filter = { businessId: scope.businessId, locationId: scope.locationId, module: MODULE,
-        dcType: { $ne: 'return' },
+        dcType: { $ne: 'return' }, receivingStatus: { $ne: RECEIVING_STATUS.REJECTED },
         status: { $nin: [DC_STATUS.INVOICED, DC_STATUS.CANCELLED] },
         $or: [{ postingStage: 'invoice' }, { receivedAt: { $ne: null } }] };
       if (query.get('finYear')) filter.finYear = query.get('finYear');

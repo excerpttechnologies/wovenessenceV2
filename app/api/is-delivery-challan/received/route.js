@@ -219,6 +219,7 @@ export async function GET(req) {
       salesInvoiceNo: linkedInvoices.map((i) => i.invoiceNo).filter(Boolean).join(', '),
       hasSalesInvoice,
       canAct,
+      warehouseReturnReceipt: Boolean(dc.unacceptedReturnInvoiceIds?.length),
       waitingMessage: (!isReturn && !hasSalesInvoice && dc.status !== 'cancelled')
         ? 'Waiting for the sending business to generate the Sales Invoice.'
         : '',

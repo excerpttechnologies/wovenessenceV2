@@ -5,6 +5,7 @@ import { requireUser } from '@/lib/rbac';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { handler } from '@/lib/apiError';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
+import { blockedInterStoreStock } from '@/lib/interStoreStockAvailability';
 import StockMovement from '@/models/StockMovement';
 import CompanyLocation from '@/models/CompanyLocation';
 import Item from '@/models/Item';
@@ -68,7 +69,7 @@ export const GET = handler(async (req) => {
       ...(isCurrentStock ? { status: BARCODE_STATUS.IN_STOCK } : {}),
       ...(isCurrentStock && locVal ? { currentLocationId: locVal } : {}),
     })
-      .select('_id itemId itemCode itemName groupId qty qtyNum goodsType finalNet purRate retailPrice wspPrice wsp currentLocationId status createdAt barcodeNo barcodeGenerated printDescription customFields.ecomId customFields.consignment customFields.attribute')
+      .select('_id itemId itemCode itemName groupId qty qtyNum goodsType finalNet purRate retailPrice wspPrice wsp currentLocationId status createdAt barcodeNo barcodeGenerated printDescription customFields.ecomId customFields.consignment customFields.attribute storeInvoiceId storeChallanId storeReceiptState')
       .lean(),
     isCurrentStock ? Promise.resolve([]) : StockMovement.aggregate([
       {
@@ -83,7 +84,11 @@ export const GET = handler(async (req) => {
         $group: {
           _id: '$barcodeId',
           status: { $first: '$statusAfter' },
-          locationId: { $first: { $ifNull: ['$toLocationId', '$fromLocationId'] } },
+          locationId: { $first: { $cond: [
+            { $and: [{ $eq: ['$type', 'TRANSFER_OUT'] }, { $eq: ['$refModel', 'storeSalesInvoice'] }] },
+            '$fromLocationId',
+            { $ifNull: ['$toLocationId', '$fromLocationId'] },
+          ] } },
         },
       },
     ]),
@@ -96,12 +101,15 @@ export const GET = handler(async (req) => {
     { status: movement.status, locationId: movement.locationId ? String(movement.locationId) : '' },
   ]));
 
-  const historicalCandidates = isCurrentStock ? allLabels : allLabels.filter((label) => {
+  const blocked = await blockedInterStoreStock(allLabels);
+  const historicalCandidates = allLabels.filter((label) => {
+    if (blocked.has(String(label._id))) return false;
+    if (isCurrentStock) return true;
     if (label.createdAt && new Date(label.createdAt) > end) return false;
     const movement = movementByBarcode.get(String(label._id));
     return movement
       ? movement.status === BARCODE_STATUS.IN_STOCK
-      : label.status === BARCODE_STATUS.IN_STOCK;
+      : !label.storeReceiptState && label.status === BARCODE_STATUS.IN_STOCK;
   });
 
   const locationNames = new Map(locations.map((location) => [

@@ -42,7 +42,7 @@ export async function POST(req, { params }) {
 
   try {
     const result = await withTransaction((dbSession) => {
-      if (!dbSession && isCashierRole(session.role)) {
+      if (!dbSession) {
         throw new InterStoreWorkflowError('Stock receiving is temporarily unavailable.', 503, 'TRANSACTION_REQUIRED');
       }
       return rejectInterStoreChallan({

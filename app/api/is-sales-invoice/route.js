@@ -16,6 +16,7 @@ import { storeDisplayLines, storeInvoiceForDisplay } from '@/lib/storeDocumentVi
 import { resolveLineGst } from '@/lib/storeGst';
 import { withTransaction } from '@/lib/inventory';
 import { postStoreInvoiceLine } from '@/lib/storeStock';
+import { createPurchaseInvoiceFromInvoice } from '@/lib/interStoreWorkflow';
 import { postStoreSharingJournal, priceStoreStock, sharedStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
 import { businessOfLocation } from '@/lib/storeLocations';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
@@ -300,6 +301,7 @@ export async function POST(req) {
     if (lines.length !== data.lines.length) return json({ error: 'Some selected DC lines are no longer eligible.' }, 409);
     invoice._id = new Types.ObjectId();
     invoice.postingKey = data.postingKey;
+    invoice.stockReceiptDeferred = true;
     if (!destination?.businessId) return json({ error: 'Destination business is unavailable.' }, 422);
     invoice.toBusinessId = destination.businessId;
     try {
@@ -319,7 +321,7 @@ export async function POST(req) {
         for (const claim of claims) {
           const challan = challans.find(c => String(c._id) === claim.challanId);
           const updated = await StoreDeliveryChallan.findOneAndUpdate({
-            _id: claim.challanId, stockPointId: challan.stockPointId, toStockPointId: challan.toStockPointId, postingStage: 'invoice', status: { $in: [DC_STATUS.PENDING, DC_STATUS.PARTIAL] },
+            _id: claim.challanId, stockPointId: challan.stockPointId, toStockPointId: challan.toStockPointId, postingStage: 'invoice', status: { $in: [DC_STATUS.PENDING, DC_STATUS.PARTIAL] }, receivingStatus: { $ne: 'rejected' },
             items: { $elemMatch: { lineId: claim.lineId, billedQty: claim.before, qty: claim.originalQty } },
           }, { $inc: { 'items.$.billedQty': claim.qty }, $set: { salesInvoiceId: invoice._id } },
           { new: true, session: dbSession }).lean();
@@ -367,6 +369,10 @@ export async function POST(req) {
           queueFields.gstzen.transport = validatedTransport;
         }
         await StoreSalesInvoice.create([{ ...posted, ...queueFields }], { session: dbSession });
+        const pendingPurchase = await createPurchaseInvoiceFromInvoice({
+          dc: challans[0], invoice: posted, linkedDcs: challans, user: session, session: dbSession, pending: true,
+        });
+        await StoreSalesInvoice.updateOne({ _id: posted._id }, { $set: { purchaseInvoiceId: pendingPurchase._id } }, { session: dbSession });
         await StoreInvoiceDraft.deleteMany({ _id: { $in: challans.map((c) => String(session.id) + '/' + String(c._id)) } }, { session: dbSession });
       });
     } catch (err) {

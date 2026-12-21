@@ -2066,7 +2066,7 @@ export const POST = handler(async (req) => {
     /* Re-read and re-check every outbound sale barcode INSIDE the transaction,
        after any exchange return leg above has restored returned pieces to stock. */
     const units = codes.length
-      ? await loadUnits(codes, { businessId: doc.businessId, locationId: doc.locationId, session: dbSession })
+      ? await loadUnits(codes, { businessId: doc.businessId, locationId: doc.locationId, session: dbSession, posSale: true })
       : [];
 
     /* a code may be any spelling the unit answers to - its own number, its

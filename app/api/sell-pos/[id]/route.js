@@ -590,6 +590,7 @@ import { roleScreenDenial } from '@/lib/roles';
 import { roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
 import { CASHIER_PRICE_EDIT_ERROR, matchCashierInvoiceLines, restoreSavedPriceFields } from '@/lib/posInvoiceEdit';
+import { approvalRequired, authorizeCashierEdit, cashierEditApproval, cashierEditDenial, recordCashierEdit } from '@/lib/posEditAuthorization';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 const FIELDS = [];
@@ -702,6 +703,23 @@ export async function GET(req, { params }) {
   } });
 }
 
+export async function POST(req, { params }) {
+  const session = await requireSession();
+  if (!session) return json({ error: 'Unauthorized' }, 401);
+  if (!isCashierRole(session.role)) return json({ error: 'This authorization is for cashier invoice edits.' }, 403);
+  const { id } = await params;
+  if (!isValidObjectId(id)) return json({ error: 'Invalid POS invoice ID.' }, 400);
+  await dbConnect();
+  const invoice = await PosInvoice.findById(id).lean();
+  if (!invoice) return json({ error: 'Invoice not found.' }, 404);
+  const denied = await cashierEditDenial(session, invoice);
+  if (denied instanceof Response) return denied;
+  if (denied) return json({ error: denied.message, code: denied.code }, 403);
+  const { email, password } = await req.json().catch(() => ({})) || {};
+  const decision = await authorizeCashierEdit({ session, invoice, email, password });
+  return json(decision.error ? { error: decision.error } : { ok: true }, decision.status);
+}
+
 export async function PUT(req, { params }) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
@@ -709,7 +727,6 @@ export async function PUT(req, { params }) {
 
   const { id } = await params;
   if (!isValidObjectId(id)) return json({ error: 'Invalid POS invoice ID.' }, 400);
-  const body = await req.json();
   await dbConnect();
 
   /* Before validate(), and scoped on the stored bill rather than on the body,
@@ -728,6 +745,10 @@ export async function PUT(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  const approval = cashier ? await cashierEditApproval(session, target) : null;
+  if (cashier && !approval) return json(approvalRequired, 403);
+
+  const body = await req.json();
   const submittedItems = body.data?.items;
   const cashierLines = cashier && submittedItems !== undefined
     ? matchCashierInvoiceLines(submittedItems, target.items || [])
@@ -1055,10 +1076,10 @@ export async function PUT(req, { params }) {
     const version = { _id: id, updatedAt: Object.hasOwn(target, 'updatedAt') ? target.updatedAt : { $exists: false } };
     try {
       const updated = await withTransaction(async (dbSession) => {
-        const options = { new: true, runValidators: true, ...(dbSession ? { session: dbSession } : {}) };
-        if (!dbSession && reconcileStock) await reconcileStock(null);
-        const result = await PosInvoice.findOneAndUpdate(version, doc, options);
-        if (result && dbSession && reconcileStock) await reconcileStock(dbSession);
+        if (!dbSession) throw Object.assign(new Error('Authorized invoice editing is temporarily unavailable.'), { status: 503, code: 'TRANSACTION_REQUIRED' });
+        const result = await PosInvoice.findOneAndUpdate(version, doc, { new: true, runValidators: true, session: dbSession }).lean();
+        if (result && reconcileStock) await reconcileStock(dbSession);
+        if (result) await recordCashierEdit(approval, result, dbSession);
         return result;
       });
       if (!updated) return json({ error: 'This invoice was updated. Reload it before saving.', code: 'INVOICE_CHANGED' }, 409);

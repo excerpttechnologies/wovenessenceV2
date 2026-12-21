@@ -642,6 +642,7 @@ import { imageUrl } from '@/lib/inventory';
 import { MASTER_STOCK_FILTER_PERM, hasMasterStockPerm } from '@/lib/masterStockPermissions';
 import { istDateRange, istDateString, resolveAgeDays } from '@/lib/stockAge';
 import { idVariants, resolveGroupHierarchy } from '@/lib/stockPosition';
+import { blockedInterStoreStock } from '@/lib/interStoreStockAvailability';
 import Grc from '@/models/Grc';
 
 /* ==========================================================================
@@ -1671,6 +1672,12 @@ export async function GET(req) {
   /* ---- SERVER-SIDE pagination: count, then read only this page ----------
      OR, for export mode, fetch ALL matching records in batches to avoid
      memory issues with very large datasets. */
+  const interStoreRows = await BarcodeLabel.find({ ...filter, storeInvoiceId: { $gt: '' }, storeReceiptState: null })
+    .select('storeInvoiceId storeChallanId').lean();
+  const blocked = await blockedInterStoreStock(interStoreRows);
+  if (blocked.size) {
+    filter.$and = [...(filter.$and || []), { _id: { $nin: [...blocked].map(id => new Types.ObjectId(id)) } }];
+  }
   const total = await BarcodeLabel.countDocuments(filter);
   
   let rows = [];

@@ -109,9 +109,10 @@ test('inward grant is destination-scoped and survives an existing Cashier matrix
       [SCREENS.AI_ASSISTANT]: ['read'],
       [SCREENS.IS_SALES_INVOICE]: ['read', 'create'],
       [SCREENS.IS_PURCHASES]: ['read'],
+      [screen]: ['read', 'accept', 'reject', 'download'],
     },
     masterStockFields: ['masterStock.columns.rsp', 'masterStock.columns.costPrice', 'masterStock.columns.supplierName'],
-    navbarVisibility: { [screen]: false },
+    navbarVisibility: { [screen]: true },
   }));
   const locations = ['HSR', 'Omshree Fabs - R.R. Nagar', 'Suvarna Fabrics', 'Warehouse'].map((name, index) => ({
     name, businessId: id(index + 10), locationId: id(index + 20),
@@ -127,8 +128,7 @@ test('inward grant is destination-scoped and survives an existing Cashier matrix
     };
     const args = { session, businessId, locationId };
     const effective = await effectivePermissions(args);
-    const allowed = index < 3;
-    assert.equal(Boolean(effective.navbar[screen]), allowed, destination.name);
+    assert.ok(effective.navbar[screen], destination.name);
     assert.deepEqual(effective.screens[SCREENS.POS], ['read', 'create', 'update']);
     assert.deepEqual(effective.masterStock.fields, ['masterStock.columns.rsp']);
     const nav = filterNavItems(NAV, {
@@ -136,9 +136,9 @@ test('inward grant is destination-scoped and survives an existing Cashier matrix
       can: (href, action) => effective.screens[href]?.includes(action) || false,
       canNavbar: (href) => Boolean(effective.navbar[href]),
     }).find(section => section.label === 'INTER STORE SELL');
-    assert.deepEqual(nav?.children.map(child => child.label) || [], allowed ? ['Delivery Challan Received'] : []);
+    assert.deepEqual(nav?.children.map(child => child.label) || [], ['Delivery Challan Received']);
     for (const action of ['read', 'accept', 'reject', 'download']) {
-      assert.equal(!(await screenDenial({ ...args, screen, action })), allowed);
+      assert.equal(await screenDenial({ ...args, screen, action }), null);
     }
     assert.ok(await screenDenial({ ...args, screen, locationId: locations[(index + 1) % locations.length].locationId, action: 'read' }));
     assert.ok(await screenDenial({ ...args, businessId: id(99), screen, action: 'read' }));
@@ -274,7 +274,7 @@ test('accept preserves pre-posted stock and is idempotent, and reject records th
   let existingPurchase = null;
   t.mock.method(StoreDeliveryChallan, 'findById', () => query(dc));
   t.mock.method(StoreDeliveryChallan, 'find', () => query([dc]));
-  t.mock.method(StoreDeliveryChallan, 'findByIdAndUpdate', (_id, update) => {
+  t.mock.method(StoreDeliveryChallan, 'findOneAndUpdate', (_filter, update) => {
     dc = { ...dc, ...update.$set };
     return query(dc);
   });
@@ -286,6 +286,7 @@ test('accept preserves pre-posted stock and is idempotent, and reject records th
   t.mock.method(CompanyLocation, 'findById', () => query({ businessId }));
   t.mock.method(PurchaseInvoice, 'findOne', () => query(existingPurchase));
   t.mock.method(PurchaseInvoice, 'findById', () => query(purchaseInvoice));
+  t.mock.method(PurchaseInvoice, 'updateOne', async () => ({}));
   t.mock.method(BarcodeLabel, 'exists', () => ({ session: async () => null }));
   t.mock.method(StockMovement, 'exists', () => ({ session: async () => null }));
   const writeStock = t.mock.method(BarcodeLabel.collection, 'insertOne', () => {

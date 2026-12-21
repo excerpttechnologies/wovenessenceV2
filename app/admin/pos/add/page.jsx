@@ -1,7 +1,10 @@
 import { Suspense } from 'react';
 import { forbidden } from 'next/navigation';
+import { isValidObjectId } from 'mongoose';
 import PosTill from '@/components/PosTill';
+import PosEditAuthorizationPrompt from '@/components/PosEditAuthorizationPrompt';
 import { requireSession } from '@/lib/session';
+import { cashierMayOpenInvoiceEditor } from '@/lib/posEditAuthorization';
 
 /* the browser tab reads POS rather than the app name - the till opens in a
    tab of its own from the POS list */
@@ -16,7 +19,10 @@ export default async function CreatePosPage({ searchParams }) {
   const editId = Array.isArray(invoice) ? invoice[0] : invoice;
   if (editId) {
     const session = await requireSession();
-    if (!session) forbidden();
+    if (!session || !isValidObjectId(editId)) forbidden();
+    if (!(await cashierMayOpenInvoiceEditor(session, editId))) {
+      return <PosEditAuthorizationPrompt invoiceId={editId} />;
+    }
   }
   return (
     <Suspense fallback={<div className="fixed inset-0 z-50 bg-white p-8 text-inkmuted">Loading POS...</div>}>

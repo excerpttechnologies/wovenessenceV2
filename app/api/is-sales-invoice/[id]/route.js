@@ -7,6 +7,7 @@ import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
 import StoreDebitNote from '@/models/StoreDebitNote';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
+import PurchaseInvoice from '@/models/PurchaseInvoice';
 import { withTransaction } from '@/lib/inventory';
 import { reverseStoreInvoiceLine } from '@/lib/storeStock';
 import { reverseStoreSharingJournal } from '@/lib/storeProfitSharing';
@@ -79,7 +80,7 @@ export async function DELETE(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  if (invoice.receivingStatus === 'accepted' || invoice.purchaseInvoiceId) {
+  if (['accepted', 'partially_accepted'].includes(invoice.receivingStatus) || (!invoice.stockReceiptDeferred && invoice.purchaseInvoiceId)) {
     return json(
       { error: 'This invoice has already been accepted by the receiving business. Raise a Purchase Return or Sales Return instead.' },
       409
@@ -102,9 +103,17 @@ export async function DELETE(req, { params }) {
     try {
       await withTransaction(async (dbSession) => {
         if (!dbSession) throw new Error('Invoice reversal requires database transactions.');
-        const removed = await StoreSalesInvoice.findOneAndDelete({ _id: id, postingKey: invoice.postingKey, ...statutoryMutationFilter }, { session: dbSession });
+        const removed = await StoreSalesInvoice.findOneAndDelete({ _id: id, postingKey: invoice.postingKey,
+          receivingStatus: { $nin: ['accepted', 'partially_accepted'] }, ...statutoryMutationFilter,
+        }, { session: dbSession });
         if (!removed) throw new Error('Statutory registration blocks reversing this invoice, or the invoice changed.');
         if (removed.items.some(l => l.debitedQty > 0 || l.returnedQty > 0)) throw new Error('A debit note or return has claimed this invoice.');
+        if (removed.stockReceiptDeferred && removed.purchaseInvoiceId) {
+          const purchase = await PurchaseInvoice.updateOne({
+            _id: removed.purchaseInvoiceId, status: { $in: ['pending', 'rejected'] },
+          }, { $set: { status: 'cancelled' } }, { session: dbSession });
+          if (!purchase.modifiedCount) throw new Error('The linked purchase has already changed.');
+        }
         await reverseStoreSharingJournal(removed.journalId, dbSession);
         await reverseStoreSharingJournal(removed.gstzen?.roundingJournalId, dbSession);
         await StoreInvoiceReversal.create([{

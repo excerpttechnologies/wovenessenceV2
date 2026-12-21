@@ -48,6 +48,7 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
 
     invoiceNo: { type: String, default: '', index: true },
     postingKey: { type: String },
+    stockReceiptDeferred: { type: Boolean, default: false },
     toBusinessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business' },
     invoiceDate: { type: Date, default: null },
 

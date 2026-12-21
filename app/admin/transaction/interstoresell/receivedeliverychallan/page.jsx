@@ -107,7 +107,7 @@ export default function DeliveryChallanReceivedPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not accept Delivery Challan.');
       const msg = data.purchaseInvoice?.purchaseInvoiceNo
-        ? `Accepted ${acceptTarget.dcNo}. Purchase Invoice ${data.purchaseInvoice.purchaseInvoiceNo} created.`
+        ? `Accepted ${acceptTarget.dcNo}. Purchase Invoice ${data.purchaseInvoice.purchaseInvoiceNo} is ready.`
         : data.awaitingAllChallans && data.pendingSiblingDcs?.length
           ? `Accepted ${acceptTarget.dcNo}. Consolidated Purchase Invoice will finalize once ${data.pendingSiblingDcs.join(', ')} are accepted.`
           : data.purchaseReturn?.returnNo
@@ -283,15 +283,15 @@ export default function DeliveryChallanReceivedPage() {
                             </button>
                           )}
 
-                          {row.receivingStatus === 'pending' && mayReject && (
+                          {row.receivingStatus === 'pending' && mayReject && !row.warehouseReturnReceipt && (
                             <button
                               type="button"
                               className="btn btn-sm bg-red-600 text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                               disabled={!row.canAct || acting}
-                              title={row.waitingMessage || 'Reject Delivery Challan'}
+                              title={row.waitingMessage || (row.dcType === 'return' ? 'Reject Delivery Challan' : 'Return Delivery Challan')}
                               onClick={() => { setRejectTarget(row); setRejectReason(''); }}
                             >
-                              Reject
+                              {row.dcType === 'return' ? 'Reject' : 'Return'}
                             </button>
                           )}
 
@@ -366,14 +366,14 @@ export default function DeliveryChallanReceivedPage() {
                   {viewRow.waitingMessage || 'Review items and linked Sales Invoice before accepting or rejecting.'}
                 </div>
                 <div className="flex items-center gap-2">
-                  {mayReject && (
+                  {mayReject && !viewRow.warehouseReturnReceipt && (
                     <button
                       type="button"
                       className="btn bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
                       disabled={!viewRow.canAct || acting}
                       onClick={() => { setRejectTarget(viewRow); setRejectReason(''); }}
                     >
-                      Reject
+                      {viewRow.dcType === 'return' ? 'Reject' : 'Return'}
                     </button>
                   )}
                   {mayAccept && (
@@ -411,7 +411,7 @@ export default function DeliveryChallanReceivedPage() {
               <p className="text-xs text-inkmuted">
                 {cashier ? 'Confirm receipt at this location.' : acceptTarget.dcType === 'return'
                   ? 'Accepting this return Delivery Challan reconciles the returned goods back into warehouse stock without duplicate entries.'
-                  : 'This will automatically generate the corresponding Purchase Invoice under Purchases without duplicating stock movement.'}
+                  : 'Acceptance makes the received quantities available at this location and updates the linked Purchase Invoice.'}
               </p>
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" className="btn btn-ghost" disabled={acting} onClick={() => setAcceptTarget(null)}>
@@ -434,7 +434,7 @@ export default function DeliveryChallanReceivedPage() {
         >
           <div className="card w-full max-w-md" onMouseDown={(e) => e.stopPropagation()}>
             <div className="card-head">
-              <span className="card-title">Reject Delivery Challan ({rejectTarget.dcNo})</span>
+              <span className="card-title">{rejectTarget.dcType === 'return' ? 'Reject' : 'Return'} Delivery Challan ({rejectTarget.dcNo})</span>
             </div>
             <div className="card-body space-y-3 text-sm">
               <p className="text-xs text-inkmuted">
@@ -455,7 +455,7 @@ export default function DeliveryChallanReceivedPage() {
                   Cancel
                 </button>
                 <button type="button" className="btn bg-red-600 text-white hover:bg-red-700" disabled={acting} onClick={confirmReject}>
-                  {acting ? 'Rejecting...' : 'Confirm Reject'}
+                  {acting ? 'Saving...' : rejectTarget.dcType === 'return' ? 'Confirm Reject' : 'Confirm Return'}
                 </button>
               </div>
             </div>

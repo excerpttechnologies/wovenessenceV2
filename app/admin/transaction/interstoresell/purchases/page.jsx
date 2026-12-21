@@ -166,7 +166,9 @@ export default function InterStorePurchasesPage() {
                     <td>{fmt('amount', row.gstAmount)}</td>
                     <td className="font-semibold">{fmt('amount', row.netAmount)}</td>
                     <td>
-                      <span className="pill pill-green">{row.status === 'accepted' ? 'Accepted' : row.status}</span>
+                      <span className={'pill ' + (row.status === 'accepted' ? 'pill-green' : 'pill-grey')}>
+                        {row.status === 'accepted' ? 'Accepted' : row.status === 'pending' ? 'Pending acceptance' : row.status}
+                      </span>
                     </td>
                   </tr>
                 ))}

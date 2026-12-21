@@ -12,6 +12,7 @@ import { handler, json } from '@/lib/apiError';
 import { scanBarcode, shape, barcodeCandidates, linesAnswering, InventoryError, SCAN_ERRORS } from '@/lib/inventory';
 import { screenDenial, screenDenialAny, screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { PENDING_DC_STOCK } from '@/lib/interStoreStockAvailability';
 
 const NON_POS_SCAN_SCREENS = [
   SCREENS.GRC,
@@ -163,7 +164,7 @@ export const POST = handler(async (req) => {
     alreadyScanned: Array.isArray(scanned) ? scanned : [],
     allowInvoiceReturn,
   }).catch(error => {
-    if (!cashier || !(error instanceof InventoryError)) throw error;
+    if (!cashier || !(error instanceof InventoryError) || error.code === PENDING_DC_STOCK) throw error;
     throw new InventoryError(error.code, 'This barcode is unavailable for this operation at the selected location.', {
       status: error.status,
     });

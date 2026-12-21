@@ -6,6 +6,7 @@ import {
   LuChevronDown, LuChevronRight, LuHistory, LuStar,
 } from 'react-icons/lu';
 import { useScope } from './ScopeContext';
+import { isCashierRole } from '@/lib/roles';
 import {
   isAdminOnlyHref, isFrequentHref, isScreenVisibleInNavbar, navEntry,
 } from '@/lib/navRegistry';
@@ -83,7 +84,12 @@ function mergeActivity(list, href) {
   return next.slice(0, MAX_ITEMS);
 }
 
-export default function FrequentlyPagesNav({ collapsed, onExpandRail }) {
+export default function FrequentlyPagesNav(props) {
+  const { user, userReady } = useScope();
+  return userReady && user && !isCashierRole(user.role) ? <FrequentlyPages {...props} /> : null;
+}
+
+function FrequentlyPages({ collapsed, onExpandRail }) {
   const {
     user, userReady, business, perms, permsReady,
   } = useScope();

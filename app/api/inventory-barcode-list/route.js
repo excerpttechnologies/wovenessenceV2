@@ -12,6 +12,7 @@ import { imageUrl } from '@/lib/inventory';
 import { barcodeSearchPattern } from '@/lib/barcodeValue';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { blockedInterStoreStock } from '@/lib/interStoreStockAvailability';
 
 /* /api/inventory-barcode-list - read-only list for Inventory > Barcode Item.
    Separate from /api/barcodeitem on purpose (that route/model is left
@@ -163,9 +164,11 @@ export async function GET(req) {
       .sort({ createdAt: -1 })
       .limit(1000)
       .lean();
+    const blocked = await blockedInterStoreStock(cand);
 
     const groups = new Map();
     for (const r of cand) {
+      if (blocked.has(String(r._id))) continue;
       const key = cashier ? cashierBarcode(r.barcodeNo) : String(r.barcodeNo || r.barcodeGenerated || '').trim();
       if (!key) continue;
       const at = String(r.currentLocationId || r.locationId || '');

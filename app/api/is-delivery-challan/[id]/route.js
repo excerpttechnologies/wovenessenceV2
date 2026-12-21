@@ -211,6 +211,9 @@ export async function PUT(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  if (existing.unacceptedReturnInvoiceIds?.length) {
+    return json({ error: 'This return challan records dispatched stock and cannot be edited.' }, 409);
+  }
   if (existing.receivedAt || existing.salesInvoiceId) {
     return json(
       {
