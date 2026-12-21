@@ -9,6 +9,8 @@ import { requirePermission, PERMISSIONS, canUseLocation } from '@/lib/rbac';
 import { AuthzError } from '@/lib/rbac';
 import { withLocationPairLock } from '@/lib/locks';
 import { withTransaction, loadUnits, applyMovement, BARCODE_STATUS, MOVEMENT_TYPES } from '@/lib/inventory';
+import { isCashierRole } from '@/lib/roles';
+import { assertStockTransferChallanAccess } from '@/lib/stockTransferPacketPrintData';
 
 /* /api/stock-transfer/<id> - one transfer, with its lines and its trail.
 
@@ -25,6 +27,17 @@ export const GET = handler(async (req, { params }) => {
 
   const doc = await StockTransfer.findById(id).lean();
   if (!doc) return json({ error: 'Transfer not found.', code: 'NOT_FOUND' }, 404);
+
+  if (isCashierRole(session.role)) {
+    await assertStockTransferChallanAccess(session, doc);
+    const fields = 'transferNo transferDate status fromLocationName fromGstn toLocationName toGstn submittedBy submittedAt waybill remarks sentQty sentCount receivedQty receivedCount returnedQty returnedCount pendingQty pendingCount totalPc totalMtr'.split(' ');
+    const lineFields = 'barcodeNo itemName itemCode uom uomType batchType qty rsp returned returnAccepted received receivedBy receivedAt'.split(' ');
+    const pick = (source, keys) => Object.fromEntries(keys.map(key => [key, source[key]]));
+    return json({ doc: {
+      ...pick(doc, fields), _id: String(doc._id),
+      lines: (doc.lines || []).map(line => pick(line, lineFields)),
+    }, readOnly: true, can: {}, history: [] });
+  }
 
   /* A restricted user may open a transfer only if one of its ends is theirs.
      Checked here rather than only in the list, because the id is guessable. */

@@ -1,5 +1,6 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Icon from './Icon';
 import BarcodeSvg from './BarcodeSvg';
 import { groupLines, summarise, qtyText, money } from '@/lib/challan';
@@ -28,6 +29,9 @@ import { groupLines, summarise, qtyText, money } from '@/lib/challan';
    ========================================================================== */
 
 const dateText = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : '-');
+export const transferDateText = (value) => value && Number.isFinite(new Date(value).getTime())
+  ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', hour12: true, timeZone: 'Asia/Kolkata' }).format(new Date(value))
+  : '';
 
 export default function ChallanDocument({
   title = 'Delivery Challan',
@@ -49,11 +53,33 @@ export default function ChallanDocument({
   scopeOptions = null,
   scopeValue = '',
   onScopeChange = null,
+  transferCopy = false,
 }) {
   const [detailed, setDetailed] = useState(true);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState('');
+  const preview = useRef(null);
 
   const rows = useMemo(() => groupLines(lines), [lines]);
   const totals = useMemo(() => summarise(lines), [lines]);
+
+  async function downloadPdf() {
+    setPdfBusy(true);
+    setPdfError('');
+    try {
+      const { default: html2pdf } = await import('html2pdf.js');
+      await html2pdf().set({
+        margin: 9, filename: 'Delivery_Challan_' + String(docNo).replace(/[^\w.-]+/g, '_') + '.pdf',
+        html2canvas: { scale: 2, backgroundColor: '#ffffff' },
+        pagebreak: { mode: 'css', avoid: ['tr', '.challan-signatures'] },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      }).from(preview.current).save();
+    } catch {
+      setPdfError('Could not download the Delivery Challan PDF. Please try again.');
+    } finally {
+      setPdfBusy(false);
+    }
+  }
 
   return (
     <>
@@ -94,12 +120,17 @@ export default function ChallanDocument({
           <span className="flex-1" />
           <span className="text-[12px] text-inkmuted">
             {detailed
-              ? 'Includes barcodes, supplier, rate and RSP.'
+              ? transferCopy ? 'Includes barcodes and RSP.' : 'Includes barcodes, supplier, rate and RSP.'
               : 'Rate, RSP, supplier and values are hidden on this copy.'}
           </span>
           <button type="button" className="btn btn-primary" onClick={() => window.print()}>
             <Icon name="printer" size={14} /> Print
           </button>
+          {transferCopy && (
+            <button type="button" className="btn" disabled={pdfBusy} onClick={downloadPdf}>
+              {pdfBusy ? 'Preparing PDF…' : 'Download PDF'}
+            </button>
+          )}
           {onClose && (
             <button
               type="button"
@@ -114,7 +145,29 @@ export default function ChallanDocument({
         </div>
       </div>
 
-      <div className="challan-sheet mx-auto max-w-[900px] bg-white p-6 text-[12px] text-ink shadow-sm print:shadow-none">
+      {pdfError && <p role="alert" className="no-print mb-3 text-danger">{pdfError}</p>}
+      <div ref={preview}>
+      {sheet()}
+      </div>
+      {transferCopy && typeof document !== 'undefined' && createPortal(
+        <div className="print-doc stock-transfer-challan-copy">{sheet()}</div>, document.body,
+      )}
+
+      <style jsx global>{`
+        .stock-transfer-challan-copy { display: none; }
+        @media print {
+          .no-print { display: none !important; }
+          body { background: #fff; }
+          .challan-sheet { box-shadow: none; max-width: none; padding: 0; }
+          .challan-sheet tr, .challan-signatures { break-inside: avoid; }
+          @page { margin: 12mm; }
+        }
+      `}</style>
+    </>
+  );
+
+  function sheet() {
+    return <div className="challan-sheet mx-auto max-w-[900px] bg-white p-6 text-[12px] text-ink shadow-sm print:shadow-none">
         {/* -------------------------------------------------- letterhead -- */}
         <div className="flex items-start justify-between border-b-2 border-ink pb-3">
           <div>
@@ -142,12 +195,13 @@ export default function ChallanDocument({
 
         <div className="grid grid-cols-4 gap-3 border-b border-line py-2 text-[11px]">
           <Meta label={title + ' No'} value={docNo || '-'} />
-          <Meta label="Date" value={dateText(docDate)} />
+          <Meta label="Date" value={transferCopy ? transferDateText(docDate) || '-' : dateText(docDate)} />
           {meta.map((m) => <Meta key={m.label} label={m.label} value={m.value || '-'} />)}
         </div>
 
         {/* ------------------------------------------------------ lines -- */}
         <table className="mt-3 w-full border-collapse">
+          {transferCopy ? <TransferItems lines={lines} detailed={detailed} /> : <>
           <thead>
             <tr className="bg-[#f2f5f9] text-left">
               <Th w={34}>#</Th>
@@ -192,12 +246,13 @@ export default function ChallanDocument({
               </tr>
             ))}
           </tbody>
+          </>}
         </table>
 
         {/* ---------------------------------------- the quantity summary -- */}
         <div className="mt-4 flex flex-wrap items-start justify-between gap-4 border-t-2 border-ink pt-3">
           <div className="grid grid-cols-3 gap-x-6 gap-y-1 text-[12px]">
-            <SumCell label="Total Quantity" value={qtyText(totals.totalQty)} strong />
+            {!transferCopy && <SumCell label="Total Quantity" value={qtyText(totals.totalQty)} strong />}
             <SumCell label="Total PC" value={qtyText(totals.totalPc)} />
             <SumCell label="Total MTR" value={qtyText(totals.totalMtr)} />
             <SumCell label="Total Packets" value={totals.lineCount} />
@@ -206,7 +261,8 @@ export default function ChallanDocument({
             ))}
           </div>
 
-          {detailed && (
+          {detailed && transferCopy && <SumRow label="Total RSP Amount" value={money(totals.rspValue)} strong />}
+          {detailed && !transferCopy && (
             <div className="min-w-[220px] text-[12px]">
               <SumRow label="Taxable Value" value={money(totals.taxable)} />
               <SumRow label="GST" value={money(totals.gst)} />
@@ -220,23 +276,33 @@ export default function ChallanDocument({
 
         {remarks && <div className="mt-3 text-[11px]"><b>Remarks:</b> {remarks}</div>}
 
-        <div className="mt-10 grid grid-cols-3 gap-6 text-[11px]">
+        <div className="challan-signatures mt-10 grid grid-cols-3 gap-6 text-[11px]">
           {signatures.map((s) => (
             <Sign key={typeof s === 'string' ? s : s.label} label={typeof s === 'string' ? s : s.label} value={s.value} />
           ))}
         </div>
-      </div>
+      </div>;
+  }
+}
 
-      <style jsx global>{`
-        @media print {
-          .no-print { display: none !important; }
-          body { background: #fff; }
-          .challan-sheet { box-shadow: none; max-width: none; padding: 0; }
-          @page { margin: 12mm; }
-        }
-      `}</style>
-    </>
-  );
+function TransferItems({ lines, detailed }) {
+  return <>
+    <thead><tr className="bg-[#f2f5f9] text-left">
+      <Th w={42}>Sl No</Th><Th>Barcode</Th><Th>Item Description</Th><Th>UOM</Th><Th right>Quantity</Th>
+      {detailed && <><Th right>RSP</Th><Th right>Amount</Th></>}
+    </tr></thead>
+    <tbody>
+      {!lines.length && <tr><Td colSpan={detailed ? 7 : 5}>No items to show.</Td></tr>}
+      {lines.map((line, index) => (
+        <tr key={index}>
+          <Td>{index + 1}</Td><Td>{line.barcodeNo}</Td><Td>{line.description || line.itemName}</Td>
+          <Td>{line.uom}</Td><Td right>{qtyText(line.qty)}</Td>
+          {detailed && <><Td right>{line.rsp == null ? '-' : money(line.rsp)}</Td>
+            <Td right>{line.rsp == null ? '-' : money(line.rsp * line.qty)}</Td></>}
+        </tr>
+      ))}
+    </tbody>
+  </>;
 }
 
 /* ---------------------------------------------------------------- bits --- */
@@ -247,6 +313,7 @@ function Party({ label, party }) {
     <div>
       <div className="mb-1 text-[11px] font-bold uppercase text-inkmuted">{label}</div>
       <div className="font-semibold">{party.name || '-'}</div>
+      {party.businessName && party.businessName !== party.name && <div className="text-[11px]">{party.businessName}</div>}
       {party.address && <div className="text-[11px]">{party.address}</div>}
       {party.gstn && <div className="text-[11px]">GSTIN: {party.gstn}</div>}
       {party.mobile && <div className="text-[11px]">Mobile: {party.mobile}</div>}

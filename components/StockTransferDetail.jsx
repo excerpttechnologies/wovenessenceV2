@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import Icon from './Icon';
 import BarcodeSvg from './BarcodeSvg';
 import { RETURN_REASONS } from './transferConstants';
@@ -132,7 +133,7 @@ export default function StockTransferDetail({ id }) {
     beep('ok');
   }, [doc, beep, lineFor]);
 
-  useScanner(onScan, { enabled: Boolean(doc) && !busy });
+  useScanner(onScan, { enabled: Boolean(doc) && !busy && !data?.readOnly });
 
   /* -------------------------------------------------------- actions ----- */
   async function post(path, body, label) {
@@ -273,13 +274,12 @@ export default function StockTransferDetail({ id }) {
               </button>
             )}
 
-            <button
-              type="button"
+            <Link
               className="btn"
-              onClick={() => router.push('/admin/transaction/stocktransfers/transfer/' + id + '/challan')}
+              href={'/admin/transaction/stocktransfers/transfer/' + encodeURIComponent(doc._id) + '/challan'}
             >
               <Icon name="printer" size={14} /> Delivery Challan
-            </button>
+            </Link>
 
             {picked.length > 0 && (
               <button type="button" className="btn btn-ghost" onClick={() => setPicked([])}>
@@ -315,6 +315,7 @@ export default function StockTransferDetail({ id }) {
                 <th style={{ width: 36 }}>
                   <input
                     type="checkbox"
+                    disabled={data?.readOnly}
                     aria-label="Select all pending"
                     checked={picked.length > 0 && picked.length === groups.open.length}
                     onChange={(e) => (e.target.checked ? pickAll(groups.open) : setPicked([]))}
@@ -325,7 +326,7 @@ export default function StockTransferDetail({ id }) {
                 <th>UOM</th>
                 <th>Type</th>
                 <th className="text-right">Qty</th>
-                <th className="text-right">Rate</th>
+                {!data?.readOnly && <th className="text-right">Rate</th>}
                 <th className="text-right">RSP</th>
                 <th>Status</th>
                 <th>Detail</th>
@@ -342,6 +343,7 @@ export default function StockTransferDetail({ id }) {
                     <td>
                       <input
                         type="checkbox"
+                        disabled={data?.readOnly}
                         aria-label={'Select ' + l.barcodeNo}
                         checked={picked.includes(l.barcodeNo)}
                         onChange={() => toggle(l.barcodeNo)}
@@ -355,7 +357,7 @@ export default function StockTransferDetail({ id }) {
                     <td>{l.uom || l.uomType}</td>
                     <td>{l.batchType === 'batch' ? 'Batch' : 'Unique'}</td>
                     <td className="text-right">{qtyText(l.qty)}</td>
-                    <td className="text-right">{money(l.rate)}</td>
+                    {!data?.readOnly && <td className="text-right">{money(l.rate)}</td>}
                     <td className="text-right">{money(l.rsp)}</td>
                     <td className={tone + ' whitespace-nowrap text-[12px] font-semibold'}>{state}</td>
                     <td className="text-[11px] text-inkmuted">
