@@ -8,6 +8,7 @@ import { useOptions } from './useOptions';
 import { useScope } from './ScopeContext';
 import { download, fmt, printTable, toCsv, toXlsHtml } from '@/lib/format';
 import { useImageWithFallback } from '@/lib/useImageFallback';
+import { getLocalFallbackImageUrl } from '@/lib/imageUrl';
 import { FallbackImg } from './ProductImage';
 
 /* ==========================================================================
@@ -139,12 +140,57 @@ function money(value) {
   }).format(Number(value) || 0);
 }
 
+const NO_PHOTOS = [];
+const failedGalleryPhotos = new Map();
+const photoFailed = url => (failedGalleryPhotos.get(url) || 0) > Date.now();
+
+function GalleryCardPhoto({ card, onZoom }) {
+  const paths = useMemo(() => [...new Set((card.imageCandidates || NO_PHOTOS)
+    .flatMap(url => [url, getLocalFallbackImageUrl(url)]).filter(Boolean))], [card.imageCandidates]);
+  const [failed, setFailed] = useState(() => new Set());
+  const [loaded, setLoaded] = useState('');
+  const source = paths.find(url => !failed.has(url) && !photoFailed(url));
+  const label = card.itemName || card.itemCode;
+  return (
+    <button
+      type="button"
+      disabled={!source || loaded !== source}
+      aria-label={source ? `Preview image for ${label}` : `No image available for ${card.itemCode}`}
+      onClick={() => onZoom({ ...card, imageUrl: source })}
+      className="group relative block h-[100px] w-full shrink-0 overflow-hidden bg-[#f4f3ef] sm:h-32 lg:h-36"
+    >
+      {source ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img key={source} src={source} alt={label} loading="lazy" decoding="async"
+          className="absolute inset-0 h-full w-full object-cover object-center"
+          onLoad={() => setLoaded(source)}
+          onError={() => {
+            if (failedGalleryPhotos.size >= 1000) failedGalleryPhotos.delete(failedGalleryPhotos.keys().next().value);
+            failedGalleryPhotos.set(source, Date.now() + 300000);
+            setFailed(current => new Set([...current, source]));
+          }}
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-1 border-b border-dashed border-[#cbd3dd] bg-[#f7f8fa] text-[#7b8797]">
+          <span className="text-base font-bold">{card.itemCode || 'Product image'}</span>
+          <span className="text-xs">Image not available</span>
+        </div>
+      )}
+      {source && loaded === source && (
+        <span className="absolute bottom-2 right-2 rounded-full bg-black/65 px-2 py-1 text-[10px] font-semibold text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
+          Click to enlarge
+        </span>
+      )}
+    </button>
+  );
+}
+
 function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
-  const img = useImageWithFallback(card.imageUrl);
+  const img = useImageWithFallback(compact ? '' : card.imageUrl);
   const showImage = !img.failed;
   return (
     <article className={`min-w-0 overflow-hidden rounded-xl border border-line bg-white text-left shadow-sm transition hover:border-brand hover:shadow-md ${compact ? 'flex h-full flex-col' : ''}`}>
-      <button
+      {compact ? <GalleryCardPhoto key={JSON.stringify(card.imageCandidates || NO_PHOTOS)} card={card} onZoom={onZoom} /> : <button
         type="button"
         onClick={() => showImage && onZoom({ ...card, imageUrl: img.src })}
         disabled={!showImage}
@@ -173,7 +219,7 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
             Click to enlarge
           </span>
         ) : null}
-      </button>
+      </button>}
 
       <div className={compact ? 'flex flex-1 flex-col gap-1.5 p-2' : 'space-y-4 p-4 sm:p-5'}>
         <section>
@@ -737,7 +783,8 @@ export default function StockGallery({ stockImageReport = false }) {
   const [sort, setSort] = useState('value');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(24);
-  const [data, setData] = useState(null);
+  const [response, setData] = useState(null);
+  const [responseQuery, setResponseQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(null);
@@ -804,6 +851,15 @@ export default function StockGallery({ stockImageReport = false }) {
     }
     return q.toString();
   }, [business, location, finYear, perPage, sort, applied, stockImageReport]);
+  const requestQuery = query(page);
+  const data = stockImageReport || responseQuery === requestQuery ? response : null;
+  const galleryScopeKey = JSON.stringify([business, location, finYear, applied?.location]);
+  useEffect(() => {
+    if (!stockImageReport) {
+      setOpen(null);
+      setPreview(null);
+    }
+  }, [galleryScopeKey, stockImageReport]);
 
   useEffect(() => {
     if (!business || (stockImageReport && !applied)) {
@@ -814,17 +870,19 @@ export default function StockGallery({ stockImageReport = false }) {
     let off = false;
     setLoading(true);
     setError('');
-    fetch('/api/reports/stock-gallery?' + query(page), { cache: 'no-store' })
+    const controller = new AbortController();
+    fetch('/api/reports/stock-gallery?' + requestQuery, { cache: 'no-store', signal: controller.signal })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (off) return;
         if (!r.ok) { setError(d.error || 'Could not run that report.'); setData(null); return; }
         setData(d);
+        setResponseQuery(requestQuery);
       })
       .catch(() => { if (!off) { setError('Could not reach the server.'); setData(null); } })
       .finally(() => { if (!off) setLoading(false); });
-    return () => { off = true; };
-  }, [business, query, page, applied, stockImageReport]);
+    return () => { off = true; controller.abort(); };
+  }, [business, requestQuery, applied, stockImageReport]);
 
   const cards = data?.sections?.[0]?.rows || [];
   const total = Number(data?.total) || 0;
@@ -973,14 +1031,12 @@ export default function StockGallery({ stockImageReport = false }) {
     }
   }
 
-  const totalQtyLabel = (data?.tiles?.totalQtyByUom || [])
-    .map((row) => `${Number(row.quantity).toLocaleString('en-IN')} ${row.uom}`)
-    .join(' · ') || '0';
+  const quantities = data?.tiles?.totalQtyByUom || [];
   const tiles = useMemo(() => ([
     { label: 'Total Products', value: fmt('count', data?.tiles?.totalProducts ?? 0) },
-    { label: 'Total Quantity', value: totalQtyLabel },
+    { label: 'Total Quantity', quantities },
     { label: 'Total Stock Value', value: fmt('amount', data?.tiles?.totalValue ?? 0) },
-  ]), [data, totalQtyLabel]);
+  ]), [data, quantities]);
 
   return (
     <>
@@ -1160,7 +1216,16 @@ export default function StockGallery({ stockImageReport = false }) {
           {tiles.map((t) => (
             <div key={t.label} className="rounded-lg border border-line bg-white px-3 py-3">
               <small className="block text-[11.5px] uppercase tracking-wide text-[#5d6b83]">{t.label}</small>
-              <b className="text-[20px]">{t.value}</b>
+              {t.quantities?.length ? (
+                <ul className="mt-1 space-y-0.5">
+                  {t.quantities.map(({ quantity, uom }) => (
+                    <li key={uom} className="flex items-baseline gap-2">
+                      <b className="text-[20px] tabular-nums">{Number(quantity).toLocaleString('en-IN')}</b>
+                      <span className="text-xs font-semibold text-inkmuted">{uom}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <b className="text-[20px]">{t.value ?? '0'}</b>}
             </div>
           ))}
         </div>
@@ -1211,11 +1276,11 @@ export default function StockGallery({ stockImageReport = false }) {
             <Card
               key={c.cardKey || `${c.itemId || c.itemCode}|${c.itemName}|${c.uom}`}
               card={c}
-              onOpen={setOpen}
+              onOpen={(card) => setOpen({ ...card, galleryScopeKey })}
               showSupplier={stockImageReport}
               compact={!stockImageReport}
               onZoom={(card) => {
-                setPreview(card);
+                setPreview({ ...card, galleryScopeKey });
                 setPreviewZoomed(false);
               }}
             />
@@ -1235,7 +1300,7 @@ export default function StockGallery({ stockImageReport = false }) {
         />
       )}
 
-      {open && (
+      {open && (stockImageReport || open.galleryScopeKey === galleryScopeKey) && (
         <UnitsDrawer
           card={open}
           business={business}
@@ -1247,7 +1312,7 @@ export default function StockGallery({ stockImageReport = false }) {
         />
       )}
 
-      {preview && (
+      {preview && (stockImageReport || preview.galleryScopeKey === galleryScopeKey) && (
         <div
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 p-3 sm:p-6"
           role="presentation"

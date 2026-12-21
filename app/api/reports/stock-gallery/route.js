@@ -13,6 +13,7 @@ import { resolveAgeDays } from '@/lib/stockAge';
 import { Supplier } from '@/lib/contacts';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { escapeRegex } from '@/lib/validate';
+import { galleryBarcodeLookups, stockGalleryImageResolver } from './images';
 
 /* /api/reports/stock-gallery
 
@@ -29,11 +30,9 @@ import { escapeRegex } from '@/lib/validate';
      Age           = the oldest unit (stockAge when the import supplied it,
                      else counted from stockDate)
 
-   Images: the unit's own photo (barcodeLabel.imageUrl / filePath) through
-   lib/inventory.js imageUrl(), then the Item master's image, then a
-   placeholder rendered by the screen. Nothing is invented - an item with no
-   photo has none, and /api/reports/master-stock-report/missing-images exists
-   precisely because many do not.
+   The gallery keeps each photo and its barcode/item identifiers on the
+   same source row. Fallbacks come from the exact mobile barcode record and
+   then the matching Item Master record.
 
    `?units=1&barcodeNo=...` answers the Stock Gallery detail drawer with the
    individual stock rows behind that barcode card.
@@ -455,6 +454,7 @@ export async function GET(req) {
   range('$age', 'ageMin', 'ageMax');
 
   const isExport = sp.get('export') === '1';
+  const galleryPhotos = !stockImageReport && !isExport;
   const EXPORT_CAP = 20000;
   const EXPORT_PAGE_MAX = 20000;
   const allowed = perPage;
@@ -486,6 +486,12 @@ export async function GET(req) {
 
   const pipeline = [
     { $match: filter },
+    ...(galleryPhotos ? [{ $set: {
+      _hasGalleryPhoto: { $or: [
+        { $ne: [{ $ifNull: ['$imageUrl', ''] }, ''] },
+        { $ne: [{ $ifNull: ['$filePath', ''] }, ''] },
+      ] },
+    } }] : []),
     {
       $group: {
         _id: stockImageReport
@@ -510,8 +516,22 @@ export async function GET(req) {
         rsp: { $max: toNum('$retailPrice') },
         age: { $max: UNIT_AGE },
         supplierKeys: { $addToSet: '$supplierId' },
-        image: { $max: '$imageUrl' },
-        filePath: { $max: '$filePath' },
+        ...(stockImageReport && !isExport ? {
+          image: { $max: '$imageUrl' },
+          filePath: { $max: '$filePath' },
+        } : {}),
+        ...(galleryPhotos ? {
+          galleryPhoto: { $top: {
+            sortBy: { _hasGalleryPhoto: -1, updatedAt: -1, _id: 1 },
+            output: {
+              imageUrl: '$imageUrl', filePath: '$filePath', itemId: '$itemId', itemCode: '$itemCode',
+              barcodeNo: '$barcodeNo', barcodeGenerated: '$barcodeGenerated',
+            },
+          } },
+          galleryItemIds: { $addToSet: '$itemId' },
+          galleryItemCodes: { $addToSet: '$itemCode' },
+          galleryBarcodes: { $addToSet: '$barcodeGenerated' },
+        } : {}),
         barcodeNo: { $first: '$barcodeNo' },
         barcodeGenerated: { $first: '$barcodeGenerated' },
         itemId: { $max: '$itemId' },
@@ -568,14 +588,14 @@ export async function GET(req) {
   const raw = facet?.rows || [];
 
   /* ---- one batched pass for the names, groups, suppliers and images ---- */
-  const ids = raw.filter((r) => r.itemId).map((r) => String(r.itemId));
-  const codes = [...new Set(raw.flatMap((r) => [s(r.itemCode), s(r.itemName)]).filter(Boolean))];
+  const ids = raw.flatMap(r => [r.itemId, ...(r.galleryItemIds || [])]).map(s).filter(isValidObjectId);
+  const codes = [...new Set(raw.flatMap((r) => [s(r.itemCode), s(r.itemName), ...(r.galleryItemCodes || []).map(s)]).filter(Boolean))];
 
   const itemOr = [];
   if (ids.length) itemOr.push({ _id: { $in: [...new Set(ids)] } });
   if (codes.length) itemOr.push({ itemCode: { $in: codes } }, { name: { $in: codes } });
   const itemDocs = itemOr.length
-    ? await Item.find({ $or: itemOr }).select('itemCode name image subGroupId').lean()
+    ? await Item.find({ $or: itemOr }).select('itemCode name image subGroupId businessId').lean()
     : [];
 
   const itemById = new Map();
@@ -603,24 +623,22 @@ export async function GET(req) {
   const cardSupplierKeys = [...new Set(raw.flatMap((row) => row.supplierKeys || []).map(s).filter(Boolean))];
   const vendors = await loadSupplierMap(cardSupplierKeys, scope.businessId);
 
-  const imageBarcodeKeys = isExport
-    ? []
-    : [...new Set(raw.map((row) => s(row.barcodeGenerated)).filter(Boolean))];
-  const imageItemCodes = isExport
-    ? []
-    : [...new Set(raw.map((row) => s(row.itemCode)).filter(Boolean))];
+  const imageBarcodeKeys = galleryPhotos ? galleryBarcodeLookups(raw)
+    : isExport ? [] : [...new Set(raw.map((row) => s(row.barcodeGenerated)).filter(Boolean))];
+  const imageItemCodes = stockImageReport && !isExport
+    ? [...new Set(raw.map((row) => s(row.itemCode)).filter(Boolean))] : [];
   const imageLookups = [];
   if (imageBarcodeKeys.length) imageLookups.push({ barcodeGenerated: { $in: imageBarcodeKeys } });
   if (imageItemCodes.length) imageLookups.push({ itemCode: { $in: imageItemCodes } });
   const productImages = imageLookups.length
     ? await ProductImage.find({ $or: imageLookups })
       .sort({ updatedAt: -1, _id: -1 })
-      .select('barcodeGenerated itemCode imageUrl filePath')
+      .select('barcodeGenerated itemCode imageUrl filePath businessId locationId')
       .lean()
     : [];
   const productImageByBarcode = new Map();
   const productImageByItemCode = new Map();
-  productImages.forEach((photo) => {
+  if (stockImageReport) productImages.forEach((photo) => {
     const url = imageUrl(s(photo.imageUrl) || s(photo.filePath));
     if (!url) return;
     const barcode = s(photo.barcodeGenerated).toLowerCase();
@@ -628,6 +646,7 @@ export async function GET(req) {
     if (barcode && !productImageByBarcode.has(barcode)) productImageByBarcode.set(barcode, url);
     if (itemCode && !productImageByItemCode.has(itemCode)) productImageByItemCode.set(itemCode, url);
   });
+  const galleryImages = galleryPhotos ? stockGalleryImageResolver(itemDocs, productImages) : null;
 
   const cardLocationIds = stockImageReport
     ? []
@@ -650,7 +669,8 @@ export async function GET(req) {
       .filter(Boolean);
     const qoh = r2(r.qoh);
     const value = r2(r.value);
-    const rowBarcodeImage = imageUrl(s(r.image) || s(r.filePath), s(r.barcodeNo));
+    const rowBarcodeImage = stockImageReport && !isExport ? imageUrl(s(r.image) || s(r.filePath), s(r.barcodeNo)) : '';
+    const imageCandidates = galleryImages?.(r) || [];
     return {
       cardKey: stockImageReport
         ? ''
@@ -679,10 +699,9 @@ export async function GET(req) {
       locationName: stockImageReport
         ? ''
         : (cardLocationNames.get(s(r.locationId)) || (s(r.locationId) ? s(r.locationId) : 'Unassigned')),
-      imageUrl: (stockImageReport
-        ? productImageByBarcode.get(s(r.barcodeGenerated).toLowerCase())
-        : rowBarcodeImage)
-        || productImageByBarcode.get(s(r.barcodeGenerated).toLowerCase())
+      ...(galleryPhotos ? { imageCandidates } : {}),
+      imageUrl: !stockImageReport ? (imageCandidates[0] || '')
+        : productImageByBarcode.get(s(r.barcodeGenerated).toLowerCase())
         || productImageByItemCode.get(s(item?.itemCode || r.itemCode).toLowerCase())
         || rowBarcodeImage
         || imageUrl(s(item?.image)),
