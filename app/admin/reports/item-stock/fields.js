@@ -1,6 +1,6 @@
 /* Item Stock Report - spec.
 
-   Opening, inward, outward and closing stock, four ways.
+   Opening, inward, outward and closing stock by group, item detail and barcode.
 
    HOW THE NUMBERS ARE DERIVED. Every stock event is recorded in the movement
    ledger (models/StockMovement.js) as it happens, so:
@@ -130,24 +130,6 @@ export const REPORT = {
           { k: 'location', t: 'Location Name' },
           { k: 'group', t: 'Group Name' },
           { k: 'code', t: 'Item Code' },
-          { k: 'itemName', t: 'Item Name' },
-          { k: 'uom', t: 'UOM' },
-          ...MOVEMENT,
-          ...BREAKDOWN,
-        ],
-      }],
-    },
-    {
-      k: 'itemwise',
-      label: 'Item Wise Summary',
-      sections: [{
-        key: 'itemwise',
-        title: 'Item Wise Summary',
-        totalsRow: true,
-        columns: [
-          { k: 'code', t: 'Item Code' },
-          { k: 'itemName', t: 'Item Name' },
-          { k: 'group', t: 'Group Name' },
           { k: 'uom', t: 'UOM' },
           ...MOVEMENT,
           ...BREAKDOWN,
@@ -169,7 +151,6 @@ export const REPORT = {
           { k: 'type', t: 'Event' },
           { k: 'barcodeNo', t: 'Barcode' },
           { k: 'code', t: 'Item Code' },
-          { k: 'itemName', t: 'Item Name' },
           { k: 'uom', t: 'UOM' },
           { k: 'inwardQty', t: 'Inward', f: 'amount', total: true },
           { k: 'outwardQty', t: 'Outward', f: 'amount', total: true },

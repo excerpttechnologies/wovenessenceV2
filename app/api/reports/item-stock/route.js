@@ -82,7 +82,7 @@ export const GET = handler(async (req) => {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const { page, perPage } = pageOf(sp);
-  const tab = ['detailed', 'itemwise', 'movementwise'].includes(sp.get('tab'))
+  const tab = ['detailed', 'movementwise'].includes(sp.get('tab'))
     ? sp.get('tab') : 'groupwise';
 
   const from = sp.get('fromDate');
@@ -525,49 +525,7 @@ export const GET = handler(async (req) => {
   };
 
   let list;
-  if (tab === 'itemwise') {
-    /* consolidated across locations - one row per item, no duplicate codes */
-    const byCode = new Map();
-    finished.forEach((r) => {
-      if (!byCode.has(r.code)) {
-        byCode.set(r.code, {
-          ...r,
-          _id: r.code,
-          location: '',
-          locationId: '',
-          open: 0, inward: 0, outwardAbs: 0, received: 0, transferredIn: 0,
-          transferredOut: 0, sold: 0, returned: 0, adjusted: 0, events: 0,
-          closeQty: 0, closeValue: 0,
-        });
-      }
-      const row = byCode.get(r.code);
-      ['open', 'inward', 'outwardAbs', 'received', 'transferredIn', 'transferredOut',
-        'sold', 'returned', 'adjusted', 'events', 'closeValue'].forEach((k) => {
-        row[k] = num(row[k]) + num(r[k]);
-      });
-    });
-    list = [...byCode.values()].map((r) => {
-      const closeQty = r2(r.open + r.inward - r.outwardAbs);
-      return {
-        ...r,
-        open: r2(r.open),
-        inward: r2(r.inward),
-        outward: r2(r.outwardAbs),
-        outwardAbs: r2(r.outwardAbs),
-        closeQty,
-        /* Sum each location's closeValue so Item Wise Summary always matches
-           Group Wise Summary and Group Wise Detailed exactly. */
-        closeValue: r2(r.closeValue),
-        rate: closeQty > 0 ? r2(r.closeValue / closeQty) : r2(r.rate),
-        received: r2(r.received),
-        transferredIn: r2(r.transferredIn),
-        transferredOut: r2(r.transferredOut),
-        sold: r2(r.sold),
-        returned: r2(r.returned),
-        adjusted: r2(r.adjusted),
-      };
-    }).sort((a, b) => b.closeValue - a.closeValue || a.code.localeCompare(b.code));
-  } else if (tab === 'detailed') {
+  if (tab === 'detailed') {
     list = finished
       .map((r) => ({ ...r, _id: r.key }))
       .sort((a, b) => a.location.localeCompare(b.location)
