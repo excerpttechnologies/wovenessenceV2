@@ -40,9 +40,9 @@ const BREAKDOWN = [
 export const REPORT = {
   slug: 'item-stock',
   title: 'Item Stock Report',
-  subtitle: 'Opening, inward, outward and closing stock, by group or by item code.',
+  subtitle: 'Opening, inward, outward and closing stock reconciled in IST (PC & MTR separated).',
   filterTitle: 'Item Stock Report Filters',
-  hint: 'Opening, inward, outward and closing stock for the selected window. The tabs share these filters.',
+  hint: 'Close Qty = Open Qty + Inward Qty − Outward Qty. All outward figures are shown as positive quantities across all tabs.',
   exportAll: true,
   perPage: 15,
   /* The Location filter offers All Locations, and choosing it overrides the
@@ -59,16 +59,24 @@ export const REPORT = {
   ],
 
   tiles: [
-    { k: 'totalGroups', label: 'Total Groups', icon: 'grid', cls: 'bg-[#a9dfe8]', f: 'count' },
-    { k: 'openQty', label: 'Total Open Qty', icon: 'box', cls: 'bg-[#f4a7bb]' },
-    { k: 'inwardQty', label: 'Total Inward Qty', icon: 'plus', cls: 'bg-[#90ddc4]' },
-    { k: 'outwardQty', label: 'Total Outward Qty', icon: 'shuffle', cls: 'bg-[#f3a898]' },
-    { k: 'closeQty', label: 'Total Close Qty', icon: 'bag', cls: 'bg-[#e3c765]' },
-    { k: 'closeValue', label: 'Total Close Value', icon: 'register', cls: 'bg-[#c9b6e4]' },
-    { k: 'receivedQty', label: 'Received (GRC)', icon: 'box', cls: 'bg-[#b7e4c7]' },
-    { k: 'transferredOutQty', label: 'Transferred Out', icon: 'shuffle', cls: 'bg-[#ffd6a5]' },
-    { k: 'soldQty', label: 'Sold', icon: 'cart', cls: 'bg-[#a0c4ff]' },
-    { k: 'returnedQty', label: 'Returned', icon: 'undo', cls: 'bg-[#ffadad]' },
+    /* Row 1: Groups + Opening & Inward (PC / MTR separated) */
+    { k: 'totalGroups', label: 'Total Groups', icon: 'grid', cls: 'bg-[#e0f2fe] text-[#0c4a6e]', f: 'count' },
+    { k: 'openPc', label: 'Open (PC)', icon: 'box', cls: 'bg-[#fce7f3] text-[#831843]' },
+    { k: 'openMtr', label: 'Open (MTR)', icon: 'box', cls: 'bg-[#fdf2f8] text-[#9d174d]' },
+    { k: 'inwardPc', label: 'Inward (PC)', icon: 'plus', cls: 'bg-[#d1fae5] text-[#065f46]' },
+    { k: 'inwardMtr', label: 'Inward (MTR)', icon: 'plus', cls: 'bg-[#ecfdf5] text-[#047857]' },
+    /* Row 2: Outward & Closing (PC / MTR separated) + Valuation */
+    { k: 'outwardPc', label: 'Outward (PC)', icon: 'shuffle', cls: 'bg-[#fee2e2] text-[#991b1b]' },
+    { k: 'outwardMtr', label: 'Outward (MTR)', icon: 'shuffle', cls: 'bg-[#fef2f2] text-[#b91c1c]' },
+    { k: 'closePc', label: 'Close (PC)', icon: 'bag', cls: 'bg-[#fef3c7] text-[#92400e]' },
+    { k: 'closeMtr', label: 'Close (MTR)', icon: 'bag', cls: 'bg-[#fffbeb] text-[#b45309]' },
+    { k: 'closeValue', label: 'Close Value (₹)', icon: 'register', cls: 'bg-[#ede9fe] text-[#5b21b6]' },
+    /* Row 3: Movement Breakdown */
+    { k: 'receivedQty', label: 'Received (GRC)', icon: 'box', cls: 'bg-[#dcfce7] text-[#166534]' },
+    { k: 'transferredInQty', label: 'Transfer In', icon: 'shuffle', cls: 'bg-[#e0f2fe] text-[#075985]' },
+    { k: 'transferredOutQty', label: 'Transfer Out', icon: 'shuffle', cls: 'bg-[#ffedd5] text-[#9a3412]' },
+    { k: 'soldQty', label: 'Sold', icon: 'cart', cls: 'bg-[#dbeafe] text-[#1e40af]' },
+    { k: 'returnedQty', label: 'Returned', icon: 'undo', cls: 'bg-[#ffe4e6] text-[#9f1239]' },
   ],
 
   tabs: [
@@ -137,7 +145,10 @@ export const REPORT = {
           { k: 'barcodeNo', t: 'Barcode' },
           { k: 'code', t: 'Item Code' },
           { k: 'itemName', t: 'Item Name' },
-          { k: 'qty', t: 'Qty', f: 'amount', total: true },
+          { k: 'uom', t: 'UOM' },
+          { k: 'inwardQty', t: 'Inward', f: 'amount', total: true },
+          { k: 'outwardQty', t: 'Outward', f: 'amount', total: true },
+          { k: 'qty', t: 'Net Qty', f: 'amount', total: true },
           { k: 'from', t: 'From' },
           { k: 'to', t: 'To' },
           { k: 'refNo', t: 'Document' },

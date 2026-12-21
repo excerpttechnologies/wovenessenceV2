@@ -89,8 +89,11 @@ export const GET = handler(async (req) => {
   const to = sp.get('toDate');
   if (!from || !to) return json({ error: 'Date From and Date To are required.' }, 422);
 
-  const start = new Date(from);
-  const end = new Date(to + 'T23:59:59.999');
+  /* Explicit Asia/Kolkata (IST, UTC+05:30) day boundaries so server timezone
+     never shifts 00:00–05:30 AM IST movements into the previous day or leaks
+     the next day's early movements into the current window. */
+  const start = new Date(`${from}T00:00:00.000+05:30`);
+  const end = new Date(`${to}T23:59:59.999+05:30`);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
     return json({ error: 'Date From and Date To must be valid dates.' }, 422);
   }
@@ -100,9 +103,9 @@ export const GET = handler(async (req) => {
 
   /* AGGREGATION DOES NOT CAST. scopeOf() hands back ids as strings; Mongoose
      casts those for find(), but not inside an aggregation pipeline's $match.
-     Cast explicitly. */
+     Match both ObjectId and string so legacy string-typed rows are included. */
   const base = { type: { $in: [...INBOUND, ...OUTBOUND] } };
-  if (scope.businessId) base.businessId = toId(scope.businessId);
+  if (scope.businessId) base.businessId = { $in: [toId(scope.businessId), String(scope.businessId)] };
 
   /* A location is affected when it is the inbound destination or the outbound
      source - never merely the other end of a transfer. */
@@ -222,6 +225,12 @@ export const GET = handler(async (req) => {
         status: BARCODE_STATUS.IN_STOCK,
         itemCode: { $nin: ['', null] },
         ...(locVal ? { currentLocationId: locVal } : {}),
+        $expr: {
+          $gt: [
+            { $convert: { input: { $ifNull: ['$qtyNum', '$qty'] }, to: 'double', onError: 0, onNull: 0 } },
+            0,
+          ],
+        },
       },
     },
     {
@@ -241,7 +250,7 @@ export const GET = handler(async (req) => {
           $sum: {
             $convert: {
               input: { $ifNull: ['$qtyNum', '$qty'] },
-              to: 'double', onError: 1, onNull: 1,
+              to: 'double', onError: 0, onNull: 0,
             },
           },
         },
@@ -277,7 +286,7 @@ export const GET = handler(async (req) => {
      (125,500,622.23 against 101,199,163.65), so each row is valued where it
      sits and a code with no barcode row at that location falls back to the
      code's rate across locations. */
-  const QTY_OF = { $max: [0, { $convert: { input: { $ifNull: ['$qtyNum', '$qty'] }, to: 'double', onError: 1, onNull: 1 } }] };
+  const QTY_OF = { $max: [0, { $convert: { input: { $ifNull: ['$qtyNum', '$qty'] }, to: 'double', onError: 0, onNull: 0 } }] };
   const rateRows = !cashier && codes.length
     ? await BarcodeLabel.aggregate([
       {
@@ -418,6 +427,17 @@ export const GET = handler(async (req) => {
 
   const search = String(sp.get('itemSearch') || '').trim().toLowerCase();
 
+  const normalizeUom = (u) => {
+    const s = String(u || '').trim().toUpperCase();
+    if (!s) return '';
+    if (s.startsWith('MTR') || s.startsWith('METER') || s.startsWith('METRE')) return 'MTR';
+    if (s.startsWith('PC') || s.startsWith('PCS') || s.startsWith('PIECE')) return 'PC';
+    return s;
+  };
+  const sumUom = (list, k, uom) => r2(
+    list.reduce((a, x) => a + (normalizeUom(x.uom) === uom ? (Number(x[k]) || 0) : 0), 0)
+  );
+
   /* --------------------------------------------------------- finish ----- */
   const finished = [...byItemLoc.values()]
     .map((r) => {
@@ -436,11 +456,11 @@ export const GET = handler(async (req) => {
         groupId: gid,
         location: locName.get(r.locId) || '(unassigned)',
         locationId: r.locId,
-        uom: r.uom || '',
+        uom: normalizeUom(r.uom),
         open: r2(r.open),
         inward: r2(r.inward),
-        /* outward prints negative, as the deployed tile does */
-        outward: r2(-r.outwardAbs),
+        /* outward displayed as a positive magnitude: Close = Open + Inward - Outward */
+        outward: r2(r.outwardAbs),
         outwardAbs: r2(r.outwardAbs),
         received: r.received,
         transferredIn: r.transferredIn,
@@ -487,7 +507,7 @@ export const GET = handler(async (req) => {
       });
     });
     return [...acc.values()].map((r) => {
-      const out = { ...r, outward: r2(-r.outwardAbs) };
+      const out = { ...r, outward: r2(r.outwardAbs) };
       ['open', 'inward', 'outwardAbs', 'received', 'transferredIn', 'transferredOut',
         'sold', 'returned', 'adjusted', 'closeQty', 'closeValue'].forEach((k) => {
         out[k] = r2(out[k]);
@@ -514,7 +534,7 @@ export const GET = handler(async (req) => {
       }
       const row = byCode.get(r.code);
       ['open', 'inward', 'outwardAbs', 'received', 'transferredIn', 'transferredOut',
-        'sold', 'returned', 'adjusted', 'events'].forEach((k) => {
+        'sold', 'returned', 'adjusted', 'events', 'closeValue'].forEach((k) => {
         row[k] = num(row[k]) + num(r[k]);
       });
     });
@@ -524,10 +544,13 @@ export const GET = handler(async (req) => {
         ...r,
         open: r2(r.open),
         inward: r2(r.inward),
-        outward: r2(-r.outwardAbs),
+        outward: r2(r.outwardAbs),
         outwardAbs: r2(r.outwardAbs),
         closeQty,
-        closeValue: r2(closeQty * r.rate),
+        /* Sum each location's closeValue so Item Wise Summary always matches
+           Group Wise Summary and Group Wise Detailed exactly. */
+        closeValue: r2(r.closeValue),
+        rate: closeQty > 0 ? r2(r.closeValue / closeQty) : r2(r.rate),
         received: r2(r.received),
         transferredIn: r2(r.transferredIn),
         transferredOut: r2(r.transferredOut),
@@ -570,19 +593,26 @@ export const GET = handler(async (req) => {
         }
         return true;
       })
-      .map((e) => ({
-        _id: String(e._id),
-        at: e.at,
-        type: String(e.type).replace(/_/g, ' '),
-        barcodeNo: cashier ? cashierBarcode(e.barcodeNo) : e.barcodeNo,
-        code: e.itemCode,
-        itemName: cashier ? itemByCode.get(String(e.itemCode))?.name || '' : e.itemName,
-        qty: r2(e.qty),
-        from: evLocName.get(String(e.fromLocationId || '')) || '-',
-        to: evLocName.get(String(e.toLocationId || '')) || '-',
-        ...(!cashier ? { refNo: e.refNo || '', reason: e.reason || '' } : {}),
-        user: e.userName || e.userEmail || '',
-      }));
+      .map((e) => {
+        const isInbound = INBOUND.includes(e.type);
+        const absQty = r2(Math.abs(num(e.qty)));
+        return {
+          _id: String(e._id),
+          at: e.at,
+          type: String(e.type).replace(/_/g, ' '),
+          barcodeNo: cashier ? cashierBarcode(e.barcodeNo) : e.barcodeNo,
+          code: e.itemCode,
+          itemName: cashier ? itemByCode.get(String(e.itemCode))?.name || '' : e.itemName,
+          uom: normalizeUom(e.uom),
+          inwardQty: isInbound ? absQty : 0,
+          outwardQty: isInbound ? 0 : absQty,
+          qty: r2(isInbound ? absQty : -absQty),
+          from: evLocName.get(String(e.fromLocationId || '')) || '-',
+          to: evLocName.get(String(e.toLocationId || '')) || '-',
+          ...(!cashier ? { refNo: e.refNo || '', reason: e.reason || '' } : {}),
+          user: e.userName || e.userEmail || '',
+        };
+      });
   } else {
     list = roll(
       (r) => r.locationId + '|' + r.group,
@@ -609,9 +639,17 @@ export const GET = handler(async (req) => {
     tiles: {
       totalGroups: groupCount,
       openQty: sum(finished, 'open'),
+      openPc: sumUom(finished, 'open', 'PC'),
+      openMtr: sumUom(finished, 'open', 'MTR'),
       inwardQty: sum(finished, 'inward'),
-      outwardQty: r2(-sum(finished, 'outwardAbs')),
+      inwardPc: sumUom(finished, 'inward', 'PC'),
+      inwardMtr: sumUom(finished, 'inward', 'MTR'),
+      outwardQty: sum(finished, 'outwardAbs'),
+      outwardPc: sumUom(finished, 'outwardAbs', 'PC'),
+      outwardMtr: sumUom(finished, 'outwardAbs', 'MTR'),
       closeQty: sum(finished, 'closeQty'),
+      closePc: sumUom(finished, 'closeQty', 'PC'),
+      closeMtr: sumUom(finished, 'closeQty', 'MTR'),
       ...(!cashier ? { closeValue: sum(finished, 'closeValue') } : {}),
       receivedQty: sum(finished, 'received'),
       transferredInQty: sum(finished, 'transferredIn'),
@@ -622,11 +660,13 @@ export const GET = handler(async (req) => {
     sections: [{
       rows: cashier ? rowsOut.map(({ closeValue, rate, ...safe }) => safe) : rowsOut,
       count: p.total,
-      totals: tab === 'movementwise' ? { qty: sum(list, 'qty') } : {
-        open: sum(list, 'open'), inward: sum(list, 'inward'),
-        outward: r2(-sum(list, 'outwardAbs')), closeQty: sum(list, 'closeQty'),
-        ...(!cashier ? { closeValue: sum(list, 'closeValue') } : {}),
-      },
+      totals: tab === 'movementwise'
+        ? { inwardQty: sum(list, 'inwardQty'), outwardQty: sum(list, 'outwardQty'), qty: sum(list, 'qty') }
+        : {
+          open: sum(list, 'open'), inward: sum(list, 'inward'),
+          outward: sum(list, 'outwardAbs'), closeQty: sum(list, 'closeQty'),
+          ...(!cashier ? { closeValue: sum(list, 'closeValue') } : {}),
+        },
     }],
     total: p.total,
     pages: p.pages,
