@@ -7,6 +7,7 @@ import PurchaseTerm from '@/models/PurchaseTerm';
 import { requireSession } from '@/lib/session';
 import { amountInWords } from '@/lib/amountWords';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { attachInvoiceBarcodes } from '@/lib/purchaseInvoiceBarcodes';
 
 /* /api/purchase-invoice/<id>/download
    Downloads the purchase invoice as a standalone HTML file that can be
@@ -74,7 +75,7 @@ export async function GET(req, { params }) {
     inv.purchaseTermId ? PurchaseTerm.findById(inv.purchaseTermId).lean() : null,
   ]);
 
-  const items = Array.isArray(inv.items) ? inv.items : [];
+  const items = await attachInvoiceBarcodes(inv, Array.isArray(inv.items) ? inv.items : []);
   const hsn = hsnSummary(items);
 
   const headDiscount = inv.taxableValue * (inv.discountPercent / 100);
@@ -216,7 +217,7 @@ export async function GET(req, { params }) {
           <tr>
             <th style="width: 52px;">Sl No.</th>
             <th style="width: 90px;">Item Code</th>
-            <th>Item Name</th>
+            <th>Barcode No</th>
             <th style="width: 84px;">Bill Sl No.</th>
             <th style="width: 92px;">HSN</th>
             <th style="width: 52px;">Qty</th>
@@ -232,7 +233,7 @@ export async function GET(req, { params }) {
             <tr>
               <td class="text-center">${i + 1}</td>
               <td class="text-center">${r.itemCode ?? ''}</td>
-              <td class="text-center">${r.itemName ?? ''}</td>
+              <td class="text-center">${r.barcodeNo || '—'}</td>
               <td class="text-center">${r.billSlNo ?? i + 1}</td>
               <td class="text-center">${r.hsn ?? ''}</td>
               <td class="text-center">${num(r.qty)}</td>

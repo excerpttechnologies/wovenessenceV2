@@ -90,14 +90,14 @@ function InvoiceDocument({ data, paperRef }) {
             <col key={index} style={{ width: width + '%' }} />
           )}</colgroup>
           <thead>
-            <tr>{['Sl No.', 'Item Code', 'Item Name', 'Bill Sl No.', 'HSN', 'Qty', 'Rate', 'Discount', 'Final Rate', 'Amount']
+            <tr>{['Sl No.', 'Item Code', 'Barcode No', 'Bill Sl No.', 'HSN', 'Qty', 'Rate', 'Discount', 'Final Rate', 'Amount']
               .map((heading) => <th key={heading}>{heading}</th>)}</tr>
           </thead>
           <tbody>
             {items.length === 0 && <tr><td colSpan={10}>This invoice has no line items.</td></tr>}
             {items.map((line, index) => (
               <tr key={index}>
-                <td>{index + 1}</td><td>{line.itemCode}</td><td>{line.itemName}</td>
+                <td>{index + 1}</td><td>{line.itemCode}</td><td>{line.barcodeNo || '—'}</td>
                 <td>{line.billSlNo ?? index + 1}</td><td>{line.hsn}</td><td>{line.qty ?? '—'}</td>
                 <td className="pi-number">{money(line.purchaseRate)}</td>
                 <td className="pi-number">{money(line.discount)}</td>

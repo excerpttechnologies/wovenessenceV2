@@ -7,6 +7,7 @@ import { Supplier } from '@/lib/contacts';
 import PurchaseTerm from '@/models/PurchaseTerm';
 import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess, resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { attachInvoiceBarcodes } from '@/lib/purchaseInvoiceBarcodes';
 
 /* /api/purchase-invoice/<id>/print
 
@@ -39,7 +40,7 @@ export async function GET(req, { params }) {
     inv.purchaseTermId ? PurchaseTerm.findById(inv.purchaseTermId).lean() : null,
   ]);
 
-  const items = Array.isArray(inv.items) ? inv.items : [];
+  const items = await attachInvoiceBarcodes(inv, Array.isArray(inv.items) ? inv.items : []);
 
   return json({
     business: business && {
