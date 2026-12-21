@@ -3147,6 +3147,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
       Object.entries(cfg.fixedQuery || {}).forEach(([k, v]) => {
         if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
       });
+      if (cfg.fixedQuery?.includeReturns === 1) qs.set("export", "1");
 
       const r = await fetch(cfg.endpoint + "?" + qs, { cache: "no-store" });
       const d = await r.json().catch(() => ({}));
@@ -3168,6 +3169,11 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
     /* One at a time. A second click while the first is still collecting
        would fetch the whole set twice and hand back two files. */
     if (exporting) return;
+    const printWindow = kind === "pdf" && cfg.fixedQuery?.includeReturns === 1 ? window.open("", "_blank") : null;
+    if (kind === "pdf" && cfg.fixedQuery?.includeReturns === 1 && !printWindow) {
+      setError("Allow pop-ups to print or save the POS list as PDF.");
+      return;
+    }
     setExporting(true);
     setExportingLabel("Collecting every row the filter matches for the download...");
     try {
@@ -3180,7 +3186,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
       } else if (kind === "excel") {
         download(fileBase + ".xls", toXlsHtml(cfg.title, headers, body, exportNumericCols()), "application/vnd.ms-excel");
       } else {
-        printTable(cfg.title, headers, body);
+        printTable(cfg.title, headers, body, printWindow);
       }
 
       /* Said out loud rather than silently short - a truncated export that
@@ -3189,6 +3195,7 @@ export default function ListView({ cfg, slug, reloadKey = 0 }) {
         ? `Exported the first ${body.length} rows. Narrow the filter to take the rest.`
         : null);
     } catch (e) {
+      printWindow?.close();
       setError(`Could not build the export - ${e.message || "the server did not answer."}`);
     } finally {
       setExporting(false);

@@ -1,8 +1,10 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Icon from './Icon';
 import { sameBarcode } from '@/lib/barcodeValue';
+import { proratedReturnValue } from '@/lib/posFinancials';
+import { notifyPosTransactionChanged } from '@/lib/posRefresh';
 
 const REASONS = ['Damaged', 'Wrong Size', 'Wrong Item', 'Not Satisfied', 'Other'];
 const REFUND_MODES = ['Cash', 'UPI', 'Card', 'Bank Deposit'];
@@ -13,10 +15,10 @@ const money = (v) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDig
 
 function lineRefundForQty(line, qty) {
   const soldQty = Number(line?.soldQty ?? line?.qty) || 1;
-  const fullNet = Number(line?.netAmount ?? line?.refundValue ?? 0) || 0;
+  const fullNet = Number(line?.creditValue ?? line?.netAmount ?? line?.refundValue ?? 0) || 0;
   const q = Number(qty) || 0;
   if (q <= 0 || soldQty <= 0) return 0;
-  return round2((fullNet * q) / soldQty);
+  return proratedReturnValue(fullNet, soldQty, q, line.returnedQty);
 }
 
 /**
@@ -43,6 +45,8 @@ export default function PosInvoiceReturnModal({
   const [pickedQtys, setPickedQtys] = useState({});
   const [reason, setReason] = useState(REASONS[0]);
   const [refundMode, setRefundMode] = useState(REFUND_MODES[0]);
+  const returnRequestId = useRef('');
+  const returnSaving = useRef(false);
   const [refundAmount, setRefundAmount] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -127,7 +131,7 @@ export default function PosInvoiceReturnModal({
   const negativeRefund = refund < 0;
 
   async function submitRefund() {
-    if (saving || !sale) return;
+    if (returnSaving.current || !sale) return;
     setError('');
     if (!pickedEntries.length) {
       setError('Select at least one returnable barcode.');
@@ -141,6 +145,8 @@ export default function PosInvoiceReturnModal({
       setError(`Refund amount must be between 0 and ${money(maxRefund)}.`);
       return;
     }
+    returnSaving.current = true;
+    returnRequestId.current ||= globalThis.crypto?.randomUUID?.() || '';
     setSaving(true);
     try {
       const r = await fetch('/api/sell-pos-return', {
@@ -161,6 +167,7 @@ export default function PosInvoiceReturnModal({
             notes,
             refundMode,
             refundAmount: refundAmount === '' ? undefined : refund,
+            returnRequestId: returnRequestId.current,
             customerName: sale.invoice.customerSnapshot?.businessName || '',
           },
         }),
@@ -171,10 +178,12 @@ export default function PosInvoiceReturnModal({
         return;
       }
       setDone(d);
+      notifyPosTransactionChanged();
       onReturnCompleted?.(d);
     } catch {
       setError('Could not reach the server.');
     } finally {
+      returnSaving.current = false;
       setSaving(false);
     }
   }

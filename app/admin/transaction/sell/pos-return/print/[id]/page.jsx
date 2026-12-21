@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useParams, useRouter } from 'next/navigation';
 import BarcodeSvg from '@/components/BarcodeSvg';
 import Icon from '@/components/Icon';
+import { isPosCreditMode } from '@/lib/posFinancials';
 import { round2 } from '@/lib/posRounding';
 import logo from '@/bill-template/posinvoice-temp.png';
 
@@ -59,7 +60,8 @@ function ReturnInvoice({ doc, print, format }) {
     ['Taxable Amount', amount(doc.taxableAmount)],
     ['Total GST', amount(doc.taxAmount)],
     ['Total Return Amount', amount(doc.totalAmount)],
-    ['Actual Refunded Amount', amount(doc.refundAmount)],
+    ['Actual Refunded Amount', amount(isPosCreditMode(doc.refundMode) ? 0 : doc.refundAmount)],
+    ...(doc.customerCreditAmount > 0 ? [['Customer Credit', amount(doc.customerCreditAmount)]] : []),
     ['Refund Payment Mode', doc.refundMode],
     ['Payment Status', doc.paymentStatus],
   ];
@@ -224,7 +226,7 @@ export default function PrintPosReturnPage() {
     try { localStorage.setItem(FORMAT_KEY, next); } catch { /* Printing works without storage. */ }
   }
 
-  const close = () => router.push(LIST);
+  const close = () => router.push(new URLSearchParams(window.location.search).get('source') === 'pos' ? '/admin/transaction/sell/pos' : LIST);
   if (loadError || !invoice) {
     return (
       <div className="p-6">

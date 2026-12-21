@@ -817,6 +817,12 @@ export async function PUT(req, { params }) {
       };
       return original ? restoreSavedPriceFields(edited, original) : edited;
     });
+    if (target.exchangeReplacementAmount != null) {
+      doc.items = [
+        ...doc.items.filter(line => !line.isReturn),
+        ...(target.items || []).filter(line => line.isReturn),
+      ];
+    }
     /* Recompute the money figures exactly as POST does - a price or discount
        edit that left totalAmount/roundOff/sellDue stale would corrupt the
        day's takings and every report reading them. */
@@ -847,6 +853,15 @@ export async function PUT(req, { params }) {
       : round2(body.data?.totalAmount ?? target.totalAmount ?? 0);
     doc.totalAmount = roundRupee(rawNetTotal);
     doc.roundOff = round2(doc.totalAmount - rawNetTotal);
+    if (target.exchangeReplacementAmount != null) {
+      const gross = roundRupee(doc.items.filter(line => !line.isReturn)
+        .reduce((sum, line) => sum + Number(line.netAmount || 0), doc.shipping));
+      if (gross !== target.exchangeReplacementAmount || !doc.items.some(line => !line.isReturn)) {
+        return json({ error: 'Use the return or exchange workflow to change a settled replacement amount.', code: 'EXCHANGE_TOTAL_LOCKED' }, 409);
+      }
+      doc.totalAmount = target.totalAmount;
+      doc.roundOff = target.roundOff;
+    }
 
     /* Compute and apply the existing stock deltas inside a transaction. */
     reconcileStock = async (dbSession) => {
@@ -1005,8 +1020,7 @@ export async function PUT(req, { params }) {
     /* Everything derived from the split has to move with it. Without this an
        edited payment updated the rows on screen while PAID, DUE and STATUS
        kept the figures from the original sale. */
-    const existing = await PosInvoice.findById(id).select('totalAmount').lean();
-    const total = round2(doc.totalAmount ?? existing?.totalAmount ?? 0);
+    const total = round2(target.exchangeSettlementAmount ?? doc.totalAmount ?? target.totalAmount ?? 0);
     doc.paid = round2(doc.payments.reduce((sum, p) => sum + Number(p.amount || 0), 0));
     doc.sellDue = Math.max(0, round2(total - doc.paid));
     doc.paymentStatus = doc.sellDue === 0 ? 'Paid' : doc.paid > 0 ? 'Part Paid' : 'Unpaid';
@@ -1016,7 +1030,7 @@ export async function PUT(req, { params }) {
        the NEW total so an edited bill cannot silently become under/over paid */
     const paySum = round2((target.payments || []).reduce((sum, p) => sum + Number(p.amount || 0), 0));
     doc.paid = paySum;
-    doc.sellDue = Math.max(0, round2((doc.totalAmount ?? target.totalAmount ?? 0) - paySum));
+    doc.sellDue = Math.max(0, round2((target.exchangeSettlementAmount ?? doc.totalAmount ?? target.totalAmount ?? 0) - paySum));
     doc.paymentStatus = doc.sellDue === 0 ? 'Paid' : paySum > 0 ? 'Part Paid' : 'Unpaid';
   }
   if (body.data?.sellNote !== undefined) doc.sellNote = body.data.sellNote;

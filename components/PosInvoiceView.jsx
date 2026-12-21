@@ -145,11 +145,11 @@ export default function PosInvoiceView({ id, onBack, backLabel = 'Back', endpoin
   const shippingAmount = ship.totalAmount;
   const taxTotal = ship.enabled ? round2(itemsTaxTotal + ship.totalGst) : itemsTaxTotal;
   const taxableAmount = ship.enabled ? round2(itemsTaxableAmount + ship.taxableAmount) : itemsTaxableAmount;
-  const netAmount = roundRupee(doc.totalAmount != null ? doc.totalAmount : (itemsSubTotal + shippingAmount));
+  const netAmount = doc.totalAmount != null ? round2(doc.totalAmount) : roundRupee(itemsSubTotal + shippingAmount);
   const roundOff = round2(netAmount - itemsSubTotal - shippingAmount);
   /* what went back to the customer - paid over the bill, same figure as
      the printed invoice and the Payments popup */
-  const changeReturn = Math.max(0, round2(Number(doc.paid || 0) - netAmount));
+  const changeReturn = Math.max(0, round2(Number(doc.paid || 0) - Math.max(0, doc.exchangeSettlementAmount ?? netAmount)));
   const paymentsTotal = displayedPayments.reduce((sum, payment) => sum + Number(payment?.amount || 0), 0);
 
   /* THE SHARE MESSAGE the share routes send - built from this bill only. Whole

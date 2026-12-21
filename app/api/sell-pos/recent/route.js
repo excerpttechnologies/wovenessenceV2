@@ -13,6 +13,7 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { cashierHistoryOwnershipFilter } from '@/lib/posHistory';
 import { can, PERMISSIONS } from '@/lib/rbac';
+import { activePosTransaction } from '@/lib/posFinancials';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 
@@ -84,6 +85,7 @@ export async function GET(req) {
   const candidates = await barcodeCandidates([code], { businessId: b && isValidObjectId(b) ? b : null });
   const exact = { $regex: '^' + escapeRegex(code) + '$', $options: 'i' };
   const historyScope = {
+    ...activePosTransaction,
     ...cashierHistoryOwnershipFilter(session),
     ...(scope.businessFilter ? { businessId: scope.businessFilter } : {}),
     ...(scope.locationFilter ? { locationId: scope.locationFilter } : {}),
@@ -114,6 +116,7 @@ export async function GET(req) {
 
   const returns = invoices.length
     ? await PosReturn.find({
+      ...activePosTransaction,
       parentInvoiceId: { $in: invoices.map((i) => i._id) },
     }).select('parentInvoiceId items').lean()
     : [];
@@ -159,6 +162,7 @@ export async function GET(req) {
           rsp: Number(line.rsp || line.rate || 0),
           discountPct: Number(line.discountPct || 0),
           netAmount: Number(line.netAmount || 0),
+          creditValue: line.creditValue,
           salesPerson: line.salesPerson ? String(line.salesPerson) : '',
         }];
       });

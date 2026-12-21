@@ -137,11 +137,18 @@ export async function POST(req) {
     const origin = appOrigin(req);
 
     const selectedIds = Array.isArray(body.selectedIds) ? body.selectedIds : [];
+    const combinedPos = endpoint === '/api/sell-pos' && params.includeReturns === '1';
     let collected;
     if (selectedIds.length) {
       collected = await collectSelectedRows({
         ids: selectedIds,
         fetchOne: async (id) => {
+          if (combinedPos) {
+            const qs = new URLSearchParams({ ...params, export: '1', selectedTransaction: id, perPage: '1' });
+            const { response, data } = await getJson(`${origin}${endpoint}?${qs}`, req);
+            if (!response.ok) throw fetchFailure(data, response, 'POS listing');
+            return data.rows?.[0] ? { doc: data.rows[0], labels: data.labels } : null;
+          }
           const { response, data } = await getJson(`${origin}${endpoint}/${encodeURIComponent(id)}`, req);
           if (response.status === 404) return null;
           if (!response.ok) throw fetchFailure(data, response, 'record endpoint');
@@ -154,6 +161,7 @@ export async function POST(req) {
         fetchPage: async ({ page, perPage }) => {
           const qs = new URLSearchParams();
           Object.entries(params).forEach(([key, value]) => qs.set(key, value));
+          if (combinedPos) qs.set('export', '1');
           qs.set('page', String(page));
           qs.set('perPage', String(perPage || DEFAULT_EXPORT_PAGE));
           const { response, data } = await getJson(`${origin}${endpoint}?${qs.toString()}`, req);

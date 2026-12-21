@@ -14679,6 +14679,8 @@ import PosInvoiceReturnModal from '@/components/PosInvoiceReturnModal';
 import SupplierImportPanel from '@/components/SupplierImportPanel';
 import { uomTypeOf, posQtyConfig, stepPosQty, fallbackPosQty, roundStepQty } from '@/lib/barcodeUnits';
 import { round2, roundRupee } from '@/lib/posRounding';
+import { exchangeAmounts, refundableCredit, proratedReturnValue } from '@/lib/posFinancials';
+import { notifyPosTransactionChanged } from '@/lib/posRefresh';
 import { isCashierRole } from '@/lib/roles';
 import {
   DEFAULT_SHIPMENT_DETAILS,
@@ -15317,6 +15319,8 @@ function PosTillSession() {
   const [exchangeParentNo, setExchangeParentNo] = useState('');
   const [exchangeReturnId, setExchangeReturnId] = useState('');
   const [exchangeReturnNo, setExchangeReturnNo] = useState('');
+  const [existingExchangeCredit, setExistingExchangeCredit] = useState(null);
+  const exchangeRequestId = useRef('');
   const [exchangeReason, setExchangeReason] = useState('Exchange');
   const [holds, setHolds] = useState([]);
   const [showHolds, setShowHolds] = useState(false);
@@ -15507,6 +15511,11 @@ function PosTillSession() {
           setMsg(`Credit note ${ret.invoiceNo || ''} was already used on exchange invoice ${ret.exchangeInvoiceNo || ''}.`);
           return;
         }
+        if (!refundableCredit(ret)) {
+          setMsg('This return has no remaining credit to apply.');
+          return;
+        }
+        setExistingExchangeCredit({ total: ret.totalAmount, available: refundableCredit(ret) });
         if (ret.businessId) setBusiness(String(ret.businessId));
         if (ret.locationId) setLocation(String(ret.locationId));
         if (ret.customerId) setCustomer(String(ret.customerId));
@@ -15539,6 +15548,8 @@ function PosTillSession() {
           image: l.image || '',
           isReturn: true,
           creditLocked: true,
+          returnedLineNet: Number(l.netAmount),
+          returnedLineQty: Number(l.qty),
         })));
         setMsg(`Exchange credit note ${ret.invoiceNo || ''} loaded. Scan new replacement items to complete exchange.`);
       })
@@ -15951,6 +15962,7 @@ function PosTillSession() {
           ...(matchedRow?.salesPerson ? { salesPerson: matchedRow.salesPerson } : {}),
           ...(matchedRow && Number(matchedRow.rsp) >= 0 ? { rsp: matchedRow.rsp } : {}),
           ...(matchedRow && Number(matchedRow.discountPct) >= 0 ? { discountPct: matchedRow.discountPct } : {}),
+          ...(matchedRow ? { returnedLineNet: matchedRow.creditValue ?? matchedRow.netAmount, returnedLineQty: matchedRow.soldQty, previouslyReturned: matchedRow.returnedQty } : {}),
           ...(avail > 0 && avail < 1 ? { qty: avail } : {}),
         });
         setExchangeScanMode('sale');
@@ -16070,6 +16082,7 @@ function PosTillSession() {
         ...(Number(row.rsp) >= 0 ? { rsp: row.rsp } : {}),
         ...(Number(row.discountPct) >= 0 ? { discountPct: row.discountPct } : {}),
         ...(row.discountAmt !== '' && row.discountAmt != null ? { discountAmt: row.discountAmt } : {}),
+        returnedLineNet: row.creditValue ?? row.netAmount, returnedLineQty: row.soldQty, previouslyReturned: row.returnedQty,
         ...(avail > 0 && avail < 1 ? { qty: avail } : {}),
       });
       setExchangePick(null);
@@ -16588,7 +16601,9 @@ function PosTillSession() {
     /* net = gross - discount, not gross * (1 - pct): the two must sum to the
        gross exactly, otherwise a percentage like 10.5 on 1165 leaves the
        lineTotal a paisa away from discountAmount + net. */
-    const lineTotal = round2(sign * gross - discountAmount);
+    const lineTotal = row.isReturn && Number.isFinite(row.returnedLineNet) && row.returnedLineQty > 0
+      ? -proratedReturnValue(row.returnedLineNet, row.returnedLineQty, row.qty, row.previouslyReturned)
+      : round2(sign * gross - discountAmount);
     /* what the Disc % box shows: the typed text in pct mode; in amount mode
        the percentage that reproduces the amount to 2dp - editing it switches
        the line back to pct mode. */
@@ -16659,7 +16674,13 @@ function PosTillSession() {
   /* Final Net Amount rounds once to the nearest whole rupee (>= 0.50 up, < 0.50 down)
      without altering GST, taxable amount, discounts, or line totals. */
   const rawNetAmount = round2(billValue + Number(shipping || 0));
-  const netAmount = roundRupee(rawNetAmount);
+  const exchangeCheckout = !editId && (rows.some(row => row.isReturn) || Boolean(exchangeReturnId));
+  const returnValue = -round2(rows.filter(row => row.isReturn).reduce((sum, row) => sum + row.lineTotal, 0));
+  const replacementSubtotal = round2(rows.filter(row => !row.isReturn).reduce((sum, row) => sum + row.lineTotal, Number(shipping || 0)));
+  const loadedCredit = exchangeReturnId ? existingExchangeCredit : null;
+  const exchange = exchangeCheckout ? exchangeAmounts(replacementSubtotal, loadedCredit?.total ?? returnValue,
+    loadedCredit?.available ?? returnValue) : null;
+  const netAmount = exchange?.settlementDue ?? roundRupee(rawNetAmount);
 
 
 
@@ -16855,7 +16876,7 @@ function PosTillSession() {
        only on an error - on success the till leaves for the receipt. */
     if (submittingRef.current) return;
     const hasReturnLines = items.some((row) => row.isReturn);
-    if (!items.length || (!hasReturnLines && !exchangeReturnId && netAmount <= 0)) {
+    if (!items.some(row => !row.isReturn) || (!hasReturnLines && !exchangeReturnId && netAmount <= 0)) {
       setMsg('Add an item before submitting payment.');
       return;
     }
@@ -16877,6 +16898,7 @@ function PosTillSession() {
       ? shipTotals
       : { ...DEFAULT_SHIPMENT_DETAILS, enabled: false };
     submittingRef.current = true;
+    if (exchangeCheckout) exchangeRequestId.current ||= globalThis.crypto?.randomUUID?.() || '';
     setSubmitting(true);
     try {
       const paid = paymentData.payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
@@ -16911,6 +16933,8 @@ function PosTillSession() {
             exchangeInvoiceId: !editId && exchangeInvoiceId ? exchangeInvoiceId : undefined,
             exchangeReturnId: !editId && exchangeReturnId ? exchangeReturnId : undefined,
             exchangeReason: !editId && (isExchange || hasReturnLines) ? exchangeReason : undefined,
+            exchangeRefundMode: !editId ? paymentData.refundMode : undefined,
+            exchangeRequestId: exchangeCheckout ? exchangeRequestId.current : undefined,
             /* the server re-reads the balance and the master and decides for itself; this is the request, not the ruling */
             loyaltyRedeemPoints: loyaltyEligible ? redeemPoints : 0,
             loyaltySchemeId: loyaltyEligible ? (loyalty?.schemeId || '') : '',
@@ -16920,6 +16944,7 @@ function PosTillSession() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Unable to save POS invoice');
+      notifyPosTransactionChanged();
       /* billed - the refresh copy of this bill must not come back */
       try { if (draftKey) window.localStorage.removeItem(draftKey); } catch { /* nothing kept */ }
       setShippingDetails(emptyShipment());
@@ -17220,7 +17245,7 @@ function PosTillSession() {
           </div>
         </div>
       )}
-      {showMultiplePay && <MultiplePayDialog totalItems={qty} /* WHAT IS LEFT TO COLLECT, not the value of the goods. Redeemed points are a payment the server adds on top of whatever is taken here (see app/api/sell-pos/route.js), so handing this the full figure would have the cashier collect 1000 in cash on a 1000 bill already part-settled by 300 points - and the customer would pay 1300. */ totalPayable={payableAfterPoints} productPayable={roundRupee(billValue)} billingType={payMode} showShipmentControls shipmentDetails={shippingDetails} onShipmentChange={setShippingDetails} isInterstate={isInterstate} initialPayments={editId ? (editMeta?.payments || []) : []} initialSellNote={editId ? (editMeta?.sellNote || '') : ''} initialStaffNote={editId ? (editMeta?.staffNote || '') : ''} initialSalesChannel={editId ? (editMeta?.salesChannel || '') : ''} onClose={() => setShowMultiplePay(false)} onSubmit={submitPayment} saving={submitting} />}
+      {showMultiplePay && <MultiplePayDialog isExchange={exchangeCheckout} totalItems={qty} /* WHAT IS LEFT TO COLLECT, not the value of the goods. Redeemed points are a payment the server adds on top of whatever is taken here (see app/api/sell-pos/route.js), so handing this the full figure would have the cashier collect 1000 in cash on a 1000 bill already part-settled by 300 points - and the customer would pay 1300. */ totalPayable={payableAfterPoints} productPayable={roundRupee(billValue)} billingType={payMode} showShipmentControls shipmentDetails={shippingDetails} onShipmentChange={setShippingDetails} isInterstate={isInterstate} initialPayments={editId ? (editMeta?.payments || []) : []} initialSellNote={editId ? (editMeta?.sellNote || '') : ''} initialStaffNote={editId ? (editMeta?.staffNote || '') : ''} initialSalesChannel={editId ? (editMeta?.salesChannel || '') : ''} onClose={() => setShowMultiplePay(false)} onSubmit={submitPayment} saving={submitting} />}
 
       {showReturnModal && editId && (
         <PosInvoiceReturnModal
@@ -17267,6 +17292,9 @@ function PosTillSession() {
               salesPerson: canReadSalesPerson ? (l.salesPerson || salesPerson || '') : '',
               image: l.image || '',
               isReturn: true,
+              returnedLineNet: Number(l.creditValue ?? l.netAmount),
+              returnedLineQty: Number(l.soldQty ?? l.qty),
+              previouslyReturned: Number(l.returnedQty || 0),
             }));
             scannedRef.current = [];
             setItems(nextReturnItems);

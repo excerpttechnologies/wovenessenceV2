@@ -204,6 +204,11 @@ const PosInvoiceSchema = new mongoose.Schema(
     exchangeReturnId: { type: mongoose.Schema.Types.ObjectId, ref: 'posReturn', default: null, index: true },
     exchangeReturnNo: { type: String, default: '' },
     exchangeCreditAmount: { type: Number, default: 0 },
+    exchangeReplacementAmount: Number,
+    exchangeSettlementAmount: Number,
+    exchangeRefundPayments: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    exchangeRefundAmount: Number,
+    exchangeRequestId: String,
 
     /* GSTR-1 B2BA (amendments) - set by PUT /api/sell-pos/<id> when a bill is
        edited. originalDate / originalTotalAmount keep the bill as first
@@ -230,6 +235,7 @@ PosInvoiceSchema.index({ businessId: 1, customerId: 1, finYear: 1, locationId: 1
 /* Channel is an equality match on the dashboard's Instagram scope, alongside
    the same business/date range the report already uses. */
 PosInvoiceSchema.index({ businessId: 1, salesChannel: 1, date: 1 });
+PosInvoiceSchema.index({ exchangeRequestId: 1 }, { unique: true, sparse: true });
 
 export default mongoose.models.posInvoice ||
   mongoose.model('posInvoice', PosInvoiceSchema, 'posinvoice');

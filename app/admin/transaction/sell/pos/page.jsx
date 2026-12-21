@@ -1,9 +1,12 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import ListView from '@/components/ListView';
 import Icon from '@/components/Icon';
 import PosInvoiceView from '@/components/PosInvoiceView';
 import PosPaymentsView from '@/components/PosPaymentsView';
+import { useScope } from '@/components/ScopeContext';
+import { POS_TRANSACTION_CHANGED } from '@/lib/posRefresh';
 
 /* Pos - list. Columns declared here, not fetched from a registry. */
 
@@ -159,6 +162,7 @@ const CONFIG = {
      click (components/ListView.jsx) */
   pager: 'numbered',
   sortable: true,
+  fixedQuery: { includeReturns: 1 },
   scope: ["business","location","finYear"],
   addHref: "/admin/pos/add",
   /* the till opens in its own browser tab, so the list stays open here */
@@ -193,14 +197,14 @@ const CONFIG = {
      one net figure, because a day can be busy and still leave money on the
      counter - which is exactly what the two numbers together say. */
   summaryCards: [
-    { k: 'count', label: 'Total Invoices', icon: 'voucher', color: '#2563a9' },
-    { k: 'totalAmount', label: 'Total Amount', f: 'wholeAmount', icon: 'chart', color: '#7c3aed' },
-    { k: 'paid', label: 'Collected', f: 'wholeAmount', breakdown: 'paidBy', breakdownSide: 'right', icon: 'cash', color: '#16a34a' },
-    // { k: 'sellDue', label: 'Outstanding', f: 'wholeAmount' },
-    { k: 'totalQty', label: 'Qty Sold', f: 'qty', breakdown: 'qtyBy', breakdownSide: 'right', icon: 'box', color: '#f59e0b' },
+    { k: 'count', label: 'Total Invoices', breakdown: 'countBy', breakdownSide: 'right', icon: 'voucher', color: '#2563a9' },
+    { k: 'netSales', label: 'Total Amount · Net Sales', f: 'amount', breakdown: 'salesBy', breakdownSide: 'right', icon: 'chart', color: '#7c3aed' },
+    { k: 'paid', label: 'Collected', f: 'amount', breakdown: 'paidBy', breakdownSide: 'right', icon: 'cash', color: '#16a34a' },
+    { k: 'qtyHeadline', label: 'Qty Sold', icon: 'box', color: '#f59e0b' },
   ],
   filters: [
     { k: "invoiceNo", label: "Invoice No", type: "text" },
+    { k: "cashier", label: "Cashier", type: "text" },
     /* the list (and so the cards) opens on TODAY's bills (user, 05-10-2026); clear the dates
        to see older ones - Reset brings it back to today */
     { k: "startDate", label: "Start Date", type: "date", def: "today" },
@@ -216,6 +220,12 @@ const CONFIG = {
        same string, so a downloaded sheet carries the time too. */
     { k: "date", t: "Date", value: billedAt },
     { k: "invoiceNo", t: "Invoice No" },
+    { k: "transactionType", t: "Transaction Type", render: (row) => (
+      <span className={'font-semibold ' + ({ RETURN: 'text-danger', EXCHANGE: 'text-brand', SALE: 'text-okgreen' }[row.transactionType] || '')}>{row.transactionType}</span>
+    ) },
+    { k: "parentInvoice", t: "Original Invoice" },
+    { k: "cashierName", t: "Cashier" },
+    { k: "locationName", t: "Location" },
     { k: "counterName", t: "Counter" },
     { k: "customerName", t: "Customer Name" },
     { k: "customerContact", t: "Customer Contact" },
@@ -241,8 +251,12 @@ const CONFIG = {
     {
       k: "totalAmount",
       t: " Amount",
-      f: "wholeAmount",
+      f: "amount",
       render: (r) => {
+        if (r.transactionType === 'RETURN') {
+          const value = Math.abs(Number(r.totalAmount || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          return <span className="inline-flex flex-col font-semibold text-danger"><span>−₹{value}</span><span className="text-[11px]">{r.paymentStatus}</span></span>;
+        }
         const status = String(r.paymentStatus || '').trim();
         const look = PAID_LOOK[status.toLowerCase()] || { tick: false, className: 'text-inkmuted' };
         const amt = Math.round(((Number(r.totalAmount || 0)) + Number.EPSILON) * 100) / 100;
@@ -263,6 +277,7 @@ const CONFIG = {
         );
       },
     },
+    { k: "periodNet", t: "Net in Period", f: "amount" },
 
      { k: "totalItems", t: "Total Items" },
     { k: "salesPersonName", t: "Sales Person" },
@@ -272,11 +287,26 @@ const CONFIG = {
 };
 
 export default function TransactionSellPosListPage() {
+  const router = useRouter();
+  const { can, permsReady } = useScope();
+  const mayReadReturns = permsReady && can('/admin/transaction/sell/pos-return', 'read');
   /* the invoice open in a popup, and which one: 'view' or 'payments' */
   const [popup, setPopup] = useState(null);   // { id, kind }
   /* bumped after a payment is edited, so Paid / Sell Due and the cards
      refresh without losing the filters */
   const [reloadKey, setReloadKey] = useState(0);
+  useEffect(() => {
+    const refresh = () => setReloadKey((key) => key + 1);
+    const storage = (event) => { if (event.key === POS_TRANSACTION_CHANGED) refresh(); };
+    window.addEventListener('focus', refresh);
+    window.addEventListener(POS_TRANSACTION_CHANGED, refresh);
+    window.addEventListener('storage', storage);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(POS_TRANSACTION_CHANGED, refresh);
+      window.removeEventListener('storage', storage);
+    };
+  }, []);
 
   /* ARCHIVE (21-10-2026): moves the bill to Archive -> POS Bills without
      touching stock or payments. Shown last, in amber, after Print Invoice. */
@@ -311,15 +341,24 @@ export default function TransactionSellPosListPage() {
     actionMenu: [
       ...CONFIG.actionMenu
         .map((m) => {
-          if (m.label === 'View') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'view' }) };
-          if (m.label === 'View Payments') return { ...m, onClick: (row) => setPopup({ id: row._id, kind: 'payments' }) };
-          return m;
+          const sale = { ...m, show: (row) => row.transactionType !== 'RETURN' };
+          if (m.label === 'View') return { ...sale, onClick: (row) => setPopup({ id: row._id, kind: 'view' }) };
+          if (m.label === 'View Payments') return { ...sale, onClick: (row) => setPopup({ id: row._id, kind: 'payments' }) };
+          return sale;
         }),
-      ...(SHOW_ARCHIVE ? [{ label: 'Archive', icon: 'archive', tone: 'act-amber', need: 'delete', onClick: archiveBill }] : []),
-      ...(SHOW_DELETE ? [{ label: 'Delete', icon: 'trash', tone: 'act-red', need: 'delete', onClick: deleteBill }] : []),
+      ...(SHOW_ARCHIVE ? [{ label: 'Archive', icon: 'archive', tone: 'act-amber', need: 'delete', onClick: archiveBill, show: (row) => row.transactionType !== 'RETURN' }] : []),
+      ...(SHOW_DELETE ? [{ label: 'Delete', icon: 'trash', tone: 'act-red', need: 'delete', onClick: deleteBill, show: (row) => row.transactionType !== 'RETURN' }] : []),
+      {
+        label: 'View Return', icon: 'eye', show: (row) => mayReadReturns && row.transactionType === 'RETURN',
+        onClick: (row) => router.push(`/admin/transaction/sell/pos-return/print/${row._id}?source=pos&view=1`),
+      },
+      {
+        label: 'Print Return Invoice', icon: 'printer', show: (row) => mayReadReturns && row.transactionType === 'RETURN',
+        to: (row) => `/admin/transaction/sell/pos-return/print/${row._id}?source=pos`,
+      },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), []);
+  }), [mayReadReturns, router]);
 
   const close = () => setPopup(null);
 

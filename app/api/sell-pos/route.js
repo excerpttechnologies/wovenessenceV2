@@ -1209,10 +1209,12 @@ import { checkLoyaltyOtpToken, markLoyaltyOtpUsed } from '@/lib/loyaltyOtp';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { assertCashierDocumentAccess, cashierOwnerId } from '@/lib/posOwnership';
 import { assertCashierHistoryAccess, cashierHasBranchHistory, cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
-import { istDateString } from '@/lib/stockAge';
+import { istDateRange, istDateString } from '@/lib/stockAge';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
+import { activePosTransaction, addCashierSearch, combinedPosPage, posReturnListFilter, returnDateFilter, summarizePosTransactions } from '@/lib/posCombinedListing';
+import { exchangeAmounts, isPosCreditMode, refundableCredit, settlePosRefund, validPosRequestId } from '@/lib/posFinancials';
 
 /* Permission gate for this screen.
 
@@ -1233,7 +1235,7 @@ const FIELDS = [];
 
 /* /api/sell-pos - list + create. */
 
-const json = (d, s = 200) => Response.json(d, { status: s });
+const json = (d, s = 200) => Response.json(d, { status: s, headers: { 'Cache-Control': 'private, no-store' } });
 const PER_PAGE = 10;
 
 export async function GET(req) {
@@ -1249,8 +1251,13 @@ export async function GET(req) {
   });
   if (!scope.ok) return scopeErrorResponse(scope);
 
-  const page = Math.max(1, Number(sp.get('page') || 1));
-  const perPage = Math.min(500, Number(sp.get('perPage') || PER_PAGE));
+  const page = Math.max(1, Math.trunc(Number(sp.get('page')) || 1));
+  const perPage = Math.max(1, Math.min(500, Math.trunc(Number(sp.get('perPage')) || PER_PAGE)));
+  const includeReturns = sp.get('includeReturns') === '1';
+  if (includeReturns && sp.get('export') === '1' && sp.has('selectedTransaction')
+    && !isValidObjectId(sp.get('selectedTransaction'))) {
+    return json({ error: 'Invalid POS transaction ID.' }, 400);
+  }
 
   /* Only refuses when this role has a saved permission matrix that
      withholds it - see lib/screenPermission.js. */
@@ -1258,6 +1265,10 @@ export async function GET(req) {
     session, ...POS, action: PERM.READ, businessId: scope.businessId || sp.get('business'),
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
+  if (includeReturns && sp.get('export') === '1') {
+    const exportDenied = await screenDenial({ session, ...POS, action: PERM.DOWNLOAD, businessId: scope.businessId || sp.get('business') });
+    if (exportDenied) return json({ error: exportDenied.message, code: exportDenied.code }, 403);
+  }
 
   const filter = cashierHistoryOwnershipFilter(session);
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
@@ -1267,30 +1278,146 @@ export async function GET(req) {
 
   const from = sp.get('startDate');
   const to = sp.get('endDate');
-  if (from || to) filter.date = posHistoryDateBounds(session, from, to);
+  let dateBounds;
+  if (from || to) {
+    if (includeReturns) {
+      const { start, end } = istDateRange(from, to);
+      if (start || end) dateBounds = { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) };
+    } else filter.date = posHistoryDateBounds(session, from, to);
+  }
 
   const invoiceSearch = posHistoryInvoiceSearch(sp);
-  if (invoiceSearch.length) filter.$and = invoiceSearch;
+  if (invoiceSearch.length) filter.$and = includeReturns
+    ? invoiceSearch.map(({ invoiceNo }) => ({ $or: [{ invoiceNo }, { exchangeParentInvoiceNo: invoiceNo }, { exchangeReturnNo: invoiceNo }] }))
+    : invoiceSearch;
+  let returnsFilter = null;
+  if (includeReturns) {
+    if (dateBounds) filter.$and = [...(filter.$and || []), returnDateFilter(dateBounds)];
+    addCashierSearch(filter, sp.get('cashier'), 'createdByUserId', 'createdByName');
+    returnsFilter = await posReturnListFilter({ session, scope, params: sp, invoiceSearch, dateBounds });
+    Object.assign(filter, activePosTransaction);
+    if (returnsFilter) Object.assign(returnsFilter, activePosTransaction);
+  }
 
-  const total = await PosInvoice.countDocuments(filter);
+  const total = includeReturns
+    ? (await PosInvoice.aggregate(combinedPosPage(filter, returnsFilter, sp, page, perPage, true))
+      .collation({ locale: 'en', strength: 2, numericOrdering: true }).allowDiskUse(true))[0]?.count || 0
+    : await PosInvoice.countDocuments(filter);
+  const summary = includeReturns
+    ? (sp.get('export') === '1' ? undefined : await summarizePosTransactions(filter, returnsFilter))
+    : await legacyPosSummary(filter, session, from, to, total);
 
-  /* ------------------------------------------------------------------
-     THE BOXES ABOVE THE LIST, over the WHOLE filtered set rather than the
-     page on screen. Counting the ten rows in view would report a different
-     figure on every page, which is worse than no figure at all - so this is a
-     second round trip on purpose, rather than fetching every invoice just to
-     add up five columns.
+  /* column-header sort (lib/listSort.js); without ?sortBy= the query
+     below runs exactly as before */
+  const rows = includeReturns
+    ? await PosInvoice.aggregate(combinedPosPage(filter, returnsFilter, sp, page, perPage))
+      .collation({ locale: 'en', strength: 2, numericOrdering: true }).allowDiskUse(true)
+    : (await sortedPage(PosInvoice, filter, sp, {
+    page,
+    perPage,
+    keys: ['invoiceNo', 'totalAmount'],
+    computed: {
+      /* what the list shows, worked out exactly as the response below does */
+      date: {
+        select: 'date createdAt',
+        value: (d) => (d.date ? new Date(d.date).toISOString() : '') + '|' + (d.createdAt ? new Date(d.createdAt).toISOString() : ''),
+      },
+      counterName: {
+        select: 'counterId',
+        prepare: async (docs) => {
+          const ids = [...new Set(docs.map((d) => d.counterId).filter(Boolean).map(String))];
+          const list = ids.length ? await PosCounter.find({ _id: { $in: ids } }).select('_id counterName').lean() : [];
+          return new Map(list.map((c) => [String(c._id), c.counterName || '']));
+        },
+        value: (d, byId) => byId.get(String(d.counterId)) || '',
+      },
+      customerName: {
+        select: 'customerId customerSnapshot',
+        prepare: async (docs) => {
+          const ids = [...new Set(docs.map((d) => d.customerId).filter(Boolean).map(String))];
+          const list = ids.length ? await Customer.find({ _id: { $in: ids } }).select('_id businessName firstName middleName lastName').lean() : [];
+          return new Map(list.map((c) => [String(c._id), c]));
+        },
+        value: (d, byId) => {
+          const c = byId.get(String(d.customerId));
+          const s = d.customerSnapshot;
+          return c
+            ? c.businessName || [c.firstName, c.middleName, c.lastName].filter(Boolean).join(' ')
+            : s?.businessName || [s?.firstName, s?.middleName, s?.lastName].filter(Boolean).join(' ') || 'Walk-in Customer';
+        },
+      },
+      customerContact: {
+        select: 'customerId customerContact customerSnapshot',
+        prepare: async (docs) => {
+          const ids = [...new Set(docs.map((d) => d.customerId).filter(Boolean).map(String))];
+          const list = ids.length ? await Customer.find({ _id: { $in: ids } }).select('_id billingMobile').lean() : [];
+          return new Map(list.map((c) => [String(c._id), c.billingMobile || '']));
+        },
+        value: (d, byId) => d.customerContact || byId.get(String(d.customerId)) || d.customerSnapshot?.billingMobile || '',
+      },
+      salesPersonName: {
+        select: 'items.salesPerson',
+        prepare: async (docs) => {
+          const ids = [...new Set(docs.flatMap((d) => (d.items || []).map((l) => String(l.salesPerson || ''))).filter((v) => isValidObjectId(v)))];
+          const list = ids.length ? await SalesPerson.find({ _id: { $in: ids } }).select('_id name').lean() : [];
+          return new Map(list.map((p) => [String(p._id), p.name || '']));
+        },
+        value: (d, byId) => [...new Set((d.items || []).map((l) => byId.get(String(l.salesPerson || ''))).filter(Boolean))].join(', '),
+      },
+      totalItems: { select: 'items._id', value: (d) => (d.items || []).length },
+    },
+  })) ?? await PosInvoice.find(filter)
+    .sort({ _id: -1 })
+    .skip((page - 1) * perPage)
+    .limit(perPage)
+    .lean();
 
-     It follows the filter, so picking a Start and End Date turns these into
-     that day's takings. That is the point of them.
+  /* The sales person sits on each LINE (the till's Sales Person column), as
+     a Staff Management -> Sales Persons id - one lookup for the whole page. */
+  const spIds = [...new Set(rows.flatMap((r) => (r.items || []).map((l) => String(l.salesPerson || ''))).filter((v) => isValidObjectId(v)))];
 
-     THE IDS HAVE TO BE CAST BY HAND. find() and countDocuments() run the
-     filter through the schema, so the id strings off the query string become
-     ObjectIds on the way; aggregate() hands the pipeline straight to the
-     driver with no casting, and the same strings never match an ObjectId
-     field - the count would be right while every total came back 0. The same
-     trap is documented on /api/ic-delivery-challan.
-     ------------------------------------------------------------------ */
+  const [businesses, locations, customers, counters, salesPeople] = await Promise.all([
+    Business.find({ _id: { $in: rows.map((r) => r.businessId).filter(Boolean) } }).select('_id name businessPrintName').lean(),
+    CompanyLocation.find({ _id: { $in: rows.map((r) => r.locationId).filter(Boolean) } }).select('_id name businessPrintName').lean(),
+    Customer.find({ _id: { $in: rows.map((r) => r.customerId).filter(Boolean) } }).select('_id businessName firstName middleName lastName billingMobile').lean(),
+    PosCounter.find({ _id: { $in: rows.map((r) => r.counterId).filter(Boolean) } }).select('_id counterName').lean(),
+    spIds.length ? SalesPerson.find({ _id: { $in: spIds } }).select('_id name').lean() : [],
+  ]);
+  const spName = new Map(salesPeople.map((p) => [String(p._id), p.name || '']));
+  const byId = (list) => new Map(list.map((item) => [String(item._id), item]));
+  const businessById = byId(businesses);
+  const locationById = byId(locations);
+  const customerById = byId(customers);
+  const counterById = byId(counters);
+
+  return json({
+    rows: rows.map((r) => {
+      const customer = customerById.get(String(r.customerId));
+      return {
+        ...(isCashierRole(session.role) ? cashierPosDocument(r) : r),
+        _id: String(r._id),
+        businessName: businessById.get(String(r.businessId))?.name || businessById.get(String(r.businessId))?.businessPrintName || '',
+        locationName: locationById.get(String(r.locationId))?.name || locationById.get(String(r.locationId))?.businessPrintName || '',
+        counterName: counterById.get(String(r.counterId))?.counterName || '',
+        customerName: r.transactionType === 'RETURN' && r.customerName ? r.customerName : customer ? customer.businessName || [customer.firstName, customer.middleName, customer.lastName].filter(Boolean).join(' ') : r.customerSnapshot?.businessName || [r.customerSnapshot?.firstName, r.customerSnapshot?.middleName, r.customerSnapshot?.lastName].filter(Boolean).join(' ') || 'Walk-in Customer',
+        customerContact: r.customerContact || customer?.billingMobile || r.customerSnapshot?.billingMobile || '',
+        /* every sales person on the bill, once each */
+        salesPersonName: [...new Set((r.items || []).map((l) => spName.get(String(l.salesPerson || ''))).filter(Boolean))].join(', '),
+        /* the number of lines on the bill */
+        totalItems: includeReturns ? r.totalItems : (r.items || []).length,
+        ...(includeReturns ? { transactionType: r.transactionType, cashierName: r.cashierName, periodNet: r.periodNet } : {}),
+      };
+    }),
+    labels: await resolveRefLabels(rows),
+    summary,
+    total,
+    page,
+    pages: Math.max(1, Math.ceil(total / perPage)),
+    perPage,
+  });
+}
+
+async function legacyPosSummary(filter, session, from, to, total) {
   /* THE CARDS DEFAULT TO TODAY. With no Start/End Date chosen the LIST
      shows every bill, but the boxes above it read as the day's takings
      (user, 01-10-2026) - so the summary is narrowed to today's business
@@ -1484,105 +1611,7 @@ export async function GET(req) {
     { label: 'Mtrs', amount: round2(qtyBy.MTR) },
   ];
 
-  /* column-header sort (lib/listSort.js); without ?sortBy= the query
-     below runs exactly as before */
-  const rows = (await sortedPage(PosInvoice, filter, sp, {
-    page,
-    perPage,
-    keys: ['invoiceNo', 'totalAmount'],
-    computed: {
-      /* what the list shows, worked out exactly as the response below does */
-      date: {
-        select: 'date createdAt',
-        value: (d) => (d.date ? new Date(d.date).toISOString() : '') + '|' + (d.createdAt ? new Date(d.createdAt).toISOString() : ''),
-      },
-      counterName: {
-        select: 'counterId',
-        prepare: async (docs) => {
-          const ids = [...new Set(docs.map((d) => d.counterId).filter(Boolean).map(String))];
-          const list = ids.length ? await PosCounter.find({ _id: { $in: ids } }).select('_id counterName').lean() : [];
-          return new Map(list.map((c) => [String(c._id), c.counterName || '']));
-        },
-        value: (d, byId) => byId.get(String(d.counterId)) || '',
-      },
-      customerName: {
-        select: 'customerId customerSnapshot',
-        prepare: async (docs) => {
-          const ids = [...new Set(docs.map((d) => d.customerId).filter(Boolean).map(String))];
-          const list = ids.length ? await Customer.find({ _id: { $in: ids } }).select('_id businessName firstName middleName lastName').lean() : [];
-          return new Map(list.map((c) => [String(c._id), c]));
-        },
-        value: (d, byId) => {
-          const c = byId.get(String(d.customerId));
-          const s = d.customerSnapshot;
-          return c
-            ? c.businessName || [c.firstName, c.middleName, c.lastName].filter(Boolean).join(' ')
-            : s?.businessName || [s?.firstName, s?.middleName, s?.lastName].filter(Boolean).join(' ') || 'Walk-in Customer';
-        },
-      },
-      customerContact: {
-        select: 'customerId customerContact customerSnapshot',
-        prepare: async (docs) => {
-          const ids = [...new Set(docs.map((d) => d.customerId).filter(Boolean).map(String))];
-          const list = ids.length ? await Customer.find({ _id: { $in: ids } }).select('_id billingMobile').lean() : [];
-          return new Map(list.map((c) => [String(c._id), c.billingMobile || '']));
-        },
-        value: (d, byId) => d.customerContact || byId.get(String(d.customerId)) || d.customerSnapshot?.billingMobile || '',
-      },
-      salesPersonName: {
-        select: 'items.salesPerson',
-        prepare: async (docs) => {
-          const ids = [...new Set(docs.flatMap((d) => (d.items || []).map((l) => String(l.salesPerson || ''))).filter((v) => isValidObjectId(v)))];
-          const list = ids.length ? await SalesPerson.find({ _id: { $in: ids } }).select('_id name').lean() : [];
-          return new Map(list.map((p) => [String(p._id), p.name || '']));
-        },
-        value: (d, byId) => [...new Set((d.items || []).map((l) => byId.get(String(l.salesPerson || ''))).filter(Boolean))].join(', '),
-      },
-      totalItems: { select: 'items._id', value: (d) => (d.items || []).length },
-    },
-  })) ?? await PosInvoice.find(filter)
-    .sort({ _id: -1 })
-    .skip((page - 1) * perPage)
-    .limit(perPage)
-    .lean();
-
-  /* The sales person sits on each LINE (the till's Sales Person column), as
-     a Staff Management -> Sales Persons id - one lookup for the whole page. */
-  const spIds = [...new Set(rows.flatMap((r) => (r.items || []).map((l) => String(l.salesPerson || ''))).filter((v) => isValidObjectId(v)))];
-
-  const [businesses, locations, customers, counters, salesPeople] = await Promise.all([
-    Business.find({ _id: { $in: rows.map((r) => r.businessId).filter(Boolean) } }).select('_id name businessPrintName').lean(),
-    CompanyLocation.find({ _id: { $in: rows.map((r) => r.locationId).filter(Boolean) } }).select('_id name businessPrintName').lean(),
-    Customer.find({ _id: { $in: rows.map((r) => r.customerId).filter(Boolean) } }).select('_id businessName firstName middleName lastName billingMobile').lean(),
-    PosCounter.find({ _id: { $in: rows.map((r) => r.counterId).filter(Boolean) } }).select('_id counterName').lean(),
-    spIds.length ? SalesPerson.find({ _id: { $in: spIds } }).select('_id name').lean() : [],
-  ]);
-  const spName = new Map(salesPeople.map((p) => [String(p._id), p.name || '']));
-  const byId = (list) => new Map(list.map((item) => [String(item._id), item]));
-  const businessById = byId(businesses);
-  const locationById = byId(locations);
-  const customerById = byId(customers);
-  const counterById = byId(counters);
-
-  return json({
-    rows: rows.map((r) => {
-      const customer = customerById.get(String(r.customerId));
-      return {
-        ...(isCashierRole(session.role) ? cashierPosDocument(r) : r),
-        _id: String(r._id),
-        businessName: businessById.get(String(r.businessId))?.name || businessById.get(String(r.businessId))?.businessPrintName || '',
-        locationName: locationById.get(String(r.locationId))?.name || locationById.get(String(r.locationId))?.businessPrintName || '',
-        counterName: counterById.get(String(r.counterId))?.counterName || '',
-        customerName: customer ? customer.businessName || [customer.firstName, customer.middleName, customer.lastName].filter(Boolean).join(' ') : r.customerSnapshot?.businessName || [r.customerSnapshot?.firstName, r.customerSnapshot?.middleName, r.customerSnapshot?.lastName].filter(Boolean).join(' ') || 'Walk-in Customer',
-        customerContact: r.customerContact || customer?.billingMobile || r.customerSnapshot?.billingMobile || '',
-        /* every sales person on the bill, once each */
-        salesPersonName: [...new Set((r.items || []).map((l) => spName.get(String(l.salesPerson || ''))).filter(Boolean))].join(', '),
-        /* the number of lines on the bill */
-        totalItems: (r.items || []).length,
-      };
-    }),
-    labels: await resolveRefLabels(rows),
-    summary: {
+  return {
       count: summaryCount,
       totalAmount: round2(sums && sums.totalAmount),
       /* Collected = what the shop kept: tendered less the change given back
@@ -1592,12 +1621,7 @@ export async function GET(req) {
       sellDue: round2(sums && sums.sellDue),
       totalQty: round2(sums && sums.totalQty),
       qtyBy: qtyByList,
-    },
-    total,
-    page,
-    pages: Math.max(1, Math.ceil(total / perPage)),
-    perPage,
-  });
+  };
 }
 
 /* handler() so a typed engine failure - an already-sold barcode, a lost race
@@ -1670,7 +1694,7 @@ export const POST = handler(async (req) => {
      Checked on the normalised lines so qty/rate spelling tricks cannot
      smuggle a discount through a differently-named field. */
   if (String(session.role || '').trim() === ROLES.CASHIER
-      && (doc.items || []).some((l) => Number(l.discountPct || 0) !== 0 || Number(l.discountAmt || 0) !== 0)) {
+      && (doc.items || []).some((l) => !l.isReturn && (Number(l.discountPct || 0) !== 0 || Number(l.discountAmt || 0) !== 0))) {
     return json({ error: 'Cashier accounts cannot apply discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
   }
   const rawPayments = Array.isArray(body.data?.payments) ? body.data.payments : [];
@@ -1904,10 +1928,18 @@ export const POST = handler(async (req) => {
   const returnLines = (doc.items || []).filter((l) => l.isReturn);
   const exchangeInvoiceId = isValidObjectId(body.data?.exchangeInvoiceId) ? body.data.exchangeInvoiceId : null;
   const exchangeReturnId = isValidObjectId(body.data?.exchangeReturnId) ? body.data.exchangeReturnId : null;
+  const replacementSubtotal = round2(saleLines.reduce((sum, line) => sum + line.netAmount, 0) + doc.shipping);
+  const refundMode = String(body.data?.exchangeRefundMode || 'Exchange Credit');
 
   let parentInv = null;
   let existingCredit = null;
   if (returnLines.length > 0 || exchangeInvoiceId || exchangeReturnId) {
+    if (!saleLines.length || (!exchangeReturnId && !returnLines.length)) {
+      return json({ error: 'An exchange needs a valid return and at least one replacement item.' }, 422);
+    }
+    if (rawPayments.some(row => Number(row?.amount) > 0 && isPosCreditMode(row?.method))) {
+      return json({ error: 'Enter only additional payments. The system applies the return credit automatically.' }, 422);
+    }
     await requirePermission(PERMISSIONS.POS_RETURN, { locationId: scope.locationId });
     const retDenied = await screenDenial({
       session,
@@ -1917,9 +1949,17 @@ export const POST = handler(async (req) => {
       businessId: doc.businessId || scope.businessId || body.business,
     });
     if (retDenied) return json({ error: retDenied.message, code: retDenied.code }, 403);
+    if (validPosRequestId(body.data?.exchangeRequestId)) {
+      doc.exchangeRequestId = body.data.exchangeRequestId;
+      const prior = await PosInvoice.findOne({
+        exchangeRequestId: doc.exchangeRequestId, businessId: doc.businessId, locationId: doc.locationId,
+        createdByUserId: doc.createdByUserId, ...activePosTransaction,
+      }).select('invoiceNo exchangeReturnId exchangeReturnNo').lean();
+      if (prior) return json(posSaveResult(prior));
+    }
 
     if (exchangeReturnId) {
-      existingCredit = await PosReturn.findById(exchangeReturnId).lean();
+      existingCredit = await PosReturn.findOne({ _id: exchangeReturnId, ...activePosTransaction }).lean();
       if (!existingCredit) {
         return json({ error: 'Selected return credit note was not found.', code: 'RETURN_NOT_FOUND' }, 422);
       }
@@ -1930,11 +1970,17 @@ export const POST = handler(async (req) => {
       if (doc.businessId && String(existingCredit.businessId) !== String(doc.businessId)) {
         return json({ error: 'Return credit note belongs to a different business.', code: 'BUSINESS_MISMATCH' }, 422);
       }
+      if (String(existingCredit.locationId) !== String(doc.locationId) || String(existingCredit.customerId || '') !== String(doc.customerId || '')) {
+        return json({ error: 'Use this credit note at its location and for its original customer.' }, 422);
+      }
       if (existingCredit.exchangeInvoiceId) {
         return json({
           error: `Return credit ${existingCredit.invoiceNo || ''} was already applied to exchange invoice ${existingCredit.exchangeInvoiceNo || ''}.`,
           code: 'CREDIT_ALREADY_USED',
         }, 409);
+      }
+      if (!refundableCredit(existingCredit)) {
+        return json({ error: 'This return has no remaining credit to apply.' }, 422);
       }
       if (existingCredit.parentInvoiceId) {
         parentInv = await PosInvoice.findById(existingCredit.parentInvoiceId).lean();
@@ -1955,7 +2001,7 @@ export const POST = handler(async (req) => {
           code: 'BARCODE_REQUIRED',
         }, 422);
       }
-      parentInv = await PosInvoice.findById(exchangeInvoiceId).lean();
+      parentInv = await PosInvoice.findOne({ _id: exchangeInvoiceId, ...activePosTransaction }).lean();
       if (!parentInv) {
         return json({ error: 'Original POS invoice was not found for this exchange.', code: 'NOT_FOUND' }, 422);
       }
@@ -1963,11 +2009,6 @@ export const POST = handler(async (req) => {
       if (parentLocDenied) return parentLocDenied;
       if (doc.businessId && String(parentInv.businessId) !== String(doc.businessId)) {
         return json({ error: 'Original invoice belongs to a different business.', code: 'BUSINESS_MISMATCH' }, 422);
-      }
-    } else if (exchangeInvoiceId) {
-      parentInv = await PosInvoice.findById(exchangeInvoiceId).lean();
-      if (isCashierRole(session.role) && !parentInv) {
-        return json({ error: 'Original POS invoice was not found for this exchange.', code: 'NOT_FOUND' }, 422);
       }
     }
 
@@ -1991,6 +2032,9 @@ export const POST = handler(async (req) => {
   const codes = [...new Set(saleLines.map((l) => String(l.barcodeNo || '').trim()).filter(Boolean))];
 
   const created = await withTransaction(async (dbSession) => {
+    if ((existingCredit || returnLines.length) && !dbSession) {
+      throw new InventoryError('TRANSACTION_REQUIRED', 'Exchange checkout is temporarily unavailable.', { status: 503 });
+    }
     if (!doc.invoiceNo) {
       doc.invoiceNo = await nextDocNumber(PosInvoice, 'invoiceNo', 'POS', {
         businessId: doc.businessId, locationId: doc.locationId, finYear: doc.finYear,
@@ -2010,21 +2054,39 @@ export const POST = handler(async (req) => {
        exchange returning and re-billing the same barcode (or restoring a
        sold piece before re-allocating stock) sees the restored IN_STOCK row
        within this same transaction. */
+    let credit;
+    let exchangeRefund;
     if (exchangeReturnId) {
-      const claimed = await PosReturn.findOneAndUpdate(
-        { _id: exchangeReturnId, exchangeInvoiceId: null },
+      credit = await PosReturn.findOneAndUpdate(
+        { _id: exchangeReturnId, exchangeInvoiceId: null, updatedAt: existingCredit.updatedAt, ...activePosTransaction },
         { $set: { exchangeInvoiceId: invoice._id, exchangeInvoiceNo: invoice.invoiceNo } },
         { session: dbSession || undefined, new: true }
       );
-      if (!claimed) {
+      if (!credit) {
         throw new InventoryError(
           'CREDIT_ALREADY_USED',
           'This return credit note was already applied to another exchange invoice.',
           { status: 409 }
         );
       }
+      const { refundDue } = exchangeAmounts(replacementSubtotal, credit.totalAmount, refundableCredit(credit));
+      if (refundDue > 0) {
+        if (refundMode === 'Exchange Credit') {
+          throw new InventoryError('REFUND_MODE_REQUIRED', 'Choose how to settle the exchange refund.', { status: 422 });
+        }
+        try {
+          exchangeRefund = settlePosRefund(refundDue, { mode: refundMode, payments: body.data?.exchangeRefundPayments });
+        } catch (error) {
+          throw new InventoryError('INVALID_REFUND', error.message, { status: 422 });
+        }
+        await PosReturn.updateOne({ _id: credit._id }, { $set: {
+          customerCreditAmount: exchangeRefund.customerCreditAmount,
+        } }, { session: dbSession });
+      } else {
+        await PosReturn.updateOne({ _id: credit._id }, { $set: { customerCreditAmount: 0 } }, { session: dbSession });
+      }
     } else if (returnLines.length > 0 && parentInv) {
-      const credit = await executePosReturnInTransaction({
+      credit = await executePosReturnInTransaction({
         dbSession,
         invoice: parentInv,
         requestedItems: returnLines.map((r) => ({ barcodeNo: r.barcodeNo, qty: r.qty })),
@@ -2035,32 +2097,38 @@ export const POST = handler(async (req) => {
         date: doc.date,
         reason: String(body.data?.exchangeReason || 'Exchange'),
         notes: `Exchanged against POS invoice ${invoice.invoiceNo}`,
-        refundMode: 'Exchange Credit',
-        refundAmount: undefined,
+        refundMode,
+        refundPayments: body.data?.exchangeRefundPayments,
+        replacementSubtotal,
         customerName: '',
         processedBy: session.name || session.email || '',
         user: session,
         exchangeInvoiceId: invoice._id,
         exchangeInvoiceNo: invoice.invoiceNo,
       });
-      await PosInvoice.updateOne(
-        { _id: invoice._id },
-        {
-          $set: {
-            exchangeReturnId: credit._id,
-            exchangeReturnNo: credit.invoiceNo,
-            exchangeParentInvoiceId: parentInv._id,
-            exchangeParentInvoiceNo: parentInv.invoiceNo,
-            exchangeCreditAmount: credit.totalAmount,
-          },
-        },
-        dbSession ? { session: dbSession } : {}
-      );
-      invoice.exchangeReturnId = credit._id;
-      invoice.exchangeReturnNo = credit.invoiceNo;
-      invoice.exchangeParentInvoiceId = parentInv._id;
-      invoice.exchangeParentInvoiceNo = parentInv.invoiceNo;
-      invoice.exchangeCreditAmount = credit.totalAmount;
+    }
+    if (credit) {
+      const settle = exchangeAmounts(replacementSubtotal, credit.totalAmount, existingCredit ? refundableCredit(existingCredit) : credit.totalAmount);
+      if (settle.settlementDue <= 0 && doc.paid > 0) {
+        throw new InventoryError('INVALID_EXCHANGE_TENDER', 'This exchange has no additional payment due.', { status: 422 });
+      }
+      if (redeemAmount > Math.max(0, settle.settlementDue)) {
+        throw new InventoryError('LOYALTY_NOT_AVAILABLE', 'Loyalty redemption exceeds the exchange amount due.', { status: 422 });
+      }
+      const sellDue = Math.max(0, round2(settle.settlementDue - doc.paid));
+      const patch = {
+        items: [...saleLines, ...credit.items.map(line => ({ ...line, isReturn: true }))],
+        exchangeReturnId: credit._id, exchangeReturnNo: credit.invoiceNo,
+        exchangeParentInvoiceId: credit.parentInvoiceId, exchangeParentInvoiceNo: credit.parentInvoice,
+        exchangeCreditAmount: credit.totalAmount, exchangeReplacementAmount: settle.replacementAmount,
+        exchangeSettlementAmount: settle.settlementDue, exchangeRefundPayments: exchangeRefund?.refundPayments || [],
+        exchangeRefundAmount: Number((existingCredit ? exchangeRefund?.refundAmount : credit.refundAmount) || 0),
+        totalAmount: settle.difference, roundOff: round2(settle.replacementAmount - replacementSubtotal),
+        sellDue, paymentStatus: sellDue === 0 ? 'Paid' : doc.paid > 0 ? 'Part Paid' : 'Unpaid',
+      };
+      await PosInvoice.updateOne({ _id: invoice._id }, { $set: patch }, { session: dbSession });
+      Object.assign(doc, patch);
+      invoice.set(patch);
     }
 
     /* Re-read and re-check every outbound sale barcode INSIDE the transaction,
@@ -2320,14 +2388,18 @@ export const POST = handler(async (req) => {
     await markLoyaltyOtpUsed(loyaltyOtpToken, created._id).catch(() => {});
   }
 
-  return json({
+  return json(posSaveResult(created));
+});
+
+function posSaveResult(created) {
+  return {
     ok: true,
     id: String(created._id),
     invoiceNo: created.invoiceNo,
     exchangeReturnId: created.exchangeReturnId ? String(created.exchangeReturnId) : '',
     exchangeReturnNo: created.exchangeReturnNo || '',
-  });
-});
+  };
+}
 
 /* Writes both key spellings, and carries the barcode through so the sale can
    be traced back to the physical unit and returned against it later. */

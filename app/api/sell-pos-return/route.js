@@ -3,13 +3,14 @@ import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosReturn from '@/models/PosReturn';
+import { activePosTransaction, validPosRequestId } from '@/lib/posFinancials';
 import PosInvoice from '@/models/PosInvoice';
 import { requireSession } from '@/lib/session';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { handler } from '@/lib/apiError';
 import { requirePermission, PERMISSIONS } from '@/lib/rbac';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { withTransaction } from '@/lib/inventory';
+import { InventoryError, withTransaction } from '@/lib/inventory';
 import { parseRequestedReturnItems, executePosReturnInTransaction } from '@/lib/posReturn';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
@@ -159,7 +160,7 @@ export const POST = handler(async (req) => {
   const reason = String(data.reason || '').trim();
   if (!reason) return json({ errors: { reason: 'Give a reason for the return.' } }, 422);
 
-  const invoice = await PosInvoice.findById(parentId).lean();
+  const invoice = await PosInvoice.findOne({ _id: parentId, ...activePosTransaction }).lean();
   if (!invoice) return json({ errors: { parentInvoiceId: 'That invoice was not found.' } }, 422);
   const invDenied = await assertDocumentLocationAccess(session, invoice);
   if (invDenied) return invDenied;
@@ -169,8 +170,18 @@ export const POST = handler(async (req) => {
     return json({ errors: { parentInvoiceId: 'That invoice belongs to a different business.' } }, 422);
   }
 
-  const created = await withTransaction((dbSession) =>
-    executePosReturnInTransaction({
+  const returnRequestId = validPosRequestId(data.returnRequestId) ? data.returnRequestId : undefined;
+  const created = await withTransaction(async (dbSession) => {
+    if (!dbSession) throw new InventoryError('TRANSACTION_REQUIRED', 'POS returns are temporarily unavailable.', { status: 503 });
+    if (returnRequestId) {
+      const prior = await PosReturn.findOne({
+        returnRequestId, parentInvoiceId: invoice._id, processedByUserId: session.id,
+        businessId: businessId || invoice.businessId, locationId: locationId || invoice.locationId,
+        ...activePosTransaction,
+      }).session(dbSession).lean();
+      if (prior) return prior;
+    }
+    return executePosReturnInTransaction({
       dbSession,
       invoice,
       requestedItems,
@@ -183,19 +194,20 @@ export const POST = handler(async (req) => {
       notes: String(data.notes || ''),
       refundMode: String(data.refundMode || 'Cash'),
       refundAmount: data.refundAmount,
+      refundPayments: data.refundPayments,
+      returnRequestId,
       customerName: data.customerName || '',
       processedBy: session.name || session.email || '',
       user: session,
-      exchangeInvoiceId: isValidObjectId(data.exchangeInvoiceId) ? data.exchangeInvoiceId : null,
-      exchangeInvoiceNo: String(data.exchangeInvoiceNo || ''),
-    })
-  );
+    });
+  });
 
   return json({
     ok: true,
     id: String(created._id),
     invoiceNo: created.invoiceNo,
     refundAmount: created.refundAmount,
+    customerCreditAmount: created.customerCreditAmount,
     totalAmount: created.totalAmount,
     returnedCount: created.returnedCount,
     returnedQty: created.returnedQty,

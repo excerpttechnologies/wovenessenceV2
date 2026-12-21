@@ -13,7 +13,8 @@ import { imageUrl, barcodeCandidates, lineBarcodeSpellings } from '@/lib/invento
 import { barcodeKey } from '@/lib/barcodeValue';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { returnedQtyByBarcode, computeReturnLineAmounts, openSaleQtyForBarcode, round2, round3 } from '@/lib/posReturn';
+import { returnedQtyByBarcode, computeReturnLineAmounts, openSaleQtyForBarcode, round2, round3, soldReturnLines } from '@/lib/posReturn';
+import { activePosTransaction, proratedReturnValue } from '@/lib/posFinancials';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
@@ -62,6 +63,7 @@ export const GET = handler(async (req) => {
 
   const scopeFilter = {
     ...cashierOwnershipFilter(session),
+    ...activePosTransaction,
     ...(authScope.businessFilter ? { businessId: authScope.businessFilter } : {}),
     ...(authScope.locationFilter ? { locationId: authScope.locationFilter } : {}),
   };
@@ -81,7 +83,7 @@ export const GET = handler(async (req) => {
 
     /* how much on each bill has already come back (quantity-aware for partial returns) */
     const returns = bills.length
-      ? await PosReturn.find({ parentInvoiceId: { $in: bills.map((b) => b._id) } })
+      ? await PosReturn.find({ parentInvoiceId: { $in: bills.map((b) => b._id) }, ...activePosTransaction })
         .select('parentInvoiceId invoiceNo items')
         .lean()
       : [];
@@ -158,6 +160,7 @@ export const GET = handler(async (req) => {
       invoice = recentInvoices[0];
     } else if (recentInvoices.length > 1) {
       const returns = await PosReturn.find({
+        ...activePosTransaction,
         parentInvoiceId: { $in: recentInvoices.map((i) => i._id) },
       }).select('parentInvoiceId items').lean();
       const byParent = new Map();
@@ -191,7 +194,7 @@ export const GET = handler(async (req) => {
   if (invLocDenied) return invLocDenied;
 
   /* what earlier credits already took back (quantity-aware per barcode) */
-  const priorReturns = await PosReturn.find({ parentInvoiceId: invoice._id })
+  const priorReturns = await PosReturn.find({ parentInvoiceId: invoice._id, ...activePosTransaction })
     .select('invoiceNo date items refundAmount processedByUserId').lean();
 
   const ownerId = cashier ? String(cashierOwnerId(session) || '') : '';
@@ -200,17 +203,6 @@ export const GET = handler(async (req) => {
     : priorReturns;
   const { qtyByKey } = returnedQtyByBarcode(priorReturns);
   const { docsByKey } = returnedQtyByBarcode(visibleReturns);
-
-  /* SOLD QTY PER BARCODE, summed across every invoice line carrying it -
-     returns are tracked per barcode, so a barcode split over two lines must
-     offer the COMBINED remainder, not each line minus the whole returned
-     total (which under-counted and blocked valid MTR quantities). */
-  const soldByKey = new Map();
-  (invoice.items || []).forEach((l) => {
-    if (!l || l.isReturn || !l.barcodeNo) return;
-    const k = barcodeKey(l.barcodeNo);
-    soldByKey.set(k, round3((soldByKey.get(k) || 0) + (Number(l.qty) || 0)));
-  });
 
   /* Each line's composed value, so the screen can tick a line from a label
      that encodes it without asking the server again. One query over the
@@ -229,20 +221,17 @@ export const GET = handler(async (req) => {
     if (!generatedOf.has(key) || soldHere(u)) generatedOf.set(key, u.barcodeGenerated || '');
   });
 
-  const lines = (invoice.items || []).map((l) => {
+  const lines = soldReturnLines(invoice).map((l) => {
     const code = String(l.barcodeNo || '');
     const key = code ? barcodeKey(code) : '';
     const priorDocs = key ? (docsByKey.get(key) || []) : [];
     const soldQty = round3(Number(l.qty) || 1);
     const returnedQty = key && !l.isReturn ? round3(qtyByKey.get(key) || 0) : 0;
-    /* barcode-level remainder: total sold for this barcode on the invoice
-       minus everything already returned against it */
-    const barcodeSold = key ? (soldByKey.get(key) || soldQty) : soldQty;
-    const availableQty = !code || l.isReturn ? 0 : round3(Math.max(0, barcodeSold - returnedQty));
+    const availableQty = !code || l.isReturn ? 0 : round3(Math.max(0, soldQty - returnedQty));
 
     const fullAmounts = computeReturnLineAmounts(l, soldQty);
-    const availAmounts = computeReturnLineAmounts(l, availableQty > 0 ? availableQty : 0);
-    const unitRefundValue = soldQty > 0 ? round2(fullAmounts.netAmount / soldQty) : 0;
+    const availAmounts = computeReturnLineAmounts(l, availableQty > 0 ? availableQty : 0, returnedQty);
+    const unitRefundValue = soldQty > 0 ? round2(l.creditValue / soldQty) : 0;
     const uom = String(l.uom || '').trim();
     const allowDecimal = /mtr|meter|metre|kg|gm|grm|ltr|liter|yd|yard/i.test(uom) || (soldQty % 1 !== 0);
     const returnable = Boolean(code) && !l.isReturn && availableQty > 0.0005;
@@ -279,8 +268,9 @@ export const GET = handler(async (req) => {
       rsp: Number(l.rsp ?? fullAmounts.rate) || 0,
       discountPct: fullAmounts.discountPct,
       netAmount: fullAmounts.netAmount,
+      creditValue: l.creditValue,
       unitRefundValue,
-      refundValue: returnable ? availAmounts.netAmount : 0,
+      refundValue: returnable ? proratedReturnValue(l.creditValue, soldQty, availableQty, returnedQty) : 0,
       taxAmount: returnable ? availAmounts.taxAmount : 0,
       taxableAmount: returnable ? availAmounts.taxableAmount : 0,
       image: cashier ? cashierImage(imageUrl(l.image)) : imageUrl(l.image || ''),

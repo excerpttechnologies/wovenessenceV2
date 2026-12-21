@@ -1523,12 +1523,12 @@ export default function PrintPosPage() {
   const cgst = ship.enabled ? r2(productCgst + ship.cgst) : productCgst;
   const sgst = ship.enabled ? r2(productSgst + ship.sgst) : productSgst;
   const igst = ship.enabled ? r2(ship.igst) : 0;
-  const netAmount = doc.totalAmount != null ? roundRupee(doc.totalAmount) : roundRupee(netSum + shipping);
+  const netAmount = doc.totalAmount != null ? r2(doc.totalAmount) : roundRupee(netSum + shipping);
 
   /* THE SHARE MESSAGE - built exactly as on the View POS screen
      (components/PosInvoiceView.jsx). Whole rupees, as on the till. */
   const shareRupees = (v) => 'Rs ' + roundRupee(v);
-  const shareChange = Math.max(0, r2(Number(doc.paid || 0) - netAmount));
+  const shareChange = Math.max(0, r2(Number(doc.paid || 0) - Math.max(0, doc.exchangeSettlementAmount ?? netAmount)));
   const shareLines = [
     'Invoice No: ' + (doc.invoiceNo || '-'),
     'Date: ' + (doc.date ? new Date(doc.date).toLocaleDateString('en-GB') : '-'),
@@ -1747,7 +1747,7 @@ export default function PrintPosPage() {
   const roundOff = r2(netAmount - shipping - netSum);
   const pcs = r2(items.filter((it) => kindOf(it) === 'PC').reduce((a, it) => a + lineQty(it), 0));
   const mtr = r2(items.filter((it) => kindOf(it) === 'MTR').reduce((a, it) => a + lineQty(it), 0));
-  const changeReturn = Math.max(0, Number(doc.paid || 0) - netAmount);
+  const changeReturn = Math.max(0, Number(doc.paid || 0) - Math.max(0, doc.exchangeSettlementAmount ?? netAmount));
   const loyaltyPointsEarned = Number.isFinite(Number(doc.loyaltyPointsEarned))
     ? Number(doc.loyaltyPointsEarned)
     : 0;
@@ -1963,7 +1963,8 @@ export default function PrintPosPage() {
           showImages={format === 'a4' && a4Images === 'with'}
           paidBy={paidBy}
           changeReturn={changeReturn}
-          totals={{ netSum, mrpSum, discSum, taxSum, taxable, cgst, sgst, igst, shipping, ship, netAmount, roundOff, pcs, mtr }}
+          totals={{ netSum, mrpSum, discSum, taxSum, taxable, cgst, sgst, igst, shipping, ship, netAmount, roundOff, pcs, mtr,
+            exchangeSettlementAmount: doc.exchangeSettlementAmount, exchangeRefundAmount: doc.exchangeRefundAmount }}
           hsnRows={hsnRows}
         />
         ) : (
@@ -2050,6 +2051,9 @@ export default function PrintPosPage() {
             {[...paidBy.entries()].map(([m, a]) => (
               <div key={m} className="flex justify-between gap-1"><span className="truncate">{m}</span><span>{inr0(a)}</span></div>
             ))}
+            {doc.exchangeRefundAmount > 0 && (
+              <div className="flex justify-between gap-1"><span>Exchange Refund Paid</span><span>{inr(doc.exchangeRefundAmount)}</span></div>
+            )}
             {changeReturn > 0 && (
               <div className="flex justify-between gap-1"><span>Refund</span><span>{inr0(changeReturn)}</span></div>
             )}
@@ -2080,7 +2084,7 @@ export default function PrintPosPage() {
             <div className="flex justify-between gap-1"><span>SGST</span><span>{inr(sgst)}</span></div>
             {igst > 0 && <div className="flex justify-between gap-1"><span>IGST</span><span>{inr(igst)}</span></div>}
             <div className="flex justify-between gap-1"><span>Round Off</span><span>{inr(roundOff)}</span></div>
-            <div className="flex justify-between gap-1 border-t border-black font-bold"><span>Net Amt</span><span>{inr0(netAmount)}</span></div>
+            <div className="flex justify-between gap-1 border-t border-black font-bold"><span>Net Amt</span><span>{doc.exchangeSettlementAmount != null ? inr(netAmount) : inr0(netAmount)}</span></div>
           </div>
         </div>
         {loyaltyPointsEarned > 0 && (
@@ -2340,6 +2344,7 @@ function SheetInvoice({
         <div>
           <div className="font-bold">Payment Mode:</div>
           {[...paidBy.entries()].map(([m, a]) => <Line key={m} label={m}>{inr0(a)}</Line>)}
+          {t.exchangeRefundAmount > 0 && <Line label="Exchange Refund Paid">{inr(t.exchangeRefundAmount)}</Line>}
           {changeReturn > 0 && <Line label="Refund">{inr0(changeReturn)}</Line>}
           {Number(doc.sellDue || 0) > 0 && <Line label="Due">{inr0(doc.sellDue)}</Line>}
         </div>
@@ -2367,7 +2372,7 @@ function SheetInvoice({
           {t.igst > 0 && <Line label="IGST">{inr(t.igst)}</Line>}
           <Line label="Round Off">{inr(t.roundOff)}</Line>
           <div className="mt-0.5 flex justify-between gap-2 border-t border-black pt-0.5 font-bold" style={{ fontSize: '1.2em' }}>
-            <span>Final Payable</span><span>{inr0(t.netAmount)}</span>
+            <span>Final Payable</span><span>{t.exchangeSettlementAmount != null ? inr(t.netAmount) : inr0(t.netAmount)}</span>
           </div>
         </div>
       </div>

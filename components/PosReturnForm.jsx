@@ -6,6 +6,8 @@ import ProductImage from './ProductImage';
 import { useScope } from './ScopeContext';
 import { useScanner, useScanSound, useBarcodeLookup } from './useScanner';
 import { sameBarcode } from '@/lib/barcodeValue';
+import { proratedReturnValue } from '@/lib/posFinancials';
+import { notifyPosTransactionChanged } from '@/lib/posRefresh';
 
 /* ==========================================================================
    Customer return and refund.
@@ -24,7 +26,8 @@ import { sameBarcode } from '@/lib/barcodeValue';
    ========================================================================== */
 
 const REASONS = ['Damaged', 'Wrong Size', 'Wrong Item', 'Not Satisfied', 'Other'];
-const REFUND_MODES = ['Cash', 'UPI', 'Card', 'Bank Deposit'];
+const PAYOUT_MODES = ['Cash', 'UPI', 'Card', 'Bank Deposit'];
+const REFUND_MODES = [...PAYOUT_MODES, 'Split', 'Customer Credit'];
 
 const round2 = (v) => Math.round(((Number(v) || 0) + Number.EPSILON) * 100) / 100;
 const round3 = (v) => Math.round(((Number(v) || 0) + Number.EPSILON) * 1000) / 1000;
@@ -33,10 +36,10 @@ const dateText = (d) => (d ? new Date(d).toLocaleString('en-IN', { dateStyle: 'm
 
 function lineRefundForQty(line, qty) {
   const soldQty = Number(line?.soldQty ?? line?.qty) || 1;
-  const fullNet = Number(line?.netAmount ?? line?.refundValue ?? 0) || 0;
+  const fullNet = Number(line?.creditValue ?? line?.netAmount ?? line?.refundValue ?? 0) || 0;
   const q = Number(qty) || 0;
   if (q <= 0 || soldQty <= 0) return 0;
-  return round2((fullNet * q) / soldQty);
+  return proratedReturnValue(fullNet, soldQty, q, line.returnedQty);
 }
 
 export default function PosReturnForm() {
@@ -59,6 +62,9 @@ export default function PosReturnForm() {
   const [notes, setNotes] = useState('');
   const [refundMode, setRefundMode] = useState(REFUND_MODES[0]);
   const [refundAmount, setRefundAmount] = useState('');
+  const [refundSplit, setRefundSplit] = useState({});
+  const returnRequestId = useRef('');
+  const returnSaving = useRef(false);
   const [flash, setFlash] = useState(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -221,17 +227,27 @@ export default function PosReturnForm() {
       }, 0));
   }, [sale, pickedQtys]);
 
-  const refund = refundAmount === '' ? maxRefund : Number(refundAmount) || 0;
-  const overRefund = refund > maxRefund + 0.01;
+  const refundPayments = PAYOUT_MODES.map(method => ({ method, amount: Number(refundSplit[method]) || 0 }))
+    .filter(row => row.amount !== 0);
+  const refund = refundMode === 'Customer Credit' ? 0 : refundMode === 'Split'
+    ? round2(refundPayments.reduce((sum, row) => sum + row.amount, 0))
+    : refundAmount === '' ? maxRefund : Number(refundAmount) || 0;
+  const overRefund = refund > maxRefund;
 
   /* ---------------------------------------------------------- submit ---- */
   async function submit() {
-    if (saving) return;
+    if (returnSaving.current) return;
     setFlash(null);
     if (!pickedEntries.length) { setFlash({ type: 'err', msg: 'Select the items being returned.' }); return; }
     if (invalidQtyMsg) { setFlash({ type: 'err', msg: invalidQtyMsg }); beep('err'); return; }
     if (overRefund) { setFlash({ type: 'err', msg: 'The refund cannot exceed ' + money(maxRefund) + '.' }); return; }
+    if (refundMode === 'Split' && (refundPayments.length < 2 || refundPayments.some(row => row.amount <= 0))) {
+      setFlash({ type: 'err', msg: 'Enter positive amounts for at least two refund methods.' });
+      return;
+    }
 
+    returnSaving.current = true;
+    returnRequestId.current ||= globalThis.crypto?.randomUUID?.() || '';
     setSaving(true);
     try {
       const r = await fetch('/api/sell-pos-return', {
@@ -247,6 +263,8 @@ export default function PosReturnForm() {
             })),
             reason, notes, refundMode,
             refundAmount: refundAmount === '' ? undefined : refund,
+            refundPayments: refundMode === 'Split' ? refundPayments : undefined,
+            returnRequestId: returnRequestId.current,
             customerName: sale.invoice.customerSnapshot?.businessName || '',
           },
         }),
@@ -258,8 +276,10 @@ export default function PosReturnForm() {
         return;
       }
       setDone(d);
+      notifyPosTransactionChanged();
       beep('ok');
     } finally {
+      returnSaving.current = false;
       setSaving(false);
     }
   }
@@ -272,17 +292,18 @@ export default function PosReturnForm() {
         <div className="card-body">
           <div className="flash flash-ok">
             Credit note <b>{done.invoiceNo}</b> raised for {done.returnedCount} item(s) ({done.returnedQty ?? done.returnedCount} qty).
-            Refund <b>{money(done.refundAmount)}</b> by {refundMode}.
+            {done.refundAmount > 0 && <>Refund <b>{money(done.refundAmount)}</b> by {refundMode}. </>}
+            {done.customerCreditAmount > 0 && <>Customer credit <b>{money(done.customerCreditAmount)}</b>. </>}
             The items are back in stock at this location.
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
+            {done.customerCreditAmount > 0 && <button
               type="button"
               className="btn btn-primary"
               onClick={() => router.push(`/admin/pos/add?business=${business || ''}&location=${location || ''}&finYear=${finYear || ''}&exchangeReturn=${done.id}`)}
             >
               <Icon name="shuffle" size={14} /> Create Exchange Sale
-            </button>
+            </button>}
             <button type="button" className="btn" onClick={() => router.push('/admin/transaction/sell/pos-return')}>
               View POS Returns
             </button>
@@ -548,7 +569,13 @@ export default function PosReturnForm() {
                   </select>
                 </label>
 
-                <label className="field-label">
+                {refundMode === 'Split' && PAYOUT_MODES.map(method => (
+                  <label className="field-label" key={method}>{method} refund
+                    <input className="f-input" type="number" min="0" step="0.01" value={refundSplit[method] || ''}
+                      onChange={event => setRefundSplit({ ...refundSplit, [method]: event.target.value })} />
+                  </label>
+                ))}
+                {refundMode !== 'Split' && refundMode !== 'Customer Credit' && <label className="field-label">
                   Refund Amount
                   <input
                     className="f-input"
@@ -565,7 +592,7 @@ export default function PosReturnForm() {
                       ? 'More than the ' + money(maxRefund) + ' these items were billed at.'
                       : 'Leave blank to refund the full ' + money(maxRefund) + '.'}
                   </span>
-                </label>
+                </label>}
 
                 <label className="field-label">
                   Notes

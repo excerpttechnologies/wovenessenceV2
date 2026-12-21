@@ -127,6 +127,9 @@ const PosReturnSchema = new mongoose.Schema(
     taxAmount: { type: Number, default: 0 },
     refundAmount: { type: Number, default: 0 },
     refundMode: { type: String, default: 'Cash' },
+    refundPayments: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+    customerCreditAmount: Number,
+    returnRequestId: String,
     paymentStatus: { type: String, default: 'Refunded' },
 
     /* The channel of the invoice being credited, copied when the return is
@@ -169,6 +172,7 @@ PosReturnSchema.index({ businessId: 1, locationId: 1, date: 1 });
 PosReturnSchema.index({ parentInvoiceId: 1 });
 PosReturnSchema.index({ businessId: 1, salesChannel: 1, date: 1 });
 PosReturnSchema.index({ 'items.barcodeNo': 1 });
+PosReturnSchema.index({ returnRequestId: 1 }, { unique: true, sparse: true });
 
 export default mongoose.models.posReturn ||
   mongoose.model('posReturn', PosReturnSchema, 'posreturn');

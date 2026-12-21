@@ -50,6 +50,7 @@ export default function MultiplePayDialog({
   isInterstate = false,
   billingType = 'Cash',
   productPayable = null,
+  isExchange = false,
   title = 'Multiple Payment', submitLabel = 'Submit', saving = false,
 }) {
   const [payments, setPayments] = useState(() => {
@@ -89,6 +90,7 @@ export default function MultiplePayDialog({
   );
   const [shipError, setShipError] = useState('');
   const [shipmentEditedAfterPay, setShipmentEditedAfterPay] = useState(false);
+  const [refundMode, setRefundMode] = useState('');
 
   const shipmentTotals = computeShipmentTotals(shipmentDetails, { isInterstate });
   const payable = round2(totalPayable);
@@ -142,6 +144,10 @@ export default function MultiplePayDialog({
 
   function handleSubmit() {
     setShipError('');
+    if (isExchange && refundDue > 0 && !refundMode) {
+      setShipError('Choose how to settle the exchange refund.');
+      return;
+    }
     const normalizedShipment = showShipmentControls && isShipmentEnabled(shipmentDetails?.enabled)
       ? shipmentDetails
       : { ...DEFAULT_SHIPMENT_DETAILS, enabled: false };
@@ -162,7 +168,11 @@ export default function MultiplePayDialog({
         }
       }
     }
-    onSubmit({ payments, sellNote, staffNote, salesChannel, shipmentDetails: normalizedShipment });
+    onSubmit({
+      payments: isExchange && payable <= 0 ? [] : payments,
+      refundMode: isExchange && refundDue > 0 ? refundMode : undefined,
+      sellNote, staffNote, salesChannel, shipmentDetails: normalizedShipment,
+    });
   }
 
   return (
@@ -194,6 +204,16 @@ export default function MultiplePayDialog({
                 {shipError}
               </div>
             )}
+            {isExchange && refundDue > 0 && (
+              <label className="mb-3 block text-sm">
+                Refund method
+                <select className="f-input mt-1" value={refundMode} onChange={event => setRefundMode(event.target.value)}>
+                  <option value="">Choose a method</option>
+                  {['Cash', 'UPI', 'Card', 'Bank Deposit', 'Customer Credit'].map(mode => <option key={mode}>{mode}</option>)}
+                </select>
+              </label>
+            )}
+            {(!isExchange || payable > 0) && <>
             <div className="mb-3 text-[12px] text-danger">Enter payment amounts across one or more methods. The totals update automatically.</div>
             <div className="grid grid-cols-[1fr_1fr_1.5fr_auto] border-b border-line px-2 py-2 text-[12px] font-semibold text-inkmuted"><span>Method *</span><span>Amount</span><span>Payment note</span></div>
             {payments.map((payment, index) => (
@@ -223,6 +243,7 @@ export default function MultiplePayDialog({
                 </span>
               </div>
             ))}
+            </>}
             <div className="mt-3 grid gap-2 md:grid-cols-3"><label className="field-label">Sell note<input className="f-input" value={sellNote} onChange={(event) => setSellNote(event.target.value)} /></label><label className="field-label">Staff note<input className="f-input" value={staffNote} onChange={(event) => setStaffNote(event.target.value)} /></label><label className="field-label">Sales channel<select className="f-input" value={salesChannel} onChange={(event) => setSalesChannel(event.target.value)}><option value="">Offline Store</option><option value="instagram">Instagram</option></select></label></div>
             <button type="button" className="btn btn-primary mx-auto mt-4 flex min-w-52 justify-center" disabled={saving} onClick={handleSubmit}>{saving ? 'Saving...' : submitLabel}</button>
           </div>
