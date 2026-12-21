@@ -3,7 +3,7 @@ import ReportView from '@/components/ReportView';
 import { REPORT } from './fields';
 import { useScope } from '@/components/ScopeContext';
 
-const hiddenColumns = new Set(['closeValue', 'refNo', 'reason']);
+const hiddenColumns = new Set(['closeValue', 'rate', 'refNo', 'reason']);
 const cashierReport = {
   ...REPORT,
   tiles: REPORT.tiles.filter(tile => !hiddenColumns.has(tile.k)),

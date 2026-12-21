@@ -35,6 +35,8 @@ const BREAKDOWN = [
   { k: 'transferredOut', t: 'Transfer Out', f: 'amount', total: true },
   { k: 'sold', t: 'Sold', f: 'amount', total: true },
   { k: 'returned', t: 'Returned', f: 'amount', total: true },
+  { k: 'adjusted', t: 'Adjusted', f: 'amount', total: true },
+  { k: 'rate', t: 'Avg Rate', f: 'amount' },
 ];
 
 export const REPORT = {
@@ -55,6 +57,29 @@ export const REPORT = {
     { k: 'toDate', label: 'Date To', type: 'date', req: true, def: 'today' },
     /* a parent group also covers its children (ProductGroup.parentId) */
     { k: 'subGroupId', label: 'Item Group', type: 'ref', ref: 'product/group', multi: true, all: 'All Groups', always: true },
+    { k: 'uom', label: 'UOM', type: 'select', all: 'All UOM', always: true, opts: [
+      { v: 'PC', l: 'PC' },
+      { v: 'MTR', l: 'MTR' },
+    ] },
+    { k: 'stockStatus', label: 'Stock Filter', type: 'select', all: 'All Items', always: true, opts: [
+      { v: 'in_stock', l: 'In Stock (> 0)' },
+      { v: 'moved', l: 'Moved in Period' },
+      { v: 'zero', l: 'Zero Stock (= 0)' },
+      { v: 'negative', l: 'Negative Stock (< 0)' },
+    ] },
+    { k: 'movementType', label: 'Movement Event', type: 'select', all: 'All Events', always: true, opts: [
+      { v: 'GRC_IN', l: 'GRC In' },
+      { v: 'TRANSFER_IN', l: 'Transfer In' },
+      { v: 'TRANSFER_OUT', l: 'Transfer Out' },
+      { v: 'POS_OUT', l: 'POS Sale' },
+      { v: 'POS_RETURN_IN', l: 'POS Return' },
+      { v: 'ECOM_OUT', l: 'Ecommerce Out' },
+      { v: 'ADJUST_IN', l: 'Adjust In' },
+      { v: 'ADJUST_OUT', l: 'Adjust Out' },
+      { v: 'GRC_VOID', l: 'GRC Void / Return' },
+      { v: 'TRANSFER_RETURN_IN', l: 'Transfer Return In' },
+      { v: 'TRANSFER_RETURN_OUT', l: 'Transfer Return Out' },
+    ] },
     { k: 'itemSearch', label: 'Item Code / Name', type: 'text', placeholder: 'Code or name', always: true },
   ],
 

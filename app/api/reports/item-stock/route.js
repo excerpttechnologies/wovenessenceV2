@@ -426,6 +426,9 @@ export const GET = handler(async (req) => {
   }
 
   const search = String(sp.get('itemSearch') || '').trim().toLowerCase();
+  const uomFilter = String(sp.get('uom') || '').trim().toUpperCase();
+  const stockStatus = String(sp.get('stockStatus') || '').trim();
+  const movementType = String(sp.get('movementType') || '').trim().toUpperCase();
 
   const normalizeUom = (u) => {
     const s = String(u || '').trim().toUpperCase();
@@ -478,6 +481,11 @@ export const GET = handler(async (req) => {
       if (allowedGroups) {
         if (!r.groupId || !allowedGroups.has(r.groupId)) return false;
       }
+      if (uomFilter && r.uom !== uomFilter) return false;
+      if (stockStatus === 'in_stock' && r.closeQty <= 0) return false;
+      if (stockStatus === 'zero' && r.closeQty !== 0) return false;
+      if (stockStatus === 'negative' && r.closeQty >= 0) return false;
+      if (stockStatus === 'moved' && r.inward === 0 && r.outwardAbs === 0) return false;
       if (search) {
         const hay = (r.code + ' ' + r.itemName).toLowerCase();
         if (!hay.includes(search)) return false;
@@ -580,13 +588,15 @@ export const GET = handler(async (req) => {
       : [];
     const evLocName = new Map(evLocs.map((l) => [String(l._id), l.name || '']));
 
-    const allowedCodes = allowedGroups
+    const allowedCodes = (allowedGroups || stockStatus)
       ? new Set(finished.map((r) => r.code))
       : null;
 
     list = events
       .filter((e) => {
         if (allowedCodes && !allowedCodes.has(String(e.itemCode || ''))) return false;
+        if (uomFilter && normalizeUom(e.uom) !== uomFilter) return false;
+        if (movementType && String(e.type || '').toUpperCase() !== movementType) return false;
         if (search) {
           const hay = (String(e.itemCode || '') + ' ' + String(e.itemName || '')).toLowerCase();
           if (!hay.includes(search)) return false;
