@@ -23,6 +23,7 @@ import { screenDenial, screenDenialAny, SCREENS, ACTIONS as PERM } from '@/lib/s
 import { resolveAuthorizedScope, assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { computeBarcodeCapabilities, barcodeCapabilityDenial, BARCODE_CAPABILITIES } from '@/lib/barcodePermissions';
 import { derivePricing, computeFinalRate, normalizeDiscountType, round2, num } from '@/lib/barcodePricing';
+import { computeBarcodeMovementProfits } from '@/lib/barcodeProfit';
 
 /* /api/reports/barcode-detail?barcodeNo=<no>&business=<id>[&include=movements,audit]
 
@@ -903,23 +904,49 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const matches = await BarcodeLabel.find({
-    ...barcodeFilter([code]),
-    ...(scope.businessFilter ? { businessId: scope.businessFilter } : (business && isValidObjectId(business) ? { businessId: business } : {})),
-  }).limit(50).lean();
-  const rankedMatches = (!business && matches.length > 1)
-    ? [...matches].sort((a, b) => {
-      const aActive = a.status === BARCODE_STATUS.IN_STOCK && Number(a.qtyNum ?? a.qty ?? 0) > 0 ? 1 : 0;
-      const bActive = b.status === BARCODE_STATUS.IN_STOCK && Number(b.qtyNum ?? b.qty ?? 0) > 0 ? 1 : 0;
-      return bActive - aActive;
-    })
-    : matches;
-  const unit = unitFor(rankedMatches, code) || rankedMatches[0] || null;
-  if (!unit) return json({ error: 'Barcode ' + code + ' was not found.' }, 404);
-  const unitLocDeny = await assertDocumentLocationAccess(session, unit, {
-    locationKeys: ['currentLocationId', 'locationId'],
+  /* A barcode number shared across companies (inter-company sale) has one row
+     per company: the source row is kept as HISTORY with qty 0 and the
+     destination row holds the stock. Look across every business this session
+     may access and prefer the row that actually carries stock, instead of
+     letting the top-bar company hide it behind the historical source row. */
+  const requestedBusiness = isValidObjectId(str(business)) ? str(business) : '';
+  const candidateFilter = { ...barcodeFilter([code]) };
+  const access = scope.access;
+  if (access && !access.unrestricted) {
+    const allowedBizIds = Array.isArray(access.allowedBusinessIds)
+      ? access.allowedBusinessIds.filter((id) => isValidObjectId(String(id)))
+      : [];
+    candidateFilter.businessId = allowedBizIds.length ? { $in: allowedBizIds } : { $in: [] };
+  }
+  const matches = await BarcodeLabel.find(candidateFilter).limit(50).lean();
+  const activeRow = (u) => u && u.status === BARCODE_STATUS.IN_STOCK && inHandQty(u) > 0;
+  const orderedMatches = [...matches].sort((a, b) => {
+    const activeDiff = Number(activeRow(b)) - Number(activeRow(a));
+    if (activeDiff) return activeDiff;
+    if (requestedBusiness) {
+      const bizDiff = Number(String(b.businessId || '') === requestedBusiness)
+        - Number(String(a.businessId || '') === requestedBusiness);
+      if (bizDiff) return bizDiff;
+    }
+    return new Date(b.updatedAt || b.createdAt || 0).getTime()
+      - new Date(a.updatedAt || a.createdAt || 0).getTime();
   });
-  if (unitLocDeny) return unitLocDeny;
+
+  let unit = null;
+  let unitLocDeny = null;
+  for (const candidate of orderedMatches) {
+    if (!unitFor([candidate], code)) continue;
+    const deny = await assertDocumentLocationAccess(session, candidate, {
+      locationKeys: ['currentLocationId', 'locationId'],
+    });
+    if (deny) { if (!unitLocDeny) unitLocDeny = deny; continue; }
+    unit = candidate;
+    break;
+  }
+  if (!unit) {
+    if (unitLocDeny) return unitLocDeny;
+    return json({ error: 'Barcode ' + code + ' was not found.' }, 404);
+  }
 
   const caps = await computeBarcodeCapabilities({
     session,
@@ -1017,6 +1044,11 @@ export async function GET(req) {
     : [];
   const locName = new Map(locs.map((l) => [String(l._id), l.name]));
 
+  const includeParam = str(sp.get('include'));
+  const includeList = includeParam ? includeParam.split(',').map((s) => s.trim()) : [];
+  const wantMovements = (includeParam ? includeList.includes('movements') : true) && caps.canViewDetailedMovements;
+  const mayViewProfit = wantMovements && caps.canViewCost;
+
   const effectiveFinalPrice = Number(unit.finalNet) > 0 ? Number(unit.finalNet) : Number(unit.purRate || 0);
   let balance = 0;
   const rows = movements.map((m) => {
@@ -1047,6 +1079,25 @@ export async function GET(req) {
       createdAt: m.createdAt || null,
     };
   });
+
+  /* Realized profit per movement (POS sales and their returns only). Computed
+     only for roles allowed to see cost; unauthorized roles never receive the
+     profit fields in the response. */
+  let profitSummary = null;
+  if (mayViewProfit && movements.length) {
+    const profit = await computeBarcodeMovementProfits({
+      movements,
+      code: str(unit.barcodeNo) || code,
+      unit,
+    });
+    profit.byIndex.forEach((entry, index) => {
+      if (!rows[index]) return;
+      rows[index].profit = entry.profit;
+      rows[index].profitStatus = entry.status;
+      if (entry.kind) rows[index].profitKind = entry.kind;
+    });
+    profitSummary = profit.summary;
+  }
 
   /* ---------------------------------------------- reconciliation ------- */
   const receipts = round2(movements.reduce((s, m) => s + Math.max(0, Number(m.qty) || 0), 0));
@@ -1271,9 +1322,6 @@ export async function GET(req) {
     markupDP: unit.markupDP,
   });
 
-  const includeParam = str(sp.get('include'));
-  const includeList = includeParam ? includeParam.split(',').map((s) => s.trim()) : [];
-  const wantMovements = (includeParam ? includeList.includes('movements') : true) && caps.canViewDetailedMovements;
   const wantAudit = includeList.includes('audit') && caps.canViewAuditHistory;
   let auditRows = [];
   if (wantAudit) {
@@ -1310,6 +1358,7 @@ export async function GET(req) {
     detail: {
       unitId: String(unit._id),
       updatedAt: unit.updatedAt || null,
+      businessId: str(unit.businessId),
       barcodeImageUrl,
       barcodeImageStored: String(unit.imageUrl ?? ''),
       itemImageUrl,
@@ -1424,6 +1473,7 @@ export async function GET(req) {
     } : null,
   };
   if (wantMovements) response.movements = rows;
+  if (mayViewProfit && profitSummary) response.profitSummary = profitSummary;
   if (wantAudit) response.audit = auditRows;
   return json(response);
 }

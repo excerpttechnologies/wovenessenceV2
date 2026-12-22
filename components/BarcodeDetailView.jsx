@@ -27,6 +27,31 @@ const money = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n.toFixed(2) : '-';
 };
+
+/* Profit amounts use the app's INR convention (en-IN grouping, 2 decimals,
+   "Rs." prefix); a negative value carries its sign before the prefix. */
+const inr = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '-';
+  const abs = Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return n < 0 ? `-Rs. ${abs}` : `Rs. ${abs}`;
+};
+
+/* Profit cell for one detailed movement row. Only realized sale / return
+   movements carry a number; a missing purchase cost or selling value reads
+   N/A so it is never mistaken for zero. */
+function profitDisplay(m) {
+  const status = String(m?.profitStatus || '');
+  if (status === 'missing_cost' || status === 'missing_data') {
+    return { text: 'N/A', className: 'text-[#8a5a00]' };
+  }
+  if (status === 'ok' && typeof m?.profit === 'number' && Number.isFinite(m.profit)) {
+    const n = round2(m.profit);
+    const className = n > 0 ? 'text-[#1e7a3b]' : n < 0 ? 'text-[#b42318]' : 'text-ink';
+    return { text: inr(n), className };
+  }
+  return { text: '-', className: 'text-inkmuted' };
+}
 const text = (v) => (v === null || v === undefined || String(v).trim() === '' ? '-' : String(v));
 const pct = (v) => {
   if (v === null || v === undefined || String(v).trim() === '') return '-';
@@ -78,17 +103,6 @@ function istYmdOf(value) {
   }).format(d);
 }
 
-/* Age in whole days from GRC/stock date to today (Asia/Kolkata, date-only). */
-function ageInDays(dateValue) {
-  const startYmd = istYmdOf(dateValue);
-  const todayYmd = istYmdOf(new Date());
-  if (!startYmd || !todayYmd) return null;
-  const [sy, sm, sd] = startYmd.split('-').map(Number);
-  const [ty, tm, td] = todayYmd.split('-').map(Number);
-  const diffDays = Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000);
-  return Math.max(0, diffDays);
-}
-
 /* Always derive elapsed Age from GRC Date when present so age never freezes on
    a stale imported stockAge snapshot; fall back to stockAge only when date is missing. */
 function displayAge(stockAge, dateValue) {
@@ -99,6 +113,17 @@ function displayAge(stockAge, dateValue) {
     if (Number.isFinite(days)) return days === 1 ? '1 DAY' : `${days} DAYS`;
   }
   return '-';
+}
+
+/* Age in whole days from GRC/stock date to today (Asia/Kolkata, date-only). */
+function ageInDays(dateValue) {
+  const startYmd = istYmdOf(dateValue);
+  const todayYmd = istYmdOf(new Date());
+  if (!startYmd || !todayYmd) return null;
+  const [sy, sm, sd] = startYmd.split('-').map(Number);
+  const [ty, tm, td] = todayYmd.split('-').map(Number);
+  const diffDays = Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000);
+  return Math.max(0, diffDays);
 }
 
 /* The value a <input type="datetime-local"> wants, in the operator's own clock. */
@@ -148,6 +173,57 @@ function movementRoute(m) {
   const to = String(m?.toLocation || '').trim();
   if (from && to && from !== to) return `${from} \u2192 ${to}`;
   return text(from || to || m?.location);
+}
+
+const TRANSFER_PAIR = {
+  TRANSFER_OUT: 'TRANSFER_IN',
+  TRANSFER_RETURN_OUT: 'TRANSFER_RETURN_IN',
+};
+
+/* Collapse the Sent + Received legs of one stock transfer into a single row
+   for the summary table. The detailed table still lists every ledger leg. */
+function summarizeMovements(rows) {
+  const out = [];
+  const used = new Set();
+  for (let i = 0; i < rows.length; i += 1) {
+    if (used.has(i)) continue;
+    const m = rows[i];
+    const type = String(m.message || m.type || '');
+    const pairType = TRANSFER_PAIR[type];
+    if (pairType) {
+      let j = -1;
+      for (let k = i + 1; k < rows.length; k += 1) {
+        if (used.has(k)) continue;
+        const n = rows[k];
+        if (String(n.message || n.type || '') !== pairType) continue;
+        const refM = String(m.docNo || '');
+        const refN = String(n.docNo || '');
+        if (refM && refN && refM !== refN) continue;
+        if (!refM) continue;
+        j = k;
+        break;
+      }
+      if (j !== -1) {
+        const n = rows[j];
+        used.add(i);
+        used.add(j);
+        out.push({
+          ...m,
+          _id: `${m._id}+${n._id}`,
+          typeLabel: type === 'TRANSFER_OUT' ? 'Stock Transfer' : 'Stock Return',
+          fromLocation: m.fromLocation || m.location || '',
+          toLocation: n.toLocation || m.toLocation || n.fromLocation || '',
+          receipts: n.receipts ?? null,
+          issues: m.issues ?? null,
+          balanceQty: n.balanceQty,
+        });
+        continue;
+      }
+    }
+    used.add(i);
+    out.push(m);
+  }
+  return out;
 }
 
 /* One labelled value. The label sits above its value so a long branch name
@@ -391,8 +467,6 @@ function buildForm(detail) {
     grcNo: valStr(detail.grcNo),
     grcDate: dateTimeLocalValue(detail.grcDate),
     age: ageParts,
-    serialNumber: valStr(detail.serialNo),
-    batchNo: valStr(detail.batchNo),
     quantity: valStr(detail.availableQty ?? detail.quantity),
   };
 }
@@ -435,8 +509,6 @@ function computeChanges(form, initial, caps, detail) {
     addText('gstSlabId', 'GST Slab', 'product', initial.gstSlabId, form.gstSlabId);
     addNum('gst', 'GST %', 'product', initial.gst, form.gst);
     addText('age', 'Product Age (days)', 'additional', initial.age, form.age.trim());
-    addText('serialNumber', 'Serial Number', 'additional', initial.serialNumber, form.serialNumber.trim());
-    addText('batchNo', 'Batch Number', 'additional', initial.batchNo, form.batchNo.trim());
   }
   if (caps.canEditPricing) {
     addNum('purchaseRate', 'Purchase Rate', 'pricing', initial.purchaseRate, form.purchaseRate, true);
@@ -505,8 +577,6 @@ function validationMessage({ form, initial, changes, caps, detail, supplierPendi
   if (caps.canEditProduct) {
     if (has('itemName') && !form.itemName.trim()) return 'Product Name cannot be empty.';
     if (has('itemCode') && !form.itemCode.trim()) return 'Item Code cannot be empty.';
-    if (form.serialNumber.trim().length > 60) return 'Serial Number must be 60 characters or fewer.';
-    if (form.batchNo.trim().length > 80) return 'Batch Number must be 80 characters or fewer.';
     if (String(form.age).trim() !== '') {
       const ageN = Number(form.age);
       if (!Number.isInteger(ageN) || ageN < 0) return 'Age must be a whole number of days, 0 or more.';
@@ -574,7 +644,7 @@ function mergeLocal(detail, form, saved, supplier) {
     supplierEmail: supplier?.email ?? detail.supplierEmail,
     supplierAddress: supplier?.address ?? detail.supplierAddress,
     barcodeNo: form.barcodeNo,
-    grcNo: form.grcNo, batchNo: form.batchNo,
+    grcNo: form.grcNo,
     quantity: form.quantity, availableQty: form.quantity,
   };
 }
@@ -691,7 +761,21 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
   const history = data?.history || null;
   const reconciliation = data?.reconciliation || null;
   const warnings = data?.warnings || [];
+  const summaryRows = summarizeMovements(rows);
   const lastMovement = rows[rows.length - 1];
+  const canViewProfit = Boolean(caps.canViewCost);
+  const profitSummary = data?.profitSummary || null;
+  const totalProfit = profitSummary ? round2(profitSummary.totalProfit) : null;
+  const totalProfitTone = totalProfit === null ? ''
+    : totalProfit > 0 ? 'text-[#1e7a3b]' : totalProfit < 0 ? 'text-[#b42318]' : '';
+  const incompleteNote = profitSummary
+    ? [
+      profitSummary.missingCostCount ? `${profitSummary.missingCostCount} transaction(s) missing purchase cost` : '',
+      profitSummary.missingPriceCount ? `${profitSummary.missingPriceCount} transaction(s) missing selling value` : '',
+    ].filter(Boolean).join('; ')
+    : '';
+  const detailHeaders = ['Location', 'Doc Date', 'Doc No', 'Message', 'Stock Point',
+    'Receipts', 'Issues', 'Balance Qty', ...(canViewProfit ? ['Profit'] : []), 'Final Price', 'Net Amount'];
   const totalReceipts = rows.reduce((total, row) => total + Number(row.receipts || 0), 0);
   const totalIssues = rows.reduce((total, row) => total + Number(row.issues || 0), 0);
   const statusText = d.statusLabel || d.status || '-';
@@ -792,7 +876,7 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
     try {
       const body = {
         unitId: d.unitId,
-        business: business || '',
+        business: d.businessId || business || '',
         ...(d.updatedAt ? { expectedUpdatedAt: d.updatedAt } : {}),
         ...(reason.trim() ? { reason: reason.trim() } : {}),
         ...payload,
@@ -1168,22 +1252,6 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
                     setEditAgeTouched(true);
                   }}
                 />
-                <Cell
-                  label="Serial Number"
-                  value={pEd ? f.serialNumber : text(d.serialNo)}
-                  editing={pEd}
-                  type="text"
-                  onChange={(v) => patch({ serialNumber: v })}
-                />
-                <Cell
-                  label="Batch Number"
-                  value={pEd ? f.batchNo : text(d.batchNo)}
-                  editing={pEd}
-                  type="text"
-                  onChange={(v) => patch({ batchNo: v })}
-                />
-                <Cell label="Transfer Number" value={text(d.transferNo)} />
-                <Cell label="Billing Number" value={text(d.billingNo)} />
               </Band>
             </div>
 
@@ -1258,7 +1326,7 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.length === 0
+                  {summaryRows.length === 0
                     ? (
                       <tr>
                         <td colSpan="7" className="dt-empty">
@@ -1266,7 +1334,7 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
                         </td>
                       </tr>
                     )
-                    : rows.map((m) => (
+                    : summaryRows.map((m) => (
                       <tr key={m._id}>
                         <td className="whitespace-nowrap">{istDateTime(m.docDate)}</td>
                         <td title={m.message || ''}>{text(movementLabel(m))}</td>
@@ -1295,28 +1363,32 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
               <table className="dt">
                 <thead>
                   <tr>
-                    {['Location', 'Doc Date', 'Doc No', 'Message', 'Stock Point',
-                      'Receipts', 'Issues', 'Balance Qty', 'Final Price', 'Net Amount']
-                      .map((h) => <th key={h} className="!bg-[#edf4f1] !text-[#536275]">{h}</th>)}
+                    {detailHeaders.map((h) => (
+                      <th key={h} className={'!bg-[#edf4f1] !text-[#536275]' + (h === 'Profit' ? ' !text-right' : '')}>{h}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
                   {rows.length === 0
-                    ? <tr><td colSpan="10" className="dt-empty">No movements recorded for this barcode.</td></tr>
-                    : rows.map((m) => (
-                      <tr key={m._id}>
-                        <td>{text(m.location)}</td>
-                        <td className="whitespace-nowrap">{istDateTime(m.docDate)}</td>
-                        <td>{text(m.docNo)}</td>
-                        <td title={m.message || ''}>{text(movementLabel(m))}</td>
-                        <td>{text(m.stockPoint)}</td>
-                        <td>{m.receipts ?? '-'}</td>
-                        <td>{m.issues ?? '-'}</td>
-                        <td>{m.balanceQty}</td>
-                        <td>{money(m.finalPrice)}</td>
-                        <td>{money(m.netAmount)}</td>
-                      </tr>
-                    ))}
+                    ? <tr><td colSpan={detailHeaders.length} className="dt-empty">No movements recorded for this barcode.</td></tr>
+                    : rows.map((m) => {
+                      const pf = profitDisplay(m);
+                      return (
+                        <tr key={m._id}>
+                          <td>{text(m.location)}</td>
+                          <td className="whitespace-nowrap">{istDateTime(m.docDate)}</td>
+                          <td>{text(m.docNo)}</td>
+                          <td title={m.message || ''}>{text(movementLabel(m))}</td>
+                          <td>{text(m.stockPoint)}</td>
+                          <td>{m.receipts ?? '-'}</td>
+                          <td>{m.issues ?? '-'}</td>
+                          <td>{m.balanceQty}</td>
+                          {canViewProfit && <td className={'whitespace-nowrap text-right ' + pf.className}>{pf.text}</td>}
+                          <td>{money(m.finalPrice)}</td>
+                          <td>{money(m.netAmount)}</td>
+                        </tr>
+                      );
+                    })}
                 </tbody>
                 {rows.length > 0 && (
                   <tfoot>
@@ -1325,6 +1397,18 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
                       <td>{text(totalReceipts)}</td>
                       <td>{text(totalIssues)}</td>
                       <td>{text(lastMovement.balanceQty)}</td>
+                      {canViewProfit && (
+                        <td className="whitespace-nowrap text-right" title={incompleteNote || undefined}>
+                          {profitSummary ? (
+                            <>
+                              <span className={totalProfitTone}>{inr(totalProfit)}</span>
+                              {profitSummary.incomplete && (
+                                <span className="ml-1 text-[11px] text-[#8a5a00]">Incomplete</span>
+                              )}
+                            </>
+                          ) : '-'}
+                        </td>
+                      )}
                       <td />
                       <td />
                     </tr>
