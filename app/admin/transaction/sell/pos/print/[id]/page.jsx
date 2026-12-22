@@ -1285,6 +1285,7 @@ import BarcodeSvg from '@/components/BarcodeSvg';
 import { uomTypeOf } from '@/lib/barcodeUnits';
 import { shareWhatsApp, shareEmail, shareInstagram } from '@/lib/shareRoutes';
 import { round2 as r2, roundRupee } from '@/lib/posRounding';
+import { posLinePricing } from '@/lib/posPricing';
 import { resolveInvoiceShipping, SHIPMENT_SAC_CODE } from '@/lib/posShipping';
 /* the logo is read straight from bill-template/ at the project root - an
    import, so Next bundles it; nothing is copied into public/ */
@@ -1326,6 +1327,7 @@ const inr = (v) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigit
 /* whole rupees, Indian grouping - 18,485. Payment modes, MRP and Net Amt
    print without paise (user, 12-10-2026); the tax figures keep inr() */
 const inr0 = (v) => roundRupee(v).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+const lineMoney = (v) => Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const qtyText = (v) => String(r2(v));
 
 /* what a stored line is worth - netAmount is written on save, lineTotal is
@@ -1333,14 +1335,14 @@ const qtyText = (v) => String(r2(v));
 const lineQty = (item) => (item?.isReturn ? -1 : 1) * Math.abs(Number(item.qty || 0));
 const lineNet = (item) => {
   const stored = Number(item.netAmount ?? item.lineTotal ?? NaN);
-  const val = Number.isFinite(stored)
-    ? stored
-    : Number(item.rsp || 0) * Number(item.qty || 0) * (1 - Number(item.discountPct || 0) / 100);
+  const val = Number.isFinite(stored) ? stored : posLinePricing(item).netAmount;
   return item?.isReturn ? -Math.abs(val) : val;
 };
-/* A5 / A4 only (19-10-2026): the line's discount in rupees - MRP x qty less
-   what it nets to, never negative (the same rule as the Disc Amt total) */
-const lineDisc = (item) => Math.max(0, r2((item?.isReturn ? -1 : 1) * Number(item.rsp || 0) * Number(item.qty || 0) - lineNet(item)));
+const lineDisc = (item) => {
+  const { gross } = posLinePricing(item);
+  const discount = Math.max(0, r2(Math.abs(gross) - Math.abs(lineNet(item))));
+  return item.isReturn ? -discount : discount;
+};
 const lineTax = (item) => {
   const rate = Number(item.gst || 0);
   const net = lineNet(item);
@@ -1510,7 +1512,7 @@ export default function PrintPosPage() {
   const netSum = r2(items.reduce((a, it) => a + lineNet(it), 0));
   /* Totals line (user, 12-10-2026): MRP x qty over the lines, and what the
      discounts took off it - MRP total less Net Amt, never negative */
-  const mrpSum = r2(items.reduce((a, it) => a + (it.isReturn ? -1 : 1) * Number(it.rsp || 0) * Number(it.qty || 0), 0));
+  const mrpSum = r2(items.reduce((a, it) => a + (it.isReturn ? -1 : 1) * posLinePricing(it).gross, 0));
   const discSum = r2(Math.max(0, mrpSum - netSum));
   const productTaxSum = r2(items.reduce((a, it) => a + lineTax(it), 0));
   const productTaxable = r2(netSum - productTaxSum);
@@ -2019,9 +2021,9 @@ export default function PrintPosPage() {
             <div className="grid grid-cols-[9mm_1fr_13mm_9mm_16mm]">
               <span>{qtyText(lineQty(it))}</span>
               <span className="break-all">{it.barcodeNo || it.barcode || '-'}</span>
-              <span className="text-right">{inr0(it.rsp)}</span>
+              <span className="text-right">{lineMoney(it.rsp)}</span>
               <span className="text-right">{r2(it.discountPct)}</span>
-              <span className="text-right">{inr0(lineNet(it))}</span>
+              <span className="text-right">{lineMoney(lineNet(it))}</span>
             </div>
           </div>
         ))}
@@ -2031,9 +2033,9 @@ export default function PrintPosPage() {
             under their headings */}
         <div className="grid grid-cols-[9mm_1fr_13mm_9mm_16mm] font-bold">
           <span className="col-span-2">Totals &nbsp; Pc(s) {qtyText(pcs)} &nbsp; Mtr {qtyText(mtr)}</span>
-          <span className="whitespace-nowrap text-right">{inr0(mrpSum)}</span>
-          <span className="whitespace-nowrap text-right">{inr0(discSum)}</span>
-          <span className="whitespace-nowrap text-right">{inr0(netSum)}</span>
+          <span className="whitespace-nowrap text-right">{lineMoney(mrpSum)}</span>
+          <span className="whitespace-nowrap text-right">{lineMoney(discSum)}</span>
+          <span className="whitespace-nowrap text-right">{lineMoney(netSum)}</span>
         </div>
         {/* captions, because the figure under Disc% here is an AMOUNT */}
         <div className="grid grid-cols-[9mm_1fr_13mm_9mm_16mm] whitespace-nowrap text-[8px]">
@@ -2322,19 +2324,19 @@ function SheetInvoice({
               <td className={td + ' text-right'}>{qtyText(lineQty(it))}</td>
               <td className={td + ' text-center'}>{it.hsn || '-'}</td>
               <td className={td + ' text-right'}>{r2(it.gst)}%</td>
-              <td className={td + ' text-right'}>{inr0(it.rsp)}</td>
+              <td className={td + ' text-right'}>{lineMoney(it.rsp)}</td>
               <td className={td + ' text-right'}>{r2(it.discountPct)}</td>
-              <td className={td + ' text-right'}>{inr0(lineDisc(it))}</td>
-              <td className={td + ' text-right'}>{inr0(lineNet(it))}</td>
+              <td className={td + ' text-right'}>{lineMoney(lineDisc(it))}</td>
+              <td className={td + ' text-right'}>{lineMoney(lineNet(it))}</td>
             </tr>
           ))}
           {/* MRP, discount and net totals under their own headings */}
           <tr className="border-y border-dashed border-black font-bold">
             <td className={td} colSpan={6}>Totals &nbsp; Pc(s) {qtyText(t.pcs)} &nbsp; Mtr {qtyText(t.mtr)}</td>
-            <td className={td + ' text-right'}>{inr0(t.mrpSum)}</td>
+            <td className={td + ' text-right'}>{lineMoney(t.mrpSum)}</td>
             <td className={td} />
-            <td className={td + ' text-right'}>{inr0(t.discSum)}</td>
-            <td className={td + ' text-right'}>{inr0(t.netSum)}</td>
+            <td className={td + ' text-right'}>{lineMoney(t.discSum)}</td>
+            <td className={td + ' text-right'}>{lineMoney(t.netSum)}</td>
           </tr>
         </tbody>
       </table>

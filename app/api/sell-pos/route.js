@@ -1178,7 +1178,6 @@ import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
 import PosReturn from '@/models/PosReturn';
-import { ROLES } from '@/models/User';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
@@ -1212,6 +1211,8 @@ import { assertCashierHistoryAccess, cashierHasBranchHistory, cashierHistoryOwne
 import { istDateRange, istDateString } from '@/lib/stockAge';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
+import { posLinePricing } from '@/lib/posPricing';
+import { assertCashierSalePrice, cashierBarcodeSalePricing, priceCashierSaleLines } from '@/lib/posPricingServer';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
 import { activePosTransaction, addCashierSearch, combinedPosPage, posReturnListFilter, returnDateFilter, summarizePosTransactions } from '@/lib/posCombinedListing';
 import { exchangeAmounts, isPosCreditMode, refundableCredit, settlePosRefund, validPosRequestId } from '@/lib/posFinancials';
@@ -1629,6 +1630,7 @@ async function legacyPosSummary(filter, session, from, to, total) {
    rather than an unhandled rejection. */
 export const POST = handler(async (req) => {
   const session = await requirePermission(PERMISSIONS.POS_SELL);
+  const cashier = isCashierRole(session.role);
 
   const body = await req.json();
   await dbConnect();
@@ -1636,6 +1638,7 @@ export const POST = handler(async (req) => {
   const scope = await resolveAuthorizedScope(session, {
     businessId: body.business,
     locationId: body.location,
+    requireLocation: cashier,
   });
   if (!scope.ok) return scopeErrorResponse(scope);
   if (!scope.access.unrestricted && !scope.locationId) {
@@ -1655,7 +1658,7 @@ export const POST = handler(async (req) => {
   if (scope.locationId) doc.locationId = scope.locationId;
   if (body.finYear) doc.finYear = body.finYear;
 
-  if (String(session.role || '').trim() === ROLES.CASHIER) {
+  if (cashier) {
     /* Cashiers can only bill on today's IST date — never allow backdating/future-dating. */
     const todayIst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
     doc.date = new Date(todayIst);
@@ -1681,20 +1684,22 @@ export const POST = handler(async (req) => {
      the item-stock report showed closing stock equal to everything ever
      received. normaliseLines() writes both keys, so old screens that read
      `code` keep working and the reports start matching. */
-  if (Array.isArray(body.data?.items)) {
-    doc.items = normaliseLines(body.data.items);
+  const submittedItems = body.data?.items;
+  if (cashier && (!Array.isArray(submittedItems) || !submittedItems.some(line => line && !line.isReturn))) {
+    return json({ error: 'Add at least one item to the bill.', code: 'ITEMS_REQUIRED' }, 422);
+  }
+  const priceScope = { ...scope, businessId: doc.businessId, locationId: doc.locationId };
+  if (Array.isArray(submittedItems)) {
+    if (submittedItems.some(line => !line || typeof line !== 'object' || Array.isArray(line))) {
+      return json({ error: 'Invalid bill item.', code: 'INVALID_ITEM' }, 422);
+    }
+    doc.items = normaliseLines(cashier ? await priceCashierSaleLines(submittedItems, priceScope) : submittedItems);
     const invalidLine = doc.items.find((l) => !Number.isFinite(l.qty) || l.qty <= 0);
     if (invalidLine) {
       return json({ error: 'All bill items must have a quantity greater than zero.', code: 'INVALID_QTY' }, 422);
     }
   }
 
-  /* The till shows discount fields as read-only for cashiers. Enforce the
-     same restriction on the normalized sales lines when saving. */
-  if (String(session.role || '').trim() === ROLES.CASHIER
-      && (doc.items || []).some((l) => !l.isReturn && (Number(l.discountPct || 0) !== 0 || Number(l.discountAmt || 0) !== 0))) {
-    return json({ error: 'Cashier accounts cannot apply discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
-  }
   const rawPayments = Array.isArray(body.data?.payments) ? body.data.payments : [];
   const hasManualLoyaltyPayment = rawPayments.some((p) => p && p.loyalty === true);
   /* Client requests must never forge loyalty payment rows; the server adds
@@ -1726,7 +1731,7 @@ export const POST = handler(async (req) => {
     (sum, l) => sum + (l.isReturn ? -1 : 1) * Number(l.netAmount || 0),
     0,
   ));
-  const rawNetTotal = (doc.items?.length && (itemsSubTotal !== 0 || body.data?.totalAmount === undefined))
+  const rawNetTotal = (doc.items?.length && (cashier || itemsSubTotal !== 0 || body.data?.totalAmount === undefined))
     ? round2(itemsSubTotal + doc.shipping)
     : round2(body.data?.totalAmount || 0);
   doc.totalAmount = roundRupee(rawNetTotal);
@@ -2033,6 +2038,7 @@ export const POST = handler(async (req) => {
     if ((existingCredit || returnLines.length) && !dbSession) {
       throw new InventoryError('TRANSACTION_REQUIRED', 'Exchange checkout is temporarily unavailable.', { status: 503 });
     }
+    if (cashier) await priceCashierSaleLines(saleLines, { ...priceScope, session: dbSession });
     if (!doc.invoiceNo) {
       doc.invoiceNo = await nextDocNumber(PosInvoice, 'invoiceNo', 'POS', {
         businessId: doc.businessId, locationId: doc.locationId, finYear: doc.finYear,
@@ -2147,6 +2153,11 @@ export const POST = handler(async (req) => {
         'These barcodes are no longer in the system: ' + missing.slice(0, 8).join(', '),
         { status: 422, skipped: missing });
     }
+    if (cashier && returnLines.length) {
+      for (const line of saleLines.filter(line => line.barcodeNo)) {
+        assertCashierSalePrice(line, cashierBarcodeSalePricing(line, unitOf, doc.locationId));
+      }
+    }
 
     /* The line keeps the unit's own number, whatever spelling reached the
        till - returns and exchanges look the sale up by it. */
@@ -2219,8 +2230,11 @@ export const POST = handler(async (req) => {
         const rate = Number(l.gst || 0);
         return sum + (signedLine - signedLine / (1 + rate / 100));
       }, 0));
+      const finalItemsNet = credit
+        ? round2(doc.items.reduce((sum, line) => sum + (line.isReturn ? -1 : 1) * Number(line.netAmount || 0), 0))
+        : itemsSubTotal;
       const loyaltyTaxableAmount = (doc.items || []).length
-        ? round2(itemsSubTotal - itemsTax)
+        ? round2(finalItemsNet - itemsTax)
         : rawNetTotal;
 
       const ledgerRows = saleLedgerRows({
@@ -2407,21 +2421,7 @@ function normaliseLines(items) {
     const rawQty = l.qty ?? l.Qty ?? l.QTY;
     const parsedQty = (rawQty === undefined || rawQty === null || rawQty === '') ? 0 : Number(rawQty);
     const qty = Number.isFinite(parsedQty) ? Math.round(parsedQty * 1000) / 1000 : NaN;
-    const rate = Number(l.rsp ?? l.rate ?? l.price ?? 0) || 0;
-    const discountPct = Math.min(100, Math.max(0, Number(l.discountPct ?? 0) || 0));
-    const gross = rate * (Number.isFinite(qty) ? qty : 0);
-    /* Disc Amt is an alternative entry to Disc %: when the till sends one it
-       is the figure the operator typed, so the line nets off it exactly and
-       the percentage is kept only as the display/fallback equivalent. Both
-       are clamped - a discount can never exceed the line's gross. */
-    const amtNum = l.discountAmt === '' || l.discountAmt == null ? NaN : Number(l.discountAmt);
-    const hasAmt = Number.isFinite(amtNum);
-    const amt = hasAmt ? round2(Math.min(Math.max(amtNum, 0), gross)) : 0;
-    /* net = gross - discount (the discount rounded first), so the stored
-       line total always equals gross minus the stored discount - the same
-       arithmetic the till's rows map applies. */
-    const discountLine = hasAmt ? amt : round2((gross * discountPct) / 100);
-    const netAmount = Math.round((gross - discountLine) * 100) / 100;
+    const { rate, discountPct, discountAmt, netAmount } = posLinePricing({ ...l, qty });
 
     return {
       ...l,
@@ -2431,8 +2431,8 @@ function normaliseLines(items) {
       barcodeNo: String(l.barcodeNo || l.barcode || '').trim(),
       qty,
       rate,
-      discountPct: hasAmt && gross > 0 ? (amt / gross) * 100 : discountPct,
-      discountAmt: hasAmt ? amt : '',
+      discountPct,
+      discountAmt,
       netAmount,
     };
   });

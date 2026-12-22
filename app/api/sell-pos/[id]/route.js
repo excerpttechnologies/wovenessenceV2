@@ -590,6 +590,7 @@ import { roleScreenDenial } from '@/lib/roles';
 import { roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
 import { CASHIER_PRICE_EDIT_ERROR, matchCashierInvoiceLines, restoreSavedPriceFields } from '@/lib/posInvoiceEdit';
+import { posLinePricing, posOfferPrice } from '@/lib/posPricing';
 import { approvalRequired, authorizeCashierEdit, cashierEditApproval, cashierEditDenial, recordCashierEdit } from '@/lib/posEditAuthorization';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
@@ -795,27 +796,22 @@ export async function PUT(req, { params }) {
        Same formula normaliseLines() applies on create. */
     const lines = cashierLines || submittedItems.map(input => ({ input }));
     doc.items = lines.map(({ input: l, original }) => {
-      const rate = Number(l.rsp ?? l.rate ?? l.price ?? 0) || 0;
       const qty = Number(l.qty) || 0;
-      const gross = rate * qty;
-      /* same discount rules as normaliseLines on create: Disc Amt is the
-         typed figure when present, Disc % the fallback; both clamped. */
-      const discountPct = Math.min(100, Math.max(0, Number(l.discountPct ?? 0) || 0));
-      const amtNum = l.discountAmt === '' || l.discountAmt == null ? NaN : Number(l.discountAmt);
-      const hasAmt = Number.isFinite(amtNum);
-      const amt = hasAmt ? round2(Math.min(Math.max(amtNum, 0), gross)) : 0;
-      /* net = gross - discount (the discount rounded first) - same arithmetic
-         as normaliseLines on create and the till's rows map. */
-      const discountLine = hasAmt ? amt : round2((gross * discountPct) / 100);
-      const netAmount = Math.round((gross - discountLine) * 100) / 100;
+      const { rate, discountPct, discountAmt, netAmount } = posLinePricing({ ...l, qty });
       const edited = {
         ...l,
         rate: rate || l.rate,
-        discountPct: hasAmt && gross > 0 ? (amt / gross) * 100 : discountPct,
-        discountAmt: hasAmt ? amt : '',
+        discountPct,
+        discountAmt,
         netAmount,
       };
-      return original ? restoreSavedPriceFields(edited, original) : edited;
+      if (!original) return edited;
+      restoreSavedPriceFields(edited, original);
+      if (posOfferPrice(rate, original.offerPrice) !== undefined) {
+        edited.discountPct = discountPct;
+        edited.discountAmt = discountAmt;
+      }
+      return edited;
     });
     if (target.exchangeReplacementAmount != null) {
       doc.items = [

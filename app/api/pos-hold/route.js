@@ -1,4 +1,6 @@
 import { cashierPosDocument } from '@/lib/cashierData';
+import { posLinePricing } from '@/lib/posPricing';
+import { priceCashierSaleLines } from '@/lib/posPricingServer';
 import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
@@ -11,6 +13,7 @@ import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess
 import { cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
 import { round2, roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
+import { handler } from '@/lib/apiError';
 
 /* A PARKED BILL IS PART OF MAKING A SALE, not a document of its own, so it
    answers to the POS screen rather than to one of its own. Parking needs
@@ -68,9 +71,10 @@ export async function GET(req) {
   });
 }
 
-export async function POST(req) {
+export const POST = handler(async (req) => {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
+  const cashier = isCashierRole(session.role);
 
   const body = await req.json();
   await dbConnect();
@@ -78,6 +82,7 @@ export async function POST(req) {
   const scope = await resolveAuthorizedScope(session, {
     businessId: body.business,
     locationId: body.location,
+    requireLocation: cashier,
   });
   if (!scope.ok) return scopeErrorResponse(scope);
   if (!scope.access.unrestricted && !scope.locationId) {
@@ -97,6 +102,9 @@ export async function POST(req) {
      the list forever with nothing to resume. */
   const items = Array.isArray(data.items) ? data.items : [];
   if (!items.length) return json({ error: 'Add an item before holding the bill.' }, 422);
+  if (items.some(line => !line || typeof line !== 'object' || Array.isArray(line))) {
+    return json({ error: 'Invalid bill item.', code: 'INVALID_ITEM' }, 422);
+  }
 
   const targetBusinessId = scope.businessId || (body.business && isValidObjectId(body.business) ? body.business : null);
   const rawCustomerName = String(data.customerName || '').trim();
@@ -157,6 +165,10 @@ export async function POST(req) {
 
   const holdBusinessId = scope.businessId || (body.business && isValidObjectId(body.business) ? body.business : null);
   const holdLocationId = scope.locationId || (body.location && isValidObjectId(body.location) ? body.location : null);
+  const pricedItems = cashier
+    ? (await priceCashierSaleLines(items, { ...scope, businessId: holdBusinessId, locationId: holdLocationId }))
+      .map(line => line.isReturn ? line : { ...line, netAmount: posLinePricing(line).netAmount })
+    : items;
   const shipResolved = await resolveServerPosShipment({
     shipping: data.shipping,
     shippingDetails: data.shippingDetails,
@@ -190,11 +202,11 @@ export async function POST(req) {
     exempted: String(data.exempted || 'NO'),
     salesPerson: String(data.salesPerson || ''),
 
-    items,
+    items: pricedItems,
     shipping: shipResolved.shipping,
     shippingDetails: shipResolved.shippingDetails,
     totalAmount: roundRupee(
-      round2(items.reduce((sum, l) => sum + (l?.isReturn ? -1 : 1) * Number(l?.netAmount || 0), 0) + shipResolved.shipping)
+      round2(pricedItems.reduce((sum, l) => sum + (l?.isReturn ? -1 : 1) * Number(l?.netAmount || 0), 0) + shipResolved.shipping)
       || data.totalAmount
       || 0,
     ),
@@ -205,4 +217,4 @@ export async function POST(req) {
 
   const created = await PosHold.create(doc);
   return json({ ok: true, id: String(created._id), holdNo: created.holdNo });
-}
+});
