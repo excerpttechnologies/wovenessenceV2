@@ -113,10 +113,29 @@ export const ACTIONS = [
 const STANDARD_ACTIONS = ACTIONS.filter((a) => a.k !== 'accept' && a.k !== 'reject');
 const RECEIVE_ACTIONS = ACTIONS.filter((a) => ['read', 'accept', 'reject', 'download'].includes(a.k));
 
+/* Barcode Report granular grants (lib/barcodePermissions.js). Offered only on
+   that resource; legacy matrices that hold just `read`/`update` keep working
+   through the base-action fallback described there. */
+export const BARCODE_REPORT_ACTIONS = [
+  { k: 'editProduct', label: 'Edit Product Details' },
+  { k: 'editPricing', label: 'Edit Pricing' },
+  { k: 'editSupplier', label: 'Edit Supplier Association' },
+  { k: 'editImage', label: 'Edit Images' },
+  { k: 'viewCost', label: 'View Purchase / Cost' },
+  { k: 'viewDetailedMovements', label: 'View Detailed Stock Movements' },
+  { k: 'viewSupplierDetails', label: 'View Supplier Details' },
+  { k: 'correctOrigin', label: 'Correct Origin / Barcode' },
+  { k: 'stockCorrection', label: 'Perform Stock Corrections' },
+  { k: 'viewAudit', label: 'View Audit History' },
+];
+
 export function actionsForResource(resourceOrHref) {
   const href = typeof resourceOrHref === 'string' ? resourceOrHref : (resourceOrHref?.k || resourceOrHref?.href || '');
   if (href === '/admin/transaction/interstoresell/receivedeliverychallan') {
     return RECEIVE_ACTIONS;
+  }
+  if (href === '/admin/reports/barcode-report') {
+    return [...STANDARD_ACTIONS, ...BARCODE_REPORT_ACTIONS];
   }
   return STANDARD_ACTIONS;
 }

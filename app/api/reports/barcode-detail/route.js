@@ -1,361 +1,8 @@
-// // import { isValidObjectId } from 'mongoose';
-// // import dbConnect from '@/lib/db';
-// // import { BarcodeLabel } from '@/lib/barcodeLabel';
-// // import StockMovement from '@/models/StockMovement';
-// // import Item from '@/models/Item';
-// // import CompanyLocation from '@/models/CompanyLocation';
-// // import { Supplier } from '@/lib/contacts';
-// // import { requireSession } from '@/lib/session';
-// // import { barcodeFilter } from '@/lib/inventory';
-
-// // /* /api/reports/barcode-detail?barcodeNo=<no>&business=<id>
-
-// //    ONE BARCODE, IN FULL: the row itself, the names behind its ids, and every
-// //    movement it has ever been part of. This is what the Barcode Report shows
-// //    when it is opened from a barcode link on the Master Stock Report.
-
-// //    Separate from /api/reports/barcode-report, which lists MANY barcodes for one
-// //    item code. That one answers "what barcodes does this item have"; this one
-// //    answers "what has happened to this piece". */
-
-// // const json = (d, s = 200) => Response.json(d, { status: s });
-// // const str = (v) => String(v ?? '').trim();
-
-// // export async function GET(req) {
-// //   const session = await requireSession();
-// //   if (!session) return json({ error: 'Unauthorized' }, 401);
-
-// //   const sp = new URL(req.url).searchParams;
-// //   const code = str(sp.get('barcodeNo'));
-// //   if (!code) return json({ error: 'No barcode given.' }, 400);
-
-// //   await dbConnect();
-
-// //   const business = sp.get('business');
-
-// //   /* Matched on every spelling the number can take - its own number, the
-// //      composed value the bars carry, or the vendor's old printed one - which is
-// //      the same rule the till scans by. See lib/barcodeValue. */
-// //   const unit = await BarcodeLabel.findOne({
-// //     ...barcodeFilter([code]),
-// //     ...(business && isValidObjectId(business) ? { businessId: business } : {}),
-// //   }).lean();
-
-// //   if (!unit) return json({ error: 'Barcode ' + code + ' was not found.' }, 404);
-
-// //   /* The labels behind the ids. Each is optional: a row whose item or location
-// //      has since been deleted still has to render, so a missing name falls back
-// //      to what the barcode row itself carries. */
-// //   const [item, currentLoc, originLoc, supplier] = await Promise.all([
-// //     unit.itemId && isValidObjectId(String(unit.itemId))
-// //       ? Item.findById(unit.itemId).select('name itemCode description imageUrl').lean() : null,
-// //     /* currentLocationId is where the piece is NOW; locationId is where it was
-// //        generated, which the screen shows as its origin. */
-// //     unit.currentLocationId && isValidObjectId(String(unit.currentLocationId))
-// //       ? CompanyLocation.findById(unit.currentLocationId).select('name').lean() : null,
-// //     unit.locationId && isValidObjectId(String(unit.locationId))
-// //       ? CompanyLocation.findById(unit.locationId).select('name').lean() : null,
-// //     unit.supplierId && isValidObjectId(String(unit.supplierId))
-// //       ? Supplier.findById(unit.supplierId).select('businessName firstName lastName contactId').lean() : null,
-// //   ]);
-
-// //   /* The trail, oldest first - it reads as a story that way, and the running
-// //      balance below only makes sense in that order. Matched on the barcode row's
-// //      id when there is one and on the number as well, because movements written
-// //      before the id was denormalised carry only the number. */
-// //   const movements = await StockMovement.find({
-// //     $or: [
-// //       ...(unit._id ? [{ barcodeId: unit._id }] : []),
-// //       { barcodeNo: str(unit.barcodeNo) || code },
-// //     ],
-// //   }).sort({ createdAt: 1 }).lean();
-
-// //   const locIds = [...new Set(
-// //     movements.flatMap((m) => [m.fromLocationId, m.toLocationId])
-// //       .filter((v) => v && isValidObjectId(String(v)))
-// //       .map(String)
-// //   )];
-// //   const locs = locIds.length
-// //     ? await CompanyLocation.find({ _id: { $in: locIds } }).select('name').lean()
-// //     : [];
-// //   const locName = new Map(locs.map((l) => [String(l._id), l.name]));
-
-// //   /* Receipts and issues are the two halves of the signed qty the ledger
-// //      stores, and the balance is their running sum - so the last row of the
-// //      table is the quantity the barcode holds today. */
-// //   let balance = 0;
-// //   const rows = movements.map((m) => {
-// //     const qty = Number(m.qty || 0);
-// //     balance += qty;
-// //     const at = qty >= 0 ? m.toLocationId : m.fromLocationId;
-// //     return {
-// //       _id: String(m._id),
-// //       location: locName.get(String(at)) || '',
-// //       docDate: m.createdAt || null,
-// //       docNo: m.refNo || '',
-// //       message: m.type || '',
-// //       stockPoint: m.stockPoint || m.reason || '',
-// //       receipts: qty > 0 ? qty : null,
-// //       issues: qty < 0 ? Math.abs(qty) : null,
-// //       balanceQty: balance,
-// //       finalPrice: Number(unit.purRate || 0),
-// //       netAmount: Math.abs(qty) * Number(unit.purRate || 0),
-// //     };
-// //   });
-
-// //   const supplierName = supplier
-// //     ? [supplier.businessName || [supplier.firstName, supplier.lastName].filter(Boolean).join(' ')]
-// //       .filter(Boolean)
-// //       .concat(supplier.contactId ? ['[' + supplier.contactId + ']'] : [])
-// //       .join(' ')
-// //     : str(unit.supplierId);
-
-// //   return json({
-// //     detail: {
-// //       itemName: item?.name || str(unit.itemName) || str(unit.itemCode),
-// //       itemCode: str(unit.itemCode) || item?.itemCode || '',
-// //       barcodeNo: str(unit.barcodeNo),
-// //       barcodeGenerated: str(unit.barcodeGenerated),
-// //       description: str(unit.printDescription) || str(unit.supplierDescription)
-// //         || item?.description || '',
-// //       hsn: str(unit.hsn),
-// //       gst: unit.gst ?? '',
-// //       uom: str(unit.uom),
-// //       status: str(unit.status),
-// //       quantity: Number(unit.qty || 0),
-// //       imageUrl: str(unit.imageUrl) || item?.imageUrl || '',
-
-// //       purchaseRate: unit.purRate ?? null,
-// //       rsp: unit.retailPrice ?? null,
-// //       offerPrice: unit.offerPrice ?? null,
-// //       wsp: unit.wspPrice ?? null,
-
-// //       supplierName,
-// //       currentLocation: currentLoc?.name || '',
-// //       originLocation: originLoc?.name || '',
-// //       grcNo: str(unit.grcNo),
-// //       grcDate: unit.createdAt || null,
-// //       serialNo: unit.serialNo ?? unit.billSlNo ?? '',
-// //       batchNo: str(unit.batchNo),
-// //       transferNo: str(unit.transferNo),
-// //       billingNo: str(unit.billingNo),
-// //     },
-// //     movements: rows,
-// //   });
-// // }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// import { isValidObjectId } from 'mongoose';
-// import dbConnect from '@/lib/db';
-// import { BarcodeLabel } from '@/lib/barcodeLabel';
-// import StockMovement from '@/models/StockMovement';
-// import Item from '@/models/Item';
-// import ProductGroup from '@/models/ProductGroup';
-// import Hsn from '@/models/Hsn';
-// import Tax from '@/models/Tax';
-// import CompanyLocation from '@/models/CompanyLocation';
-// import { Supplier } from '@/lib/contacts';
-// import { requireSession } from '@/lib/session';
-// import { barcodeFilter } from '@/lib/inventory';
-
-// /* /api/reports/barcode-detail?barcodeNo=<no>&business=<id>
-
-//    ONE BARCODE, IN FULL: the row itself, the names behind its ids, and every
-//    movement it has ever been part of. This is what the Barcode Report shows
-//    when it is opened from a barcode link on the Master Stock Report.
-
-//    Separate from /api/reports/barcode-report, which lists MANY barcodes for one
-//    item code. That one answers "what barcodes does this item have"; this one
-//    answers "what has happened to this piece". */
-
-// const json = (d, s = 200) => Response.json(d, { status: s });
-// const str = (v) => String(v ?? '').trim();
-
-// export async function GET(req) {
-//   const session = await requireSession();
-//   if (!session) return json({ error: 'Unauthorized' }, 401);
-
-//   const sp = new URL(req.url).searchParams;
-//   const code = str(sp.get('barcodeNo'));
-//   if (!code) return json({ error: 'No barcode given.' }, 400);
-
-//   await dbConnect();
-
-//   const business = sp.get('business');
-
-//   /* Matched on every spelling the number can take - its own number, the
-//      composed value the bars carry, or the vendor's old printed one - which is
-//      the same rule the till scans by. See lib/barcodeValue. */
-//   const unit = await BarcodeLabel.findOne({
-//     ...barcodeFilter([code]),
-//     ...(business && isValidObjectId(business) ? { businessId: business } : {}),
-//   }).lean();
-
-//   if (!unit) return json({ error: 'Barcode ' + code + ' was not found.' }, 404);
-
-//   /* The labels behind the ids. Each is optional: a row whose item or location
-//      has since been deleted still has to render, so a missing name falls back
-//      to what the barcode row itself carries. */
-//   const [item, currentLoc, originLoc, supplier] = await Promise.all([
-//     unit.itemId && isValidObjectId(String(unit.itemId))
-//       ? Item.findById(unit.itemId).select('name itemCode description imageUrl subGroupId hsnId').lean() : null,
-//     /* currentLocationId is where the piece is NOW; locationId is where it was
-//        generated, which the screen shows as its origin. */
-//     unit.currentLocationId && isValidObjectId(String(unit.currentLocationId))
-//       ? CompanyLocation.findById(unit.currentLocationId).select('name').lean() : null,
-//     unit.locationId && isValidObjectId(String(unit.locationId))
-//       ? CompanyLocation.findById(unit.locationId).select('name').lean() : null,
-//     unit.supplierId && isValidObjectId(String(unit.supplierId))
-//       ? Supplier.findById(unit.supplierId).select('businessName firstName lastName contactId billingState').lean() : null,
-//   ]);
-
-//   /* Item Info's Sub Group / Group / GST Slab - the item's masters (a barcode
-//      keeps no group of its own). The slab is the item's HSN's tax, else the
-//      barcode's own GST %. */
-//   const sub = item?.subGroupId && isValidObjectId(String(item.subGroupId))
-//     ? await ProductGroup.findById(item.subGroupId).select('name parentId').lean() : null;
-//   const group = sub?.parentId && isValidObjectId(String(sub.parentId))
-//     ? await ProductGroup.findById(sub.parentId).select('name').lean() : null;
-//   const hsn = item?.hsnId && isValidObjectId(String(item.hsnId))
-//     ? await Hsn.findById(item.hsnId).select('taxSlabs').lean() : null;
-//   const slabId = hsn?.taxSlabs?.[0]?.gstTaxNameId;
-//   const slab = slabId && isValidObjectId(String(slabId)) ? await Tax.findById(slabId).select('taxName').lean() : null;
-
-//   /* The trail, oldest first - it reads as a story that way, and the running
-//      balance below only makes sense in that order. Matched on the barcode row's
-//      id when there is one and on the number as well, because movements written
-//      before the id was denormalised carry only the number. */
-//   const movements = await StockMovement.find({
-//     $or: [
-//       ...(unit._id ? [{ barcodeId: unit._id }] : []),
-//       { barcodeNo: str(unit.barcodeNo) || code },
-//     ],
-//   }).sort({ createdAt: 1 }).lean();
-
-//   const locIds = [...new Set(
-//     movements.flatMap((m) => [m.fromLocationId, m.toLocationId])
-//       .filter((v) => v && isValidObjectId(String(v)))
-//       .map(String)
-//   )];
-//   const locs = locIds.length
-//     ? await CompanyLocation.find({ _id: { $in: locIds } }).select('name').lean()
-//     : [];
-//   const locName = new Map(locs.map((l) => [String(l._id), l.name]));
-
-//   /* Receipts and issues are the two halves of the signed qty the ledger
-//      stores, and the balance is their running sum - so the last row of the
-//      table is the quantity the barcode holds today. */
-//   let balance = 0;
-//   const rows = movements.map((m) => {
-//     const qty = Number(m.qty || 0);
-//     balance += qty;
-//     const at = qty >= 0 ? m.toLocationId : m.fromLocationId;
-//     return {
-//       _id: String(m._id),
-//       location: locName.get(String(at)) || '',
-//       docDate: m.createdAt || null,
-//       docNo: m.refNo || '',
-//       message: m.type || '',
-//       stockPoint: m.stockPoint || m.reason || '',
-//       receipts: qty > 0 ? qty : null,
-//       issues: qty < 0 ? Math.abs(qty) : null,
-//       balanceQty: balance,
-//       finalPrice: Number(unit.purRate || 0),
-//       netAmount: Math.abs(qty) * Number(unit.purRate || 0),
-//     };
-//   });
-
-//   const supplierName = supplier
-//     ? [supplier.businessName || [supplier.firstName, supplier.lastName].filter(Boolean).join(' ')]
-//       .filter(Boolean)
-//       .concat(supplier.contactId ? ['[' + supplier.contactId + ']'] : [])
-//       .join(' ')
-//     : str(unit.supplierId);
-
-//   return json({
-//     detail: {
-//       itemName: item?.name || str(unit.itemName) || str(unit.itemCode),
-//       itemCode: str(unit.itemCode) || item?.itemCode || '',
-//       barcodeNo: str(unit.barcodeNo),
-//       barcodeGenerated: str(unit.barcodeGenerated),
-//       description: str(unit.printDescription) || str(unit.supplierDescription)
-//         || item?.description || '',
-//       hsn: str(unit.hsn),
-//       gst: unit.gst ?? '',
-//       uom: str(unit.uom),
-//       status: str(unit.status),
-//       quantity: Number(unit.qty || 0),
-//       imageUrl: str(unit.imageUrl) || item?.imageUrl || '',
-
-//       purchaseRate: unit.purRate ?? null,
-//       rsp: unit.retailPrice ?? null,
-//       offerPrice: unit.offerPrice ?? null,
-//       wsp: unit.wsp || unit.wspPrice || null,
-//       discount: unit.discount ?? unit.disc ?? null,
-//       finalRate: unit.finalNet ?? null,
-//       dp: unit.dp || unit.dpPrice || null,
-
-//       subGroup: sub?.name || '',
-//       group: group?.name || '',
-//       gstSlab: slab?.taxName || (str(unit.gst) ? 'GST ' + str(unit.gst) + ' %' : ''),
-//       pma: str(unit.p_m_f),
-//       designNo: str(unit.designNo),
-//       taxRegion: str(unit.supplierTaxRegion) || str(supplier?.billingState),
-//       source: str(unit.source),
-
-//       supplierName,
-//       currentLocation: currentLoc?.name || '',
-//       originLocation: originLoc?.name || '',
-//       grcNo: str(unit.grcNo),
-//       grcDate: unit.createdAt || null,
-//       serialNo: unit.serialNo ?? unit.billSlNo ?? '',
-//       batchNo: str(unit.batchNo),
-//       transferNo: str(unit.transferNo),
-//       billingNo: str(unit.billingNo),
-//     },
-//     movements: rows,
-//     /* what the other ERP's Details page said about a unit imported from it
-//        (Barcode Report -> Import): its own movements, their totals and its
-//        stock by location - history, apart from this ERP's ledger above */
-//     history: unit.sourceMovements?.length || unit.sourceStock?.length ? {
-//       movements: (unit.sourceMovements || []).map((m) => ({ ...m, locationId: undefined, stockPointId: undefined })),
-//       totals: unit.sourceTotals || null,
-//       stock: (unit.sourceStock || []).map((s) => ({ ...s, locationId: undefined, stockPointId: undefined })),
-//     } : null,
-//   });
-// }
-
-
-
-
-
-
-
-
-
-
-
 import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
-import StockMovement from '@/models/StockMovement';
+import StockMovement, { MOVEMENT_TYPES } from '@/models/StockMovement';
+import BarcodeAuditLog from '@/models/BarcodeAuditLog';
 import Item from '@/models/Item';
 import ProductGroup from '@/models/ProductGroup';
 import Hsn from '@/models/Hsn';
@@ -364,28 +11,131 @@ import Tax from '@/models/Tax';
 import CompanyLocation from '@/models/CompanyLocation';
 import Business from '@/models/Business';
 import Grc from '@/models/Grc';
+import StockPoint from '@/models/StockPoint';
 import Contact from '@/models/Contact';
 import { Supplier } from '@/lib/contacts';
 import { resolveAgeDays } from '@/lib/stockAge';
 import { requireSession } from '@/lib/session';
-import { barcodeFilter, unitFor, imageUrl, withTransaction, MOVEMENT_TYPES } from '@/lib/inventory';
+import { barcodeFilter, unitFor, imageUrl, withTransaction, inHandQty } from '@/lib/inventory';
 import { handler } from '@/lib/apiError';
 import { requirePermission, PERMISSIONS } from '@/lib/rbac';
 import { screenDenial, screenDenialAny, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { computeBarcodeCapabilities, barcodeCapabilityDenial, BARCODE_CAPABILITIES } from '@/lib/barcodePermissions';
+import { derivePricing, computeFinalRate, normalizeDiscountType, round2, num } from '@/lib/barcodePricing';
 
-/* /api/reports/barcode-detail?barcodeNo=<no>&business=<id>
+/* /api/reports/barcode-detail?barcodeNo=<no>&business=<id>[&include=movements,audit]
 
-   ONE BARCODE, IN FULL: the row itself, the names behind its ids, and every
-   movement it has ever been part of. This is what the Barcode Report shows
-   when it is opened from a barcode link on the Master Stock Report.
+   ONE BARCODE, IN FULL: the row itself, the names behind its ids, where it
+   came from and where it is now, its business-friendly Stock Journey, its
+   location-wise stock, and reconciliation evidence against the movement
+   ledger. Detailed movements and the modification history are returned only
+   when asked for (include=movements / include=audit) so the first paint of
+   the screen stays small; omitting `include` keeps the old behaviour of
+   including `movements` for existing callers.
 
-   Separate from /api/reports/barcode-report, which lists MANY barcodes for one
-   item code. That one answers "what barcodes does this item have"; this one
-   answers "what has happened to this piece". */
+   PATCH saves every editable section through the same controlled workflow:
+   per-section capability checks (lib/barcodePermissions.js), audit rows in
+   barcodeauditlog for each changed field, a reason for pricing / stock /
+   origin corrections, and the existing append-only StockMovement rows for
+   anything that touches stock or origin. */
 
 const json = (d, s = 200) => Response.json(d, { status: s });
 const str = (v) => String(v ?? '').trim();
+const sameText = (a, b) => String(a ?? '') === String(b ?? '');
+const sameNum = (a, b) => round2(num(a)) === round2(num(b));
+const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const userIdOf = (session) => (isValidObjectId(String(session?.id || '')) ? new Types.ObjectId(String(session.id)) : null);
+
+const FIELD_LABELS = {
+  barcodeNo: 'Barcode Number', itemName: 'Product Name', itemCode: 'Item Code',
+  description: 'Description', printDescription: 'Print Description', pma: 'PM / PMA',
+  designNo: 'Design Number', hsn: 'HSN', hsnId: 'HSN', groupId: 'Group', subGroupId: 'Sub Group',
+  gst: 'GST %', gstSlabId: 'GST Slab', uom: 'UOM', uomId: 'UOM',
+  purchaseRate: 'Purchase Rate', discount: 'Purchase Discount', discountType: 'Discount Type',
+  finalRate: 'Final Purchase Rate', rsp: 'RSP', offerPrice: 'Offer Price',
+  offerDiscountPct: 'Offer Discount %', wsp: 'WSP', dp: 'DP',
+  supplierId: 'Supplier', taxRegion: 'Tax Region',
+  companyId: 'Company', currentLocationId: 'Current Location', quantity: 'Quantity',
+  originLocationId: 'Original Location',
+  grcNo: 'GRC Number', grcDate: 'GRC Date', age: 'Product Age',
+  serialNumber: 'Serial Number', batchNo: 'Batch Number',
+  status: 'Status', currentBusinessId: 'Current Company',
+};
+
+const PRICING_KEYS = ['purchaseRate', 'purchaseDiscount', 'discount', 'discountType', 'finalRate',
+  'rsp', 'offerPrice', 'offerDiscountPct', 'rspOfferPct', 'wsp', 'dp', 'markupRSP', 'markupWSP', 'markupDP'];
+const PRODUCT_KEYS = ['itemName', 'itemCode', 'description', 'printDescription', 'pma', 'designNo',
+  'hsn', 'hsnId', 'gst', 'gstSlabId', 'subGroupId', 'groupId', 'uom', 'uomId'];
+const SUPPLIER_KEYS = ['supplierId', 'taxRegion'];
+const ORIGIN_KEYS = ['barcodeNo', 'originLocationId', 'grcNo', 'grcId', 'grcDate'];
+const ADDITIONAL_KEYS = ['age', 'serialNumber', 'batchNo'];
+const STOCK_KEYS = ['quantity', 'currentLocationId', 'companyId'];
+const ALL_EDIT_KEYS = [...PRICING_KEYS, ...PRODUCT_KEYS, ...SUPPLIER_KEYS, ...ORIGIN_KEYS, ...ADDITIONAL_KEYS, ...STOCK_KEYS];
+
+function valueText(v) {
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date) return v.toISOString();
+  if (typeof v === 'object') {
+    if (typeof v.toHexString === 'function') return v.toHexString();
+    return JSON.stringify(v);
+  }
+  return String(v);
+}
+
+function taxRateOf(tax) {
+  if (!tax) return null;
+  const igst = Number(tax.igst);
+  if (Number.isFinite(igst) && igst > 0) return igst;
+  const cgst = Number(tax.cgst) || 0;
+  const sgst = Number(tax.sgst) || 0;
+  if (cgst + sgst > 0) return round2(cgst + sgst);
+  const cess = Number(tax.cess) || 0;
+  if (cess > 0) return cess;
+  const m = String(tax.taxName || '').match(/[\d.]+/);
+  return m ? Number(m[0]) : null;
+}
+
+function movementLabel(type) {
+  switch (String(type || '')) {
+    case MOVEMENT_TYPES.GRC_IN: return 'Purchase Inward';
+    case MOVEMENT_TYPES.GRC_VOID: return 'Purchase Return';
+    case MOVEMENT_TYPES.TRANSFER_OUT: return 'Stock Sent';
+    case MOVEMENT_TYPES.TRANSFER_IN: return 'Stock Received';
+    case MOVEMENT_TYPES.TRANSFER_RETURN_OUT: return 'Stock Return Sent';
+    case MOVEMENT_TYPES.TRANSFER_RETURN_IN: return 'Stock Return Received';
+    case MOVEMENT_TYPES.POS_OUT: return 'POS Sale';
+    case MOVEMENT_TYPES.POS_RETURN_IN: return 'POS Return';
+    case MOVEMENT_TYPES.ADJUST_IN:
+    case MOVEMENT_TYPES.ADJUST_OUT: return 'Stock Adjustment';
+    case MOVEMENT_TYPES.ORIGIN_CORRECTION: return 'Origin Correction';
+    case MOVEMENT_TYPES.ECOM_OUT: return 'E-commerce Sale / Transfer';
+    case MOVEMENT_TYPES.SPLIT_OUT:
+    case MOVEMENT_TYPES.SPLIT_IN:
+    case MOVEMENT_TYPES.SPLIT_REVERSE: return 'Barcode Split';
+    case MOVEMENT_TYPES.MERGE_OUT:
+    case MOVEMENT_TYPES.MERGE_IN:
+    case MOVEMENT_TYPES.MERGE_REVERSE: return 'Barcode Merge';
+    default: return String(type || 'Movement').replace(/_/g, ' ');
+  }
+}
+
+function statusLabelFor(unit, availableQty, ledgerBalance, hasLedgerRows, reconciliationBroken) {
+  const stored = str(unit.status);
+  if (stored === BARCODE_STATUS.IN_TRANSIT) return 'IN TRANSIT';
+  if (stored === BARCODE_STATUS.RETURN_IN_TRANSIT) return 'RETURN IN TRANSIT';
+  if (stored === BARCODE_STATUS.SOLD) return 'SOLD';
+  if (stored === BARCODE_STATUS.VOID) return 'RETURNED / VOID';
+  if (stored === BARCODE_STATUS.HISTORY) return availableQty > 0 ? 'IN STOCK' : 'OUT OF STOCK';
+  if (stored === BARCODE_STATUS.MERGED) return 'MERGED';
+  if (stored === BARCODE_STATUS.IN_STOCK) {
+    if (availableQty <= 0) return 'OUT OF STOCK';
+    if (reconciliationBroken) return 'RECONCILIATION REQUIRED';
+    if (hasLedgerRows && Math.abs(ledgerBalance - availableQty) > 1e-6) return 'RECONCILIATION REQUIRED';
+    return 'IN STOCK';
+  }
+  return stored ? stored.replace(/_/g, ' ') : 'RECONCILIATION REQUIRED';
+}
 
 export const PATCH = handler(async (req) => {
   const body = await req.json();
@@ -396,53 +146,137 @@ export const PATCH = handler(async (req) => {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
 
-  const initial = await BarcodeLabel.findById(unitId)
-    .select('status businessId currentBusinessId companyId currentLocationId locationId barcodeNo itemId stockDate stockAge serialNo')
-    .lean();
+  const initial = await BarcodeLabel.findById(unitId).lean();
   if (!initial) return json({ error: 'That barcode no longer exists.' }, 404);
   if (body.business && String(initial.businessId || '') !== String(body.business)) {
     return json({ error: 'That barcode belongs to another business.' }, 403);
   }
-  await requirePermission(PERMISSIONS.BARCODE_GENERATE, {
-    locationId: String(initial.currentLocationId || initial.locationId || '') || undefined,
-  });
+  const initialLocId = String(initial.currentLocationId || initial.locationId || '');
+  await requirePermission(PERMISSIONS.BARCODE_GENERATE, { locationId: initialLocId || undefined });
 
   const locDeny = await assertDocumentLocationAccess(session, initial, {
     locationKeys: ['currentLocationId', 'locationId'],
   });
   if (locDeny) return locDeny;
-  if (body.currentLocationId) {
+
+  /* Roles & Permissions: editing a barcode on its Details view needs Barcode
+     Report -> Update (base) and the granular capability for each section. */
+  const deniedEdit = await screenDenial({ session, screen: SCREENS.BARCODE_REPORT, label: 'the barcode report', action: PERM.UPDATE, businessId: initial.businessId });
+  if (deniedEdit) return json({ error: deniedEdit.message, code: deniedEdit.code }, 403);
+
+  const caps = await computeBarcodeCapabilities({
+    session, businessId: String(initial.businessId || ''), locationId: initialLocId,
+  });
+
+  /* optimistic concurrency - the caller sends the updatedAt it loaded */
+  if (body.expectedUpdatedAt && initial.updatedAt) {
+    if (new Date(body.expectedUpdatedAt).getTime() !== new Date(initial.updatedAt).getTime()) {
+      return json({ error: 'This barcode changed while you were editing. Reload it and try again.', code: 'STALE_RECORD' }, 409);
+    }
+  }
+
+  const currentCompanyId = String(initial.companyId || initial.currentBusinessId || initial.businessId || '');
+  const oldCurrentLocationId = String(initial.currentLocationId || initial.locationId || '');
+  const oldOriginLocationId = String(initial.locationId || '');
+
+  /* ---------------------------------------------------- what is changing -- */
+  const bodyKeys = ALL_EDIT_KEYS.filter((k) => has(body, k));
+  const pricingProvided = PRICING_KEYS.some((k) => has(body, k));
+  const supplierProvided = SUPPLIER_KEYS.some((k) => has(body, k));
+  const originProvided = ORIGIN_KEYS.some((k) => has(body, k));
+  const additionalProvided = ADDITIONAL_KEYS.some((k) => has(body, k));
+  const productProvided = PRODUCT_KEYS.some((k) => has(body, k));
+  const companyChanged = has(body, 'companyId') && str(body.companyId) && str(body.companyId) !== currentCompanyId;
+  const requestedLocationId = has(body, 'currentLocationId') ? str(body.currentLocationId) : oldCurrentLocationId;
+  const locationChanged = requestedLocationId !== oldCurrentLocationId;
+  const quantityProvided = has(body, 'quantity') && body.quantity !== null && String(body.quantity).trim() !== '';
+  const oldQty = Number(initial.qtyNum ?? initial.qty ?? 0);
+  const requestedQty = quantityProvided ? Number(body.quantity) : oldQty;
+  const quantityChanged = quantityProvided && Number.isFinite(requestedQty) && requestedQty !== oldQty;
+  const stockChangeRequested = companyChanged || locationChanged || quantityChanged;
+  const barcodeNoChanged = has(body, 'barcodeNo') && str(body.barcodeNo) !== str(initial.barcodeNo);
+  const originLocationChanged = has(body, 'originLocationId') && str(body.originLocationId) !== oldOriginLocationId;
+  const grcChanged = (has(body, 'grcNo') && str(body.grcNo) !== str(initial.grcNo))
+    || (has(body, 'grcId') && str(body.grcId) !== str(initial.grcId));
+  const grcDateChanged = has(body, 'grcDate') && (() => {
+    const n = new Date(str(body.grcDate)).getTime();
+    const o = initial.stockDate ? new Date(initial.stockDate).getTime() : null;
+    return !(Number.isFinite(n) && o !== null && Math.abs(n - o) < 1000);
+  })();
+  const originChanged = originLocationChanged || grcChanged || grcDateChanged;
+
+  /* a sale/purchase price differs from what is stored */
+  const pricingChanged = pricingProvided && (
+    (has(body, 'purchaseRate') && !sameNum(body.purchaseRate, initial.purRate))
+    || (has(body, 'rsp') && !sameNum(body.rsp, initial.retailPrice))
+    || (has(body, 'offerPrice') && !sameNum(body.offerPrice, initial.offerPrice))
+    || (has(body, 'wsp') && !sameNum(body.wsp, initial.wspPrice ?? initial.wsp))
+    || (has(body, 'dp') && !sameNum(body.dp, initial.dpPrice ?? initial.dp))
+    || (has(body, 'finalRate') && !sameNum(body.finalRate, initial.finalNet))
+    || ((has(body, 'discount') || has(body, 'purchaseDiscount')) && !sameNum(body.discount ?? body.purchaseDiscount, initial.discount ?? initial.disc))
+    || (has(body, 'discountType') && !sameText(body.discountType, initial.discountType))
+    || (has(body, 'offerDiscountPct') && !sameNum(body.offerDiscountPct, initial.rspOfferPct))
+    || (has(body, 'rspOfferPct') && !sameNum(body.rspOfferPct, initial.rspOfferPct))
+    || (has(body, 'markupRSP') && !sameNum(body.markupRSP, initial.markupRSP))
+    || (has(body, 'markupWSP') && !sameNum(body.markupWSP, initial.markupWSP))
+    || (has(body, 'markupDP') && !sameNum(body.markupDP, initial.markupDP))
+  );
+
+  /* capability checks for each section that actually changes something */
+  const needsCap = async (capability, label) => {
+    const d = await barcodeCapabilityDenial({
+      session, businessId: String(initial.businessId || ''), locationId: initialLocId, capability, label,
+    });
+    return d;
+  };
+  if (pricingChanged) {
+    const d = await needsCap(BARCODE_CAPABILITIES.EDIT_PRICING, 'edit pricing');
+    if (d) return json({ error: d.message, code: d.code }, 403);
+  }
+  if (stockChangeRequested) {
+    const d = await needsCap(BARCODE_CAPABILITIES.STOCK_CORRECTION, 'perform stock corrections');
+    if (d) return json({ error: d.message, code: d.code }, 403);
+  }
+  if (originChanged || barcodeNoChanged) {
+    const d = await needsCap(BARCODE_CAPABILITIES.CORRECT_ORIGIN, 'correct the barcode origin');
+    if (d) return json({ error: d.message, code: d.code }, 403);
+  }
+  if (supplierProvided) {
+    const d = await needsCap(BARCODE_CAPABILITIES.EDIT_SUPPLIER, 'edit supplier association');
+    if (d) return json({ error: d.message, code: d.code }, 403);
+  }
+  if (productProvided || additionalProvided || bodyKeys.length === 0) {
+    const d = await needsCap(BARCODE_CAPABILITIES.EDIT_PRODUCT, 'edit product details');
+    if (d) return json({ error: d.message, code: d.code }, 403);
+  }
+
+  /* reasons are mandatory for the critical corrections */
+  const reasonInput = str(body.reason);
+  const pricingReason = str(body.pricingReason) || reasonInput;
+  const stockReason = str(body.stockReason) || reasonInput;
+  const originReason = str(body.originReason) || reasonInput;
+  if ((pricingChanged || stockChangeRequested || originChanged || barcodeNoChanged) && !reasonInput
+    && !pricingReason && !stockReason && !originReason) {
+    return json({ error: 'Enter a reason for this correction.', code: 'REASON_REQUIRED' }, 422);
+  }
+  if (stockChangeRequested && initial.status !== BARCODE_STATUS.IN_STOCK) {
+    return json({ error: 'Stock quantity, company or location can only be corrected while the barcode is in stock.' }, 409);
+  }
+
+  if (requestedLocationId) {
     const dstCheck = await resolveAuthorizedScope(session, {
       businessId: String(body.companyId || initial.businessId || ''),
-      locationId: String(body.currentLocationId),
+      locationId: String(requestedLocationId),
     });
     if (!dstCheck.ok) return json({ error: dstCheck.error, code: dstCheck.code }, dstCheck.status || 403);
   }
 
-  /* Roles & Permissions (17-10-2026): editing a barcode on its Details view
-     also needs Barcode Report -> Update */
-  const deniedEdit = await screenDenial({ session, screen: SCREENS.BARCODE_REPORT, label: 'the barcode report', action: PERM.UPDATE, businessId: initial.businessId });
-  if (deniedEdit) return json({ error: deniedEdit.message, code: deniedEdit.code }, 403);
-
-  if (initial.status !== BARCODE_STATUS.IN_STOCK) {
-    return json({ error: 'Only barcodes currently in stock can be edited.' }, 409);
-  }
-
-  /* THE COMPANY (user, 27-10-2026). The Details view used to show the unit's
-     Current and Origin locations; it now shows the COMPANY it belongs to and
-     the LOCATION inside that company. companyId is what the picker writes - a
-     row saved before the picker existed answers with its owning business, so
-     nothing had to be backfilled. */
-  const currentCompanyId = String(initial.companyId || initial.currentBusinessId || initial.businessId || '');
   let companyId = currentCompanyId;
-  if (body.companyId !== undefined && str(body.companyId) && str(body.companyId) !== currentCompanyId) {
+  if (companyChanged) {
     const askedCompanyId = str(body.companyId);
     if (!isValidObjectId(askedCompanyId)) return json({ error: 'Select a valid Company.' }, 422);
     const company = await Business.findById(askedCompanyId).select('_id name').lean();
     if (!company) return json({ error: 'The selected company does not exist.' }, 422);
-    /* moving a unit into another company is the same right as editing it in
-       the one the operator is signed in to - Barcode Report -> Update on the
-       company it is going to */
     const deniedCompany = await screenDenial({
       session, screen: SCREENS.BARCODE_REPORT, label: 'the barcode report', action: PERM.UPDATE, businessId: askedCompanyId,
     });
@@ -451,238 +285,329 @@ export const PATCH = handler(async (req) => {
   }
 
   const linkedItem = initial.itemId && isValidObjectId(String(initial.itemId))
-    ? await Item.findById(initial.itemId)
-      .select('businessId name itemCode subGroupId hsnId uomId')
-      .lean()
+    ? await Item.findById(initial.itemId).select('businessId name itemCode description subGroupId hsnId uomId').lean()
     : null;
-  if (body.itemId !== undefined && String(body.itemId || '') !== String(initial.itemId || '')) {
+  if (has(body, 'itemId') && String(body.itemId || '') !== String(initial.itemId || '')) {
     return json({ error: 'The item reference cannot be changed from the barcode detail page.' }, 422);
   }
   const itemMasterChanged = Boolean(linkedItem && (
-    (body.itemName !== undefined && str(body.itemName) !== str(linkedItem.name)) ||
-    (body.itemCode !== undefined && str(body.itemCode) !== str(linkedItem.itemCode)) ||
-    (body.subGroupId !== undefined && str(body.subGroupId) !== String(linkedItem.subGroupId || '')) ||
-    (body.hsnId !== undefined && str(body.hsnId) !== String(linkedItem.hsnId || '')) ||
-    (body.uomId !== undefined && str(body.uomId) !== String(linkedItem.uomId || ''))
+    (has(body, 'itemName') && str(body.itemName) !== str(linkedItem.name))
+    || (has(body, 'itemCode') && str(body.itemCode) !== str(linkedItem.itemCode))
+    || (has(body, 'subGroupId') && str(body.subGroupId) !== String(linkedItem.subGroupId || ''))
+    || (has(body, 'hsnId') && str(body.hsnId) !== String(linkedItem.hsnId || ''))
+    || (has(body, 'uomId') && str(body.uomId) !== String(linkedItem.uomId || ''))
   ));
   if (itemMasterChanged) {
     const deniedItemEdit = await screenDenial({
-      session,
-      screen: SCREENS.ITEM,
-      label: 'items',
-      action: PERM.UPDATE,
+      session, screen: SCREENS.ITEM, label: 'items', action: PERM.UPDATE,
       businessId: linkedItem.businessId || initial.businessId,
     });
-    if (deniedItemEdit) {
-      return json({ error: deniedItemEdit.message, code: deniedItemEdit.code }, 403);
-    }
+    if (deniedItemEdit) return json({ error: deniedItemEdit.message, code: deniedItemEdit.code }, 403);
   }
 
-  const currentLocationId = body.currentLocationId === undefined
-    ? String(initial.currentLocationId || initial.locationId || '')
-    : str(body.currentLocationId);
-  /* The origin is history - where the unit was received. The screen no longer
-     edits it, so it is written only when a caller sends it; and it is NOT
-     checked against the company once that company changes, because a unit
-     that moves to another company keeps an origin in the one it came from. */
-  const companyChanged = companyId !== currentCompanyId;
-  const originLocationId = body.originLocationId === undefined
-    ? String(initial.locationId || '')
-    : str(body.originLocationId);
+  const currentLocationId = requestedLocationId;
+  const originLocationId = has(body, 'originLocationId') ? str(body.originLocationId) : oldOriginLocationId;
   const locationIdsToValidate = [...new Set([
     currentLocationId,
-    ...(companyChanged && body.originLocationId === undefined ? [] : [originLocationId]),
+    ...(companyChanged && !has(body, 'originLocationId') ? [] : [originLocationId]),
   ].filter(Boolean))];
-  const invalidLocationIds = locationIdsToValidate.filter((id) => !isValidObjectId(id));
-  if (invalidLocationIds.length) {
+  if (locationIdsToValidate.some((id) => !isValidObjectId(id))) {
     return json({ error: 'Select a valid Company and Location.' }, 422);
   }
-  if (!currentLocationId) {
+  if (!currentLocationId && (stockChangeRequested || initial.status === BARCODE_STATUS.IN_STOCK)) {
     return json({ error: 'Select a Location for the selected Company.' }, 422);
   }
-  /* the account must be allowed at the location the unit is about to hold,
-     not only at the one it holds now */
-  await requirePermission(PERMISSIONS.BARCODE_GENERATE, { locationId: currentLocationId });
+  if (currentLocationId) await requirePermission(PERMISSIONS.BARCODE_GENERATE, { locationId: currentLocationId });
 
   const locationDocs = locationIdsToValidate.length
-    ? await CompanyLocation.find({ _id: { $in: locationIdsToValidate } })
-      .select('_id businessId name')
-      .lean()
+    ? await CompanyLocation.find({ _id: { $in: locationIdsToValidate } }).select('_id businessId name').lean()
     : [];
-  /* the names the response answers with, so the screen can show what it just
-     saved without asking for the barcode again (which, after a move to
-     another company, the top bar's business would no longer find) */
   const savedCompany = companyId && isValidObjectId(companyId)
     ? await Business.findById(companyId).select('name').lean()
     : null;
   const locationById = new Map(locationDocs.map((location) => [String(location._id), location]));
-  /* locations are checked against the COMPANY the save will leave the unit
-     with, not the one it had before - so a company and a location picked
-     together are judged as the pair they are */
-  const ownerBusinessId = companyId;
   for (const locationId of locationIdsToValidate) {
-    const location = locationById.get(locationId);
-    if (!location) return json({ error: 'A selected location does not exist.' }, 422);
-    if (
-      ownerBusinessId &&
-      location.businessId &&
-      String(location.businessId) !== ownerBusinessId
-    ) {
-      return json({ error: 'The selected Location does not belong to the selected Company.' }, 422);
-    }
+    if (!locationById.get(locationId)) return json({ error: 'A selected location does not exist.' }, 422);
+  }
+  if (currentLocationId && locationById.get(currentLocationId)?.businessId
+    && companyId && String(locationById.get(currentLocationId).businessId) !== companyId) {
+    return json({ error: 'The selected Location does not belong to the selected Company.' }, 422);
   }
 
-  // Validate and prepare update fields
+  /* ---------------------------------------------------------- validate ---- */
   const updates = {};
   const itemUpdates = {};
   const errors = [];
+  const audit = [];
+  const recordAudit = (category, field, oldValue, newValue, label) => {
+    const oldText = valueText(oldValue);
+    const newText = valueText(newValue);
+    if (oldText === newText) return;
+    audit.push({
+      category, field, fieldLabel: label || FIELD_LABELS[field] || field,
+      oldValue: oldText, newValue: newText,
+      reason: category === 'pricing' ? pricingReason
+        : (category === 'stock' || category === 'origin' || category === 'barcode') ? (reasonInput || originReason || stockReason)
+        : reasonInput,
+    });
+  };
 
-  // Quantity - required, must be non-negative number
-  if (body.quantity !== undefined && body.quantity !== null && String(body.quantity).trim() !== '') {
-    const quantity = Number(body.quantity);
-    if (!Number.isFinite(quantity) || quantity < 0) {
+  if (quantityProvided) {
+    if (!Number.isFinite(requestedQty) || requestedQty < 0) {
       errors.push('Quantity must be a valid non-negative number.');
     } else {
-      updates.qty = String(quantity);
-      updates.qtyNum = quantity;
+      if (quantityChanged) updates.qtyNum = requestedQty;
+      updates.qty = String(requestedQty);
+      recordAudit('stock', 'quantity', oldQty, requestedQty, 'Quantity');
     }
   }
 
-  // Text fields
-  if (body.itemName !== undefined) updates.itemName = str(body.itemName);
-  if (body.itemCode !== undefined) updates.itemCode = str(body.itemCode);
-  if (body.description !== undefined) {
-    updates.printDescription = str(body.description);
+  if (has(body, 'itemName')) {
+    updates.itemName = str(body.itemName);
+    recordAudit('product', 'itemName', initial.itemName || linkedItem?.name || '', updates.itemName);
   }
-  if (body.pma !== undefined) updates.p_m_f = str(body.pma);
-  if (body.designNo !== undefined) updates.designNo = str(body.designNo);
-  if (body.hsn !== undefined) updates.hsn = str(body.hsn);
-  if (body.uom !== undefined) updates.uom = str(body.uom);
-  if (body.status !== undefined && str(body.status) !== str(initial.status)) {
+  if (has(body, 'itemCode')) {
+    updates.itemCode = str(body.itemCode);
+    recordAudit('product', 'itemCode', initial.itemCode || linkedItem?.itemCode || '', updates.itemCode);
+  }
+  if (has(body, 'description')) {
+    updates.description = str(body.description);
+    recordAudit('product', 'description', initial.description || '', updates.description);
+  }
+  if (has(body, 'printDescription')) {
+    updates.printDescription = str(body.printDescription);
+    recordAudit('product', 'printDescription', initial.printDescription || '', updates.printDescription);
+  }
+  if (has(body, 'pma')) {
+    updates.p_m_f = str(body.pma);
+    recordAudit('product', 'pma', initial.p_m_f || '', updates.p_m_f);
+  }
+  if (has(body, 'designNo')) {
+    updates.designNo = str(body.designNo);
+    recordAudit('product', 'designNo', initial.designNo || '', updates.designNo);
+  }
+  if (has(body, 'hsn')) {
+    updates.hsn = str(body.hsn);
+    recordAudit('product', 'hsn', initial.hsn || '', updates.hsn);
+  }
+  if (has(body, 'uom')) updates.uom = str(body.uom);
+  if (has(body, 'status') && str(body.status) !== str(initial.status)) {
     errors.push('Barcode status must be changed through the stock workflow.');
   }
-  /* The company, when the picker moved the unit to another one. businessId is
-     the plain string every stock report filters on, so it moves with the
-     typed reference - one company, three spellings of it, always together. */
   if (companyId && isValidObjectId(companyId) && String(initial.companyId || '') !== companyId) {
-    /* written even when the company did not change: a row saved before the
-       picker existed gets its company recorded the first time it is saved */
     updates.companyId = new Types.ObjectId(companyId);
   }
   if (companyChanged) {
+    updates.companyId = new Types.ObjectId(companyId);
+    /* The unit follows the company that owns it now: businessId is the scope
+       key every report and top-bar filter reads, currentBusinessId keeps the
+       same move explicit for newer rows (matches the previous behaviour). */
     updates.businessId = companyId;
     updates.currentBusinessId = new Types.ObjectId(companyId);
+    recordAudit('stock', 'companyId', currentCompanyId, companyId, 'Company');
   }
 
-  /* GRC DATE - the date the unit was received, which the details view shows
-     and now edits. Stored where the screen already reads it from (stockDate),
-     so every report sees the corrected date and not just this page. */
-  if (body.grcDate !== undefined) {
+  if (has(body, 'grcDate')) {
     const raw = str(body.grcDate);
-    if (!raw) {
-      errors.push('Enter the GRC Date.');
-    } else {
+    if (!raw) errors.push('Enter the GRC Date.');
+    else {
       const grcDate = new Date(raw);
-      if (Number.isNaN(grcDate.getTime())) {
-        errors.push('Enter a valid GRC Date.');
-      } else if (grcDate.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
-        errors.push('The GRC Date cannot be in the future.');
-      } else {
+      if (Number.isNaN(grcDate.getTime())) errors.push('Enter a valid GRC Date.');
+      else if (grcDate.getTime() > Date.now() + 24 * 60 * 60 * 1000) errors.push('The GRC Date cannot be in the future.');
+      else {
         updates.stockDate = grcDate;
+        recordAudit('origin', 'grcDate', initial.stockDate ? new Date(initial.stockDate) : '', grcDate, 'GRC Date');
       }
     }
   }
 
-  /* AGE - days of stock. The screen works it out from the GRC Date unless the
-     operator typed one, and either way the number saved here is the one the
-     Master Stock Report's age filter reads. */
-  if (body.age !== undefined) {
+  if (has(body, 'age')) {
     const raw = str(body.age);
     if (!raw) {
       updates.stockAge = null;
+      recordAudit('additional', 'age', initial.stockAge ?? '', '', 'Product Age');
     } else {
       const age = Number(raw);
-      if (!Number.isInteger(age) || age < 0) {
-        errors.push('Age must be a whole number of days, 0 or more.');
-      } else if (age > 36500) {
-        errors.push('Age must be 36500 days or fewer.');
-      } else {
+      if (!Number.isInteger(age) || age < 0) errors.push('Age must be a whole number of days, 0 or more.');
+      else if (age > 36500) errors.push('Age must be 36500 days or fewer.');
+      else {
         updates.stockAge = age;
+        recordAudit('additional', 'age', initial.stockAge ?? '', age, 'Product Age');
       }
     }
   }
 
-  /* SERIAL NUMBER - free text on the unit; billSlNo stands in for a row that
-     has none, so the field starts from what the screen shows. */
-  if (body.serialNumber !== undefined) {
+  if (has(body, 'serialNumber')) {
     const serial = str(body.serialNumber);
     if (serial.length > 60) errors.push('Serial Number must be 60 characters or fewer.');
-    else updates.serialNo = serial;
+    else {
+      updates.serialNo = serial;
+      recordAudit('additional', 'serialNumber', initial.serialNo ?? '', serial, 'Serial Number');
+    }
+  }
+  if (has(body, 'batchNo')) {
+    const batchNo = str(body.batchNo);
+    if (batchNo.length > 80) errors.push('Batch Number must be 80 characters or fewer.');
+    else {
+      updates.batchNo = batchNo;
+      recordAudit('additional', 'batchNo', initial.batchNo || '', batchNo, 'Batch Number');
+    }
   }
 
-  const oldCurrentLocationId = String(initial.currentLocationId || initial.locationId || '');
-  if (currentLocationId !== oldCurrentLocationId) {
+  /* GRC association - controlled correction */
+  if (grcChanged) {
+    const newGrcNo = str(body.grcNo);
+    let grcDoc = null;
+    if (newGrcNo) {
+      const q = { grcNumber: newGrcNo };
+      if (initial.businessId && isValidObjectId(String(initial.businessId))) q.businessId = initial.businessId;
+      grcDoc = await Grc.findOne(q).select('_id grcNumber grcDate').lean();
+      if (!grcDoc) errors.push(`No GRC found with number ${newGrcNo} for this business.`);
+    }
+    if (grcDoc) {
+      updates.grcNo = str(grcDoc.grcNumber);
+      updates.grcId = String(grcDoc._id);
+      recordAudit('origin', 'grcNo', initial.grcNo || '', updates.grcNo, 'GRC Number');
+    }
+  }
+
+  if (has(body, 'currentLocationId') && locationChanged) {
     updates.currentLocationId = new Types.ObjectId(currentLocationId);
+    recordAudit('stock', 'currentLocationId', oldCurrentLocationId,
+      locationById.get(currentLocationId)?.name || currentLocationId, 'Current Location');
   }
-  const oldOriginLocationId = String(initial.locationId || '');
-  if (originLocationId !== oldOriginLocationId) {
+  if (originLocationChanged) {
     updates.locationId = originLocationId;
+    recordAudit('origin', 'originLocationId', oldOriginLocationId,
+      locationById.get(originLocationId)?.name || originLocationId, 'Original Location');
   }
-  if (linkedItem && body.itemName !== undefined && str(body.itemName) !== str(linkedItem.name)) {
+
+  if (linkedItem && has(body, 'itemName') && str(body.itemName) !== str(linkedItem.name)) {
     if (!str(body.itemName)) errors.push('Item Name cannot be empty.');
     else itemUpdates.name = str(body.itemName);
   }
-  if (linkedItem && body.itemCode !== undefined && str(body.itemCode) !== str(linkedItem.itemCode)) {
+  if (linkedItem && has(body, 'itemCode') && str(body.itemCode) !== str(linkedItem.itemCode)) {
     if (!str(body.itemCode)) errors.push('Item Code cannot be empty.');
     else itemUpdates.itemCode = str(body.itemCode);
   }
 
-  // Numeric price fields - must be non-negative if provided
-  const priceFields = [
-    { key: 'rsp', field: 'retailPrice', label: 'RSP' },
-    { key: 'purchaseRate', field: 'purRate', label: 'Purchase Rate' },
-    { key: 'discount', field: 'disc', label: 'Discount' },
-    { key: 'finalRate', field: 'finalNet', label: 'Final Rate' },
-    { key: 'offerPrice', field: 'offerPrice', label: 'Offer Price' },
-    { key: 'wsp', field: 'wspPrice', label: 'WSP' },
-    { key: 'dp', field: 'dpPrice', label: 'DP' },
-    { key: 'gst', field: 'gst', label: 'GST %' },
-  ];
+  /* --------------------------------------------------------- pricing ------ */
+  if (pricingProvided) {
+    const p = derivePricing({
+      purchaseRate: has(body, 'purchaseRate') ? body.purchaseRate : (initial.purRate ?? ''),
+      discountType: has(body, 'discountType') ? body.discountType : (initial.discountType || '%'),
+      discount: has(body, 'purchaseDiscount') ? body.purchaseDiscount
+        : (has(body, 'discount') ? body.discount : (initial.discount ?? initial.disc ?? '')),
+      finalRate: has(body, 'finalRate') ? body.finalRate : '',
+      rsp: has(body, 'rsp') ? body.rsp : (initial.retailPrice ?? ''),
+      offerPrice: has(body, 'offerPrice') ? body.offerPrice : (initial.offerPrice ?? ''),
+      offerDiscountPct: has(body, 'offerDiscountPct') ? body.offerDiscountPct
+        : (has(body, 'rspOfferPct') ? body.rspOfferPct : ''),
+      wsp: has(body, 'wsp') ? body.wsp : (initial.wspPrice || initial.wsp || ''),
+      dp: has(body, 'dp') ? body.dp : (initial.dpPrice || initial.dp || ''),
+      markupRSP: has(body, 'markupRSP') ? body.markupRSP : initial.markupRSP,
+      markupWSP: has(body, 'markupWSP') ? body.markupWSP : initial.markupWSP,
+      markupDP: has(body, 'markupDP') ? body.markupDP : initial.markupDP,
+    });
+    const rawNums = [
+      ['purchaseRate', has(body, 'purchaseRate') ? body.purchaseRate : null, 'Purchase Rate'],
+      ['discount', has(body, 'discount') ? body.discount : (has(body, 'purchaseDiscount') ? body.purchaseDiscount : null), 'Purchase Discount'],
+      ['finalRate', has(body, 'finalRate') ? body.finalRate : null, 'Final Purchase Rate'],
+      ['rsp', has(body, 'rsp') ? body.rsp : null, 'RSP'],
+      ['offerPrice', has(body, 'offerPrice') ? body.offerPrice : null, 'Offer Price'],
+      ['offerDiscountPct', has(body, 'offerDiscountPct') ? body.offerDiscountPct : null, 'Offer Discount %'],
+      ['wsp', has(body, 'wsp') ? body.wsp : null, 'WSP'],
+      ['dp', has(body, 'dp') ? body.dp : null, 'DP'],
+    ];
+    for (const [key, raw, label] of rawNums) {
+      if (raw === null || raw === undefined || String(raw).trim() === '') continue;
+      const v = Number(raw);
+      if (!Number.isFinite(v) || v < 0) errors.push(`${label} must be a valid non-negative number.`);
+    }
+    if (p.discountType && p.discountType !== normalizeDiscountType(initial.discountType)) {
+      updates.discountType = p.discountType;
+    }
+    const setPrice = (field, oldVal, newVal, label, category = 'pricing') => {
+      updates[field] = String(newVal);
+      recordAudit(category, field, oldVal ?? '', String(newVal), label);
+    };
+    setPrice('purRate', initial.purRate, p.purchaseRate, 'Purchase Rate');
+    setPrice('disc', initial.disc, p.discount, 'Purchase Discount');
+    updates.discount = String(p.discount);
+    setPrice('finalNet', initial.finalNet, p.finalRate, 'Final Purchase Rate');
+    setPrice('retailPrice', initial.retailPrice, p.rsp, 'RSP');
+    setPrice('offerPrice', initial.offerPrice, p.offerPrice, 'Offer Price');
+    updates.rspOfferPct = String(p.offerDiscountPct);
+    if (has(body, 'wsp')) {
+      updates.wsp = String(p.wsp);
+      setPrice('wspPrice', initial.wspPrice ?? initial.wsp, p.wsp, 'WSP');
+    }
+    if (has(body, 'dp')) {
+      updates.dp = String(p.dp);
+      setPrice('dpPrice', initial.dpPrice ?? initial.dp, p.dp, 'DP');
+    }
+    for (const mk of ['markupRSP', 'markupWSP', 'markupDP']) {
+      if (has(body, mk)) updates[mk] = String(body[mk] ?? '');
+    }
+    if (has(body, 'gst')) {
+      const gstVal = Number(body.gst);
+      if (!Number.isFinite(gstVal) || gstVal < 0) errors.push('GST % must be a valid non-negative number.');
+      else {
+        updates.gst = gstVal;
+        recordAudit('product', 'gst', initial.gst ?? '', gstVal, 'GST %');
+      }
+    }
+  } else if (has(body, 'gst')) {
+    const gstVal = Number(body.gst);
+    if (!Number.isFinite(gstVal) || gstVal < 0) errors.push('GST % must be a valid non-negative number.');
+    else {
+      updates.gst = gstVal;
+      recordAudit('product', 'gst', initial.gst ?? '', gstVal, 'GST %');
+    }
+  }
 
-  for (const { key, field, label } of priceFields) {
-    if (body[key] !== undefined && body[key] !== null && String(body[key]).trim() !== '') {
-      const value = Number(body[key]);
-      if (!Number.isFinite(value) || value < 0) {
-        errors.push(`${label} must be a valid non-negative number.`);
-      } else {
-        updates[field] = key === 'gst' ? value : String(value);
+  /* GST slab - sets the rate from the tax master */
+  if (has(body, 'gstSlabId')) {
+    const slabId = str(body.gstSlabId);
+    if (!slabId) {
+      updates.gstSlabId = null;
+    } else if (!isValidObjectId(slabId)) {
+      errors.push('Select a valid GST Slab.');
+    } else {
+      const tax = await Tax.findById(slabId).select('businessId taxName igst cgst sgst cess').lean();
+      if (!tax) errors.push('The selected GST Slab does not exist.');
+      else {
+        updates.gstSlabId = new Types.ObjectId(slabId);
+        recordAudit('product', 'gstSlabId', initial.gstSlabId ? String(initial.gstSlabId) : '', slabId, 'GST Slab');
+        const rate = taxRateOf(tax);
+        if (rate !== null && !has(body, 'gst')) {
+          updates.gst = rate;
+          recordAudit('product', 'gst', initial.gst ?? '', rate, 'GST %');
+        }
       }
     }
   }
 
-  // Barcode number - check uniqueness if changed
-  if (body.barcodeNo !== undefined && str(body.barcodeNo) !== str(initial.barcodeNo)) {
+  /* barcode number - controlled correction, unique within the business */
+  if (has(body, 'barcodeNo') && barcodeNoChanged) {
     const newBarcodeNo = str(body.barcodeNo);
-    if (!newBarcodeNo) {
-      errors.push('Barcode number cannot be empty.');
-    } else {
-      // Check if another barcode already uses this number
+    if (!newBarcodeNo) errors.push('Barcode number cannot be empty.');
+    else {
       const existing = await BarcodeLabel.findOne({
         barcodeNo: newBarcodeNo,
         _id: { $ne: unitId },
         ...(initial.businessId && isValidObjectId(String(initial.businessId)) ? { businessId: initial.businessId } : {}),
       }).select('_id').lean();
-      
-      if (existing) {
-        errors.push(`Barcode number ${newBarcodeNo} is already in use.`);
-      } else {
+      if (existing) errors.push(`Barcode number ${newBarcodeNo} is already in use.`);
+      else {
         updates.barcodeNo = newBarcodeNo;
+        recordAudit('barcode', 'barcodeNo', initial.barcodeNo || '', newBarcodeNo, 'Barcode Number');
       }
     }
   }
 
-  // Validate ObjectId references if provided
-  const hasGroupSelection = body.subGroupId !== undefined || body.groupId !== undefined;
+  /* group / sub group / hsn / uom - validated against masters */
+  const hasGroupSelection = has(body, 'subGroupId') || has(body, 'groupId');
   if (linkedItem && hasGroupSelection) {
     const subGroupId = str(body.subGroupId);
     const groupId = str(body.groupId);
@@ -690,24 +615,27 @@ export const PATCH = handler(async (req) => {
       errors.push('Select a valid Group and Sub Group.');
     } else {
       const [subGroup, group] = await Promise.all([
-        ProductGroup.findById(subGroupId).select('businessId parentId').lean(),
-        ProductGroup.findById(groupId).select('businessId parentId').lean(),
+        ProductGroup.findById(subGroupId).select('businessId parentId name').lean(),
+        ProductGroup.findById(groupId).select('businessId parentId name').lean(),
       ]);
       const ownerBusinessId = String(linkedItem.businessId || initial.businessId || '');
-      const sameOwner = (master) => !master?.businessId || !ownerBusinessId
-        || String(master.businessId) === ownerBusinessId;
+      const sameOwner = (master) => !master?.businessId || !ownerBusinessId || String(master.businessId) === ownerBusinessId;
       const relationshipMatches = subGroup?.parentId
         ? String(subGroup.parentId) === groupId
         : String(subGroup?._id || '') === groupId;
       if (!subGroup || !group || !sameOwner(subGroup) || !sameOwner(group) || !relationshipMatches) {
         errors.push('The selected Group and Sub Group are not a valid matching pair.');
-      } else {
+      } else if (String(linkedItem.subGroupId || '') !== subGroupId) {
         itemUpdates.subGroupId = new Types.ObjectId(subGroupId);
+        updates.groupId = groupId;
+        recordAudit('product', 'subGroupId',
+          linkedItem.subGroupId ? String(linkedItem.subGroupId) : '',
+          subGroupId, 'Sub Group');
       }
     }
   }
 
-  if (linkedItem && body.hsnId !== undefined && str(body.hsnId) !== String(linkedItem.hsnId || '')) {
+  if (linkedItem && has(body, 'hsnId') && str(body.hsnId) !== String(linkedItem.hsnId || '')) {
     const hsnId = str(body.hsnId);
     const hsn = isValidObjectId(hsnId)
       ? await Hsn.findById(hsnId).select('businessId code').lean()
@@ -718,10 +646,11 @@ export const PATCH = handler(async (req) => {
     } else {
       itemUpdates.hsnId = new Types.ObjectId(hsnId);
       updates.hsn = str(hsn.code);
+      recordAudit('product', 'hsnId', linkedItem.hsnId ? String(linkedItem.hsnId) : '', hsnId, 'HSN');
     }
   }
 
-  if (linkedItem && body.uomId !== undefined && str(body.uomId) !== String(linkedItem.uomId || '')) {
+  if (linkedItem && has(body, 'uomId') && str(body.uomId) !== String(linkedItem.uomId || '')) {
     const uomId = str(body.uomId);
     const uom = isValidObjectId(uomId)
       ? await Uom.findById(uomId).select('businessId name shortName').lean()
@@ -733,290 +662,205 @@ export const PATCH = handler(async (req) => {
       itemUpdates.uomId = new Types.ObjectId(uomId);
       updates.uomId = new Types.ObjectId(uomId);
       updates.uom = str(uom.shortName || uom.name);
+      recordAudit('product', 'uomId', linkedItem.uomId ? String(linkedItem.uomId) : '', uomId, 'UOM');
     }
   }
 
-  if (body.supplierId !== undefined) {
+  if (has(body, 'supplierId')) {
     const deniedSupplierRead = await screenDenial({
-      session,
-      screen: SCREENS.SUPPLIER,
-      label: 'suppliers',
-      action: PERM.READ,
-      businessId: initial.businessId,
+      session, screen: SCREENS.SUPPLIER, label: 'suppliers', action: PERM.READ, businessId: initial.businessId,
     });
-    if (deniedSupplierRead) {
-      return json({ error: deniedSupplierRead.message, code: deniedSupplierRead.code }, 403);
-    }
+    if (deniedSupplierRead) return json({ error: deniedSupplierRead.message, code: deniedSupplierRead.code }, 403);
 
     const supplierId = str(body.supplierId);
     if (!supplierId) {
       updates.supplierId = '';
+      recordAudit('supplier', 'supplierId', initial.supplierId || '', '', 'Supplier');
     } else if (!isValidObjectId(supplierId)) {
       errors.push('Select a valid supplier.');
     } else {
-      const supplier = await Supplier.findById(supplierId)
-        .select('businessId')
-        .lean();
-      if (!supplier) {
-        errors.push('The selected supplier does not exist.');
-      } else if (
-        initial.businessId &&
-        String(supplier.businessId || '') !== String(initial.businessId)
-      ) {
+      const supplier = await Supplier.findById(supplierId).select('businessId').lean();
+      if (!supplier) errors.push('The selected supplier does not exist.');
+      else if (initial.businessId && String(supplier.businessId || '') !== String(initial.businessId)) {
         errors.push('The selected supplier belongs to another business.');
       } else {
         updates.supplierId = supplierId;
+        recordAudit('supplier', 'supplierId', initial.supplierId || '', supplierId, 'Supplier');
       }
     }
   }
 
-  if (body.taxRegion !== undefined) {
+  if (has(body, 'taxRegion')) {
     const taxRegion = str(body.taxRegion);
-    if (taxRegion.length > 120) {
-      errors.push('Tax Region must be 120 characters or fewer.');
-    } else {
+    if (taxRegion.length > 120) errors.push('Tax Region must be 120 characters or fewer.');
+    else {
       updates.supplierTaxRegion = taxRegion;
+      recordAudit('supplier', 'taxRegion', initial.supplierTaxRegion || '', taxRegion, 'Tax Region');
     }
   }
 
-  if (errors.length > 0) {
-    return json({ error: errors.join(' ') }, 422);
-  }
+  if (errors.length > 0) return json({ error: errors.join(' ') }, 422);
 
-  if (Object.keys(updates).length === 0) {
-    return json({ error: 'No fields to update.' }, 422);
+  const hasUpdates = Object.keys(updates).length > 0 && audit.length > 0;
+  if (!hasUpdates && Object.keys(itemUpdates).length === 0) {
+    return json({ ok: true, updated: {}, saved: {}, changed: [], message: 'No changes to save.' });
   }
 
   const result = await withTransaction(async (dbSession) => {
-    let query = BarcodeLabel.findById(unitId)
-      .select('status businessId currentBusinessId companyId currentLocationId locationId finYear itemId itemCode itemName uom batchType barcodeNo barcodeGenerated qty qtyNum retailPrice stockDate stockAge serialNo');
-    if (dbSession) query = query.session(dbSession);
-    const unit = await query.lean();
-    if (!unit) return { error: json({ error: 'That barcode no longer exists.' }, 404) };
-    if (unit.status !== BARCODE_STATUS.IN_STOCK) {
-      return { error: json({ error: 'Only barcodes currently in stock can be edited.' }, 409) };
-    }
-
     const options = dbSession ? { session: dbSession } : {};
-    const updateResult = await BarcodeLabel.updateOne(
-      {
-        _id: unit._id,
-        status: BARCODE_STATUS.IN_STOCK,
-        currentLocationId: unit.currentLocationId || null,
-        locationId: unit.locationId || '',
-      },
-      { $set: updates },
-      options
-    );
-    
-    if (!updateResult.matchedCount) {
-      return { error: json({ error: 'This barcode changed while you were editing. Reload it and try again.' }, 409) };
+    const updateFilter = {
+      _id: initial._id,
+      status: initial.status,
+      currentLocationId: initial.currentLocationId || null,
+      locationId: initial.locationId || '',
+      ...(initial.updatedAt ? { updatedAt: initial.updatedAt } : {}),
+    };
+    if (hasUpdates) {
+      const updateResult = await BarcodeLabel.updateOne(updateFilter, { $set: updates }, options);
+      if (!updateResult.matchedCount) {
+        return { error: json({ error: 'This barcode changed while you were editing. Reload it and try again.' }, 409) };
+      }
     }
 
     if (Object.keys(itemUpdates).length) {
-      const itemResult = await Item.updateOne(
-        { _id: unit.itemId },
-        { $set: itemUpdates },
-        options
-      );
+      const itemResult = await Item.updateOne({ _id: initial.itemId }, { $set: itemUpdates }, options);
       if (!itemResult.matchedCount) {
         return { error: json({ error: 'The linked item no longer exists.' }, 409) };
       }
     }
 
+    /* audit rows: one per changed field */
+    const businessIdForAudit = String(companyId || initial.businessId || '');
+    const locationForAudit = String(currentLocationId || oldCurrentLocationId || '');
+    if (audit.length) {
+      const changedAt = new Date();
+      const auditDocs = audit.map((entry) => ({
+        unitId: initial._id,
+        barcodeNo: updates.barcodeNo || initial.barcodeNo || initial.barcodeGenerated || '',
+        businessId: businessIdForAudit,
+        companyId: isValidObjectId(businessIdForAudit) ? new Types.ObjectId(businessIdForAudit) : null,
+        locationId: locationForAudit,
+        category: entry.category,
+        field: entry.field,
+        fieldLabel: entry.fieldLabel,
+        oldValue: entry.oldValue,
+        newValue: entry.newValue,
+        reason: entry.reason || reasonInput || '',
+        changedBy: userIdOf(session),
+        changedByName: session.name || '',
+        changedByEmail: session.email || '',
+        changedAt,
+      }));
+      await BarcodeAuditLog.insertMany(auditDocs, options);
+    }
+
+    const movementBase = {
+      businessId: isValidObjectId(businessIdForAudit) ? new Types.ObjectId(businessIdForAudit) : null,
+      finYear: initial.finYear || '',
+      barcodeId: initial._id,
+      barcodeNo: updates.barcodeNo || initial.barcodeNo || initial.barcodeGenerated || '',
+      itemId: initial.itemId || null,
+      itemCode: updates.itemCode || initial.itemCode || '',
+      itemName: updates.itemName || initial.itemName || '',
+      uom: updates.uom || initial.uom || '',
+      batchType: initial.batchType || '',
+      statusBefore: initial.status,
+      statusAfter: initial.status,
+      userId: userIdOf(session),
+      userName: session.name || '',
+      userEmail: session.email || '',
+    };
+    const auditNote = audit.map((a) => `${a.fieldLabel}: ${a.oldValue || 'blank'} -> ${a.newValue || 'blank'}`).join('; ');
+
     if (updates.currentLocationId !== undefined) {
-      const fromLocationId = unit.currentLocationId || unit.locationId || null;
+      const fromLocationId = initial.currentLocationId || initial.locationId || null;
       const toLocationId = updates.currentLocationId;
-      const quantity = Number(unit.qtyNum ?? unit.qty ?? 0);
-      /* the company the save leaves the unit with - a move between companies
-         and a move between locations in one save belong to the new one */
-      const businessId = updates.currentBusinessId || updates.businessId
-        || unit.currentBusinessId || unit.businessId || '';
-      const userId = isValidObjectId(String(session.id || ''))
-        ? new Types.ObjectId(String(session.id))
-        : null;
-      const movementBase = {
-        businessId: isValidObjectId(String(businessId)) ? new Types.ObjectId(String(businessId)) : null,
-        finYear: unit.finYear || '',
-        barcodeId: unit._id,
-        barcodeNo: unit.barcodeNo || unit.barcodeGenerated || '',
-        itemId: unit.itemId || null,
-        itemCode: unit.itemCode || '',
-        itemName: unit.itemName || '',
-        uom: unit.uom || '',
-        batchType: unit.batchType || '',
-        statusBefore: unit.status,
-        statusAfter: unit.status,
+      const quantity = Number(initial.qtyNum ?? initial.qty ?? 0);
+      const base = {
+        ...movementBase,
         refModel: 'barcodeDetailEdit',
-        refNo: unit.barcodeNo || unit.barcodeGenerated || '',
-        reason: 'Current location corrected from Barcode Report',
-        userId,
-        userName: session.name || '',
-        userEmail: session.email || '',
+        refNo: movementBase.barcodeNo,
+        reason: stockReason || 'Current location corrected from Barcode Report',
         at: new Date(),
       };
       const locationMovements = [];
       if (fromLocationId && quantity > 0) {
         locationMovements.push({
-          ...movementBase,
-          type: MOVEMENT_TYPES.ADJUST_OUT,
-          qty: -quantity,
-          fromLocationId,
-          toLocationId: null,
-          notes: `Barcode moved from ${fromLocationId} to ${toLocationId}.`,
+          ...base, type: MOVEMENT_TYPES.ADJUST_OUT, qty: -quantity,
+          fromLocationId, toLocationId: null,
+          notes: `Barcode moved from ${fromLocationId} to ${toLocationId}. ${auditNote}`.trim(),
         });
       }
       if (quantity > 0) {
         locationMovements.push({
-          ...movementBase,
-          type: MOVEMENT_TYPES.ADJUST_IN,
-          qty: quantity,
-          fromLocationId: null,
-          toLocationId,
-          notes: `Barcode moved from ${fromLocationId || 'unassigned'} to ${toLocationId}.`,
+          ...base, type: MOVEMENT_TYPES.ADJUST_IN, qty: quantity,
+          fromLocationId: null, toLocationId,
+          notes: `Barcode moved from ${fromLocationId || 'unassigned'} to ${toLocationId}. ${auditNote}`.trim(),
         });
       }
-      if (locationMovements.length) {
-        await StockMovement.create(locationMovements, options);
-      }
+      if (locationMovements.length) await StockMovement.create(locationMovements, options);
     }
 
     if (updates.locationId !== undefined) {
-      const businessId = updates.currentBusinessId || updates.businessId
-        || unit.currentBusinessId || unit.businessId || '';
-      const userId = isValidObjectId(String(session.id || ''))
-        ? new Types.ObjectId(String(session.id))
-        : null;
       await StockMovement.create([{
-        businessId: isValidObjectId(String(businessId)) ? new Types.ObjectId(String(businessId)) : null,
-        finYear: unit.finYear || '',
+        ...movementBase,
         type: MOVEMENT_TYPES.ORIGIN_CORRECTION,
-        barcodeId: unit._id,
-        barcodeNo: unit.barcodeNo || unit.barcodeGenerated || '',
-        itemId: unit.itemId || null,
-        itemCode: unit.itemCode || '',
-        itemName: unit.itemName || '',
-        uom: unit.uom || '',
-        batchType: unit.batchType || '',
         qty: 0,
-        fromLocationId: unit.locationId && isValidObjectId(String(unit.locationId))
-          ? new Types.ObjectId(String(unit.locationId))
-          : null,
+        fromLocationId: initial.locationId && isValidObjectId(String(initial.locationId))
+          ? new Types.ObjectId(String(initial.locationId)) : null,
         toLocationId: updates.locationId && isValidObjectId(String(updates.locationId))
-          ? new Types.ObjectId(String(updates.locationId))
-          : null,
-        statusBefore: unit.status,
-        statusAfter: unit.status,
+          ? new Types.ObjectId(String(updates.locationId)) : null,
         refModel: 'barcodeDetailEdit',
-        refNo: unit.barcodeNo || unit.barcodeGenerated || '',
-        reason: 'Origin location corrected from Barcode Report',
-        notes: `Origin location changed from ${unit.locationId || 'unassigned'} to ${updates.locationId || 'unassigned'}.`,
-        userId,
-        userName: session.name || '',
-        userEmail: session.email || '',
+        refNo: movementBase.barcodeNo,
+        reason: originReason || 'Origin location corrected from Barcode Report',
+        notes: `Origin location changed from ${initial.locationId || 'unassigned'} to ${updates.locationId || 'unassigned'}. ${auditNote}`.trim(),
         at: new Date(),
       }], options);
     }
 
-    /* THE COMPANY, GRC DATE, AGE OR SERIAL CHANGED - an audit row of its own,
-       in the company the unit now belongs to. Nothing moved physically (qty
-       0): this records WHO corrected what, exactly the way a location
-       correction is recorded. */
     if ([
       updates.businessId, updates.stockDate, updates.stockAge, updates.serialNo,
+      updates.batchNo, updates.grcNo, updates.barcodeNo,
     ].some((value) => value !== undefined)) {
-      const userId = isValidObjectId(String(session.id || ''))
-        ? new Types.ObjectId(String(session.id))
-        : null;
-      const auditBusinessId = updates.currentBusinessId || updates.businessId
-        || unit.currentBusinessId || unit.businessId || '';
       await StockMovement.create([{
-        businessId: isValidObjectId(String(auditBusinessId))
-          ? new Types.ObjectId(String(auditBusinessId))
-          : null,
-        finYear: unit.finYear || '',
+        ...movementBase,
         type: MOVEMENT_TYPES.ORIGIN_CORRECTION,
-        barcodeId: unit._id,
-        barcodeNo: unit.barcodeNo || unit.barcodeGenerated || '',
-        itemId: unit.itemId || null,
-        itemCode: unit.itemCode || '',
-        itemName: unit.itemName || '',
-        uom: unit.uom || '',
-        batchType: unit.batchType || '',
         qty: 0,
         fromLocationId: null,
-        toLocationId: updates.currentLocationId || unit.currentLocationId || null,
-        statusBefore: unit.status,
-        statusAfter: unit.status,
+        toLocationId: updates.currentLocationId || initial.currentLocationId || null,
         refModel: 'barcodeDetailEdit',
-        refNo: unit.barcodeNo || unit.barcodeGenerated || '',
-        reason: 'Barcode details corrected from Barcode Report',
-        notes: [
-          updates.businessId !== undefined
-            ? `Company changed from ${currentCompanyId || 'unassigned'} to ${updates.businessId}`
-            : '',
-          updates.stockDate !== undefined
-            ? `GRC Date changed from ${unit.stockDate ? new Date(unit.stockDate).toISOString() : 'unrecorded'} to ${new Date(updates.stockDate).toISOString()}`
-            : '',
-          updates.stockAge !== undefined
-            ? `Age changed from ${unit.stockAge ?? 'derived'} to ${updates.stockAge ?? 'derived'}`
-            : '',
-          updates.serialNo !== undefined
-            ? `Serial Number changed from ${unit.serialNo || 'blank'} to ${updates.serialNo || 'blank'}`
-            : '',
-        ].filter(Boolean).join('; ') + '.',
-        userId,
-        userName: session.name || '',
-        userEmail: session.email || '',
+        refNo: movementBase.barcodeNo,
+        reason: originReason || 'Barcode details corrected from Barcode Report',
+        notes: auditNote || 'Barcode details corrected from Barcode Report.',
         at: new Date(),
       }], options);
     }
 
-    // Create stock movement if quantity changed
     if (updates.qtyNum !== undefined) {
-      const oldQuantity = Number(unit.qtyNum ?? unit.qty ?? 0);
+      const oldQuantity = Number(initial.qtyNum ?? initial.qty ?? 0);
       const newQuantity = updates.qtyNum;
       const delta = newQuantity - oldQuantity;
-      
       if (delta !== 0) {
-        const locationId = updates.currentLocationId || unit.currentLocationId || unit.locationId || null;
-        const businessId = updates.currentBusinessId || updates.businessId
-          || unit.currentBusinessId || unit.businessId || '';
-        const userId = isValidObjectId(String(session.id || '')) ? new Types.ObjectId(String(session.id)) : null;
-        const movement = {
-          businessId: isValidObjectId(String(businessId)) ? new Types.ObjectId(String(businessId)) : null,
-          finYear: unit.finYear || '',
+        const locationId = updates.currentLocationId || initial.currentLocationId || initial.locationId || null;
+        await StockMovement.create([{
+          ...movementBase,
           type: delta > 0 ? MOVEMENT_TYPES.ADJUST_IN : MOVEMENT_TYPES.ADJUST_OUT,
-          barcodeId: unit._id,
-          barcodeNo: updates.barcodeNo || unit.barcodeNo || unit.barcodeGenerated || '',
-          itemId: updates.itemId || unit.itemId || null,
-          itemCode: updates.itemCode || unit.itemCode || '',
-          itemName: updates.itemName || unit.itemName || '',
-          uom: updates.uom || unit.uom || '',
-          batchType: unit.batchType || '',
           qty: delta,
           fromLocationId: delta < 0 ? locationId : null,
           toLocationId: delta > 0 ? locationId : null,
-          statusBefore: unit.status,
-          statusAfter: unit.status,
           refModel: 'barcodeDetailEdit',
-          refNo: updates.barcodeNo || unit.barcodeNo || unit.barcodeGenerated || '',
-          reason: 'Barcode edited from detail page',
-          notes: `Quantity changed from ${oldQuantity} to ${newQuantity}.`,
-          userId,
-          userName: session.name || '',
-          userEmail: session.email || '',
+          refNo: movementBase.barcodeNo,
+          reason: stockReason || 'Barcode edited from detail page',
+          notes: `Quantity changed from ${oldQuantity} to ${newQuantity}. ${auditNote}`.trim(),
           at: new Date(),
-        };
-        await StockMovement.create([movement], options);
+        }], options);
       }
     }
 
     return {
       ok: true,
       updated: updates,
-      /* what the screen shows once the save is done - the company and location
-         it chose, plus the three fields it can now edit */
+      changed: audit.map((a) => ({ field: a.field, fieldLabel: a.fieldLabel, oldValue: a.oldValue, newValue: a.newValue, category: a.category })),
       saved: {
         companyId,
         companyName: str(savedCompany?.name),
@@ -1050,9 +894,6 @@ export async function GET(req) {
   });
   if (!scope.ok) return json({ error: scope.error, code: scope.code }, scope.status || 403);
 
-  /* Roles & Permissions (17-10-2026): the Details view is opened from the
-     Barcode Report and from the Master Stock Report's barcode links - Read
-     on either lets it through */
   const denied = await screenDenialAny({
     session,
     screens: [SCREENS.BARCODE_REPORT, SCREENS.MASTER_STOCK_REPORT],
@@ -1062,20 +903,10 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  /* Matched on every spelling the number can take - its own number, the
-     composed value the bars carry, or the vendor's old printed one - which is
-     the same rule the till scans by. See lib/barcodeValue. When several rows
-     answer, the one whose OWN number it is comes first (then its composed
-     value, then an old barcode) - the till's order (lib/inventory.js
-     unitFor) - so the unit shown, and the one its Barcode Image is saved on,
-     is the one this number belongs to, never an arbitrary one. */
   const matches = await BarcodeLabel.find({
     ...barcodeFilter([code]),
     ...(scope.businessFilter ? { businessId: scope.businessFilter } : (business && isValidObjectId(business) ? { businessId: business } : {})),
   }).limit(50).lean();
-  /* Across companies (when no single company was specified), prefer an active
-     IN_STOCK unit carrying positive quantity over an IN_TRANSIT source shell
-     left behind after an inter-company delivery challan. */
   const rankedMatches = (!business && matches.length > 1)
     ? [...matches].sort((a, b) => {
       const aActive = a.status === BARCODE_STATUS.IN_STOCK && Number(a.qtyNum ?? a.qty ?? 0) > 0 ? 1 : 0;
@@ -1084,16 +915,18 @@ export async function GET(req) {
     })
     : matches;
   const unit = unitFor(rankedMatches, code) || rankedMatches[0] || null;
-
   if (!unit) return json({ error: 'Barcode ' + code + ' was not found.' }, 404);
   const unitLocDeny = await assertDocumentLocationAccess(session, unit, {
     locationKeys: ['currentLocationId', 'locationId'],
   });
   if (unitLocDeny) return unitLocDeny;
 
-  /* The labels behind the ids. Each is optional: a row whose item or location
-     has since been deleted still has to render, so a missing name falls back
-     to what the barcode row itself carries. */
+  const caps = await computeBarcodeCapabilities({
+    session,
+    businessId: String(unit.businessId || scope.businessId || ''),
+    locationId: String(unit.currentLocationId || unit.locationId || ''),
+  });
+
   const supSelect = 'businessId businessName firstName lastName contactId gstNo billingMobile billingEmail billingAddressLine1 billingAddressLine2 billingCity billingState billingZipCode';
   const rawSupKey = str(unit.supplierId);
   const supQuery = rawSupKey
@@ -1103,82 +936,69 @@ export async function GET(req) {
     if (!supQuery) return null;
     const fromSup = await Supplier.findOne(supQuery).select(supSelect).lean();
     if (fromSup) return fromSup;
-    if (Supplier !== Contact) {
-      return Contact.findOne(supQuery).select(supSelect).lean();
-    }
+    if (Supplier !== Contact) return Contact.findOne(supQuery).select(supSelect).lean();
     return null;
   };
   const resolveGrcDoc = async () => {
     if (unit.grcId && isValidObjectId(String(unit.grcId))) {
-      const g = await Grc.findById(unit.grcId).select('grcNumber grcDate vendorDocNo').lean();
+      const g = await Grc.findById(unit.grcId).select('grcNumber grcDate vendorDocNo stockPointName businessId locationId').lean();
       if (g) return g;
     }
     if (str(unit.grcNo)) {
       const q = { grcNumber: str(unit.grcNo) };
       if (unit.businessId && isValidObjectId(String(unit.businessId))) q.businessId = unit.businessId;
-      return Grc.findOne(q).select('grcNumber grcDate vendorDocNo').lean();
+      return Grc.findOne(q).select('grcNumber grcDate vendorDocNo stockPointName businessId locationId').lean();
     }
     return null;
   };
+  const grcDoc = await resolveGrcDoc();
+  const currentLocationKey = String(unit.currentLocationId || unit.locationId || '');
+  /* Origin is fixed when the barcode is generated: unit.locationId carries it.
+     The GRC is the fallback for imported rows that never stored it. */
+  const originLocationKey = String(unit.locationId || grcDoc?.locationId || '');
+  const companyKey = String(unit.companyId || unit.currentBusinessId || unit.businessId || '');
+  /* Original Company comes from the GRC that created the unit, so a company
+     move (which updates businessId for scope) does not erase where it began. */
+  const originCompanyKey = String(grcDoc?.businessId || unit.companyId || unit.currentBusinessId || unit.businessId || '');
 
-  const [item, currentLoc, originLoc, supplier, grcDoc] = await Promise.all([
+  const [item, currentLoc, originLoc, supplier, company, originCompany, stockPointDoc] = await Promise.all([
     unit.itemId && isValidObjectId(String(unit.itemId))
-      ? Item.findById(unit.itemId).select('name itemCode description image subGroupId hsnId').lean() : null,
-    /* currentLocationId is where the piece is NOW; locationId is where it was
-       generated, which the screen shows as its origin. */
-    unit.currentLocationId && isValidObjectId(String(unit.currentLocationId))
-      ? CompanyLocation.findById(unit.currentLocationId).select('name').lean() : null,
-    unit.locationId && isValidObjectId(String(unit.locationId))
-      ? CompanyLocation.findById(unit.locationId).select('name').lean() : null,
+      ? Item.findById(unit.itemId).select('name itemCode description image subGroupId hsnId uomId').lean() : null,
+    currentLocationKey && isValidObjectId(currentLocationKey)
+      ? CompanyLocation.findById(currentLocationKey).select('name businessId').lean() : null,
+    originLocationKey && isValidObjectId(originLocationKey)
+      ? CompanyLocation.findById(originLocationKey).select('name businessId').lean() : null,
     resolveSupplierDoc(),
-    resolveGrcDoc(),
+    companyKey && isValidObjectId(companyKey) ? Business.findById(companyKey).select('name').lean() : null,
+    originCompanyKey && isValidObjectId(originCompanyKey) ? Business.findById(originCompanyKey).select('name').lean() : null,
+    unit.currentStockPointId && isValidObjectId(String(unit.currentStockPointId))
+      ? StockPoint.findById(unit.currentStockPointId).select('name').lean() : null,
   ]);
 
-  /* THE COMPANY (user, 27-10-2026). companyId when a save from this screen
-     wrote one, otherwise the business the unit was received in - so every
-     barcode, old or new, answers with a company the picker can show. */
-  const companyKey = String(unit.companyId || unit.currentBusinessId || unit.businessId || '');
-  const company = companyKey && isValidObjectId(companyKey)
-    ? await Business.findById(companyKey).select('name').lean()
-    : null;
-
-  /* Item Info's Sub Group / Group / GST Slab - the item's masters (a barcode
-     keeps no group of its own). The slab is the item's HSN's tax, else the
-     barcode's own GST %.
-
-     The Item form stores its "Group" pick in item.subGroupId, and that pick can
-     be a sub-group (parentId set) OR a top-level group picked outright from the
-     product-group master - both live in the same collection, exactly the way
-     the Master Stock Report reads Group Name as item.subGroupId's own name. A
-     top-level group IS the item's Group; it is not a Sub Group with no parent.
-     So Group resolves parent-of-sub when there is a parent, and the group doc
-     itself when there is not - only then does Sub Group stay empty. */
   const sub = item?.subGroupId && isValidObjectId(String(item.subGroupId))
     ? await ProductGroup.findById(item.subGroupId).select('name parentId').lean() : null;
   const isSubGroup = Boolean(sub?.parentId && isValidObjectId(String(sub.parentId)));
   const group = isSubGroup
     ? await ProductGroup.findById(String(sub.parentId)).select('name').lean() : null;
   const hsn = item?.hsnId && isValidObjectId(String(item.hsnId))
-    ? await Hsn.findById(item.hsnId).select('taxSlabs').lean() : null;
+    ? await Hsn.findById(item.hsnId).select('taxSlabs code').lean() : null;
   const slabId = hsn?.taxSlabs?.[0]?.gstTaxNameId;
-  const slab = slabId && isValidObjectId(String(slabId)) ? await Tax.findById(slabId).select('taxName').lean() : null;
+  const [slab, unitSlab] = await Promise.all([
+    slabId && isValidObjectId(String(slabId)) ? Tax.findById(slabId).select('taxName igst cgst sgst cess').lean() : null,
+    unit.gstSlabId && isValidObjectId(String(unit.gstSlabId))
+      ? Tax.findById(unit.gstSlabId).select('taxName igst cgst sgst cess').lean() : null,
+  ]);
 
-  /* IDs for dropdown fields - so the edit form can pre-select the correct values */
   const subGroupId = sub?._id ? String(sub._id) : (item?.subGroupId ? String(item.subGroupId) : '');
-  /* the Group id behind the display value: the parent's when the item's pick
-     was a sub-group, the pick's own id when it was a top-level group, so the
-     edit form preselects what actually holds */
   const groupId = group?._id ? String(group._id)
     : (isSubGroup && sub?.parentId ? String(sub.parentId)
     : (sub?._id ? String(sub._id) : ''));
   const hsnId = hsn?._id ? String(hsn._id) : (item?.hsnId ? String(item.hsnId) : '');
-  const gstSlabId = slab?._id ? String(slab._id) : '';
+  const resolvedSlab = unitSlab || slab;
+  const gstSlabId = resolvedSlab?._id ? String(resolvedSlab._id) : (slab?._id ? String(slab._id) : '');
   const uomId = item?.uomId ? String(item.uomId) : (unit.uomId && isValidObjectId(String(unit.uomId)) ? String(unit.uomId) : '');
 
-  /* The trail, oldest first - it reads as a story that way, and the running
-     balance below only makes sense in that order. Matched on the barcode row's
-     id when there is one and on the number as well, because movements written
-     before the id was denormalised carry only the number. */
+  /* the movement ledger, oldest first */
   const movements = await StockMovement.find({
     $or: [
       ...(unit._id ? [{ barcodeId: unit._id }] : []),
@@ -1188,6 +1008,7 @@ export async function GET(req) {
 
   const locIds = [...new Set(
     movements.flatMap((m) => [m.fromLocationId, m.toLocationId])
+      .concat([currentLocationKey, originLocationKey])
       .filter((v) => v && isValidObjectId(String(v)))
       .map(String)
   )];
@@ -1196,111 +1017,349 @@ export async function GET(req) {
     : [];
   const locName = new Map(locs.map((l) => [String(l._id), l.name]));
 
-  /* Receipts and issues are the two halves of the signed qty the ledger
-     stores, and the balance is their running sum - so the last row of the
-     table is the quantity the barcode holds today. Use finalNet > 0 else purRate
-     for line valuation parity with Master Stock & GRC. */
-  const effectiveFinalPrice = Number(unit.finalNet) > 0
-    ? Number(unit.finalNet)
-    : Number(unit.purRate || 0);
+  const effectiveFinalPrice = Number(unit.finalNet) > 0 ? Number(unit.finalNet) : Number(unit.purRate || 0);
   let balance = 0;
   const rows = movements.map((m) => {
     const qty = Number(m.qty || 0);
-    balance += qty;
+    balance = Math.round((balance + qty) * 1000) / 1000;
     const at = qty >= 0 ? m.toLocationId : m.fromLocationId;
     return {
       _id: String(m._id),
       location: locName.get(String(at)) || '',
+      fromLocation: locName.get(String(m.fromLocationId || '')) || '',
+      toLocation: locName.get(String(m.toLocationId || '')) || '',
       docDate: m.at || m.createdAt || null,
       docNo: m.refNo || '',
+      refModel: m.refModel || '',
       message: m.type || '',
+      typeLabel: movementLabel(m.type),
+      qty,
       stockPoint: m.stockPoint || '',
+      reason: m.reason || '',
+      userName: m.userName || '',
       receipts: qty > 0 ? qty : null,
       issues: qty < 0 ? Math.abs(qty) : null,
       balanceQty: balance,
-      finalPrice: effectiveFinalPrice,
-      netAmount: Math.abs(qty) * effectiveFinalPrice,
+      finalPrice: caps.canViewCost ? effectiveFinalPrice : null,
+      netAmount: caps.canViewCost ? Math.abs(qty) * effectiveFinalPrice : null,
+      statusBefore: m.statusBefore || '',
+      statusAfter: m.statusAfter || '',
+      createdAt: m.createdAt || null,
     };
   });
+
+  /* ---------------------------------------------- reconciliation ------- */
+  const receipts = round2(movements.reduce((s, m) => s + Math.max(0, Number(m.qty) || 0), 0));
+  const issues = round2(movements.reduce((s, m) => s + Math.max(0, -(Number(m.qty) || 0)), 0));
+  const ledgerBalance = round2(movements.reduce((s, m) => s + (Number(m.qty) || 0), 0));
+  const availableQty = inHandQty(unit);
+  const hasLedgerRows = movements.length > 0;
+  const balanceMismatch = unit.status === BARCODE_STATUS.IN_STOCK && availableQty > 0
+    && hasLedgerRows && Math.abs(ledgerBalance - availableQty) > 1e-6;
+  const statusMismatch = unit.status === BARCODE_STATUS.IN_STOCK && availableQty <= 0;
+  const discrepancy = balanceMismatch || statusMismatch;
+  const statusLabel = statusLabelFor(unit, availableQty, ledgerBalance, hasLedgerRows, discrepancy);
+  const hasNumericValue = (v) => v !== null && v !== undefined
+    && String(v).trim() !== '' && Number.isFinite(Number(v));
+  const originalQty = hasNumericValue(unit.receivedQtyNum)
+    ? Number(unit.receivedQtyNum)
+    : (hasNumericValue(unit.receivedQty)
+      ? Number(unit.receivedQty)
+      : Number(unit.qtyNum ?? unit.qty ?? 1));
+
+  const warnings = [];
+  if (balanceMismatch) {
+    warnings.push({
+      code: 'BALANCE_MISMATCH',
+      message: `Stored status is IN STOCK with available quantity ${availableQty}, but the movement ledger of ${movements.length} row(s) nets to ${ledgerBalance} (receipts ${receipts}, issues ${issues}).`,
+      evidence: movements.map((m) => String(m._id)),
+    });
+  }
+  if (statusMismatch) {
+    warnings.push({
+      code: 'STATUS_MISMATCH',
+      message: `Stored status is IN STOCK but available quantity is ${availableQty}.`,
+      evidence: movements.slice(-3).map((m) => String(m._id)),
+    });
+  }
+  const dateOnlyMovements = movements.filter((m) => {
+    const d = m.at ? new Date(m.at) : null;
+    if (!d || Number.isNaN(d.getTime())) return false;
+    return d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
+  });
+  if (dateOnlyMovements.length) {
+    warnings.push({
+      code: 'DATE_ONLY_TIMESTAMP',
+      message: `${dateOnlyMovements.length} movement date(s) are stored as midnight UTC (12:00 AM UTC), which displays as 05:30 AM IST when the document carried a date but no time. The stored timestamps were not altered.`,
+      evidence: dateOnlyMovements.map((m) => String(m._id)),
+    });
+  }
+  const timeOf = (m) => new Date(m.at || m.createdAt || 0).getTime();
+  const firstSale = movements.find((m) => String(m.type) === MOVEMENT_TYPES.POS_OUT);
+  const firstReceipt = movements.find((m) => [MOVEMENT_TYPES.GRC_IN, MOVEMENT_TYPES.ADJUST_IN, MOVEMENT_TYPES.MERGE_IN, MOVEMENT_TYPES.SPLIT_IN].includes(String(m.type)));
+  if (firstSale && firstReceipt && timeOf(firstSale) < timeOf(firstReceipt)) {
+    warnings.push({
+      code: 'CHRONOLOGY',
+      message: 'A POS sale is dated before the first recorded receipt in the ledger. Document dates may have been entered without a time or imported from another system.',
+      evidence: [String(firstSale._id), String(firstReceipt._id)],
+    });
+  }
+
+  /* ---------------------------------------------- stock journey -------- */
+  const journey = [];
+  const used = new Set();
+  const locOf = (id) => locName.get(String(id || '')) || '';
+  const rowStatus = (type) => {
+    switch (String(type)) {
+      case MOVEMENT_TYPES.GRC_IN: return 'Received';
+      case MOVEMENT_TYPES.GRC_VOID: return 'Returned';
+      case MOVEMENT_TYPES.POS_OUT: return 'Sold';
+      case MOVEMENT_TYPES.POS_RETURN_IN: return 'Returned to Stock';
+      case MOVEMENT_TYPES.ADJUST_IN: return 'Increased';
+      case MOVEMENT_TYPES.ADJUST_OUT: return 'Decreased';
+      case MOVEMENT_TYPES.ORIGIN_CORRECTION: return 'Corrected';
+      case MOVEMENT_TYPES.TRANSFER_OUT: return 'In Transit';
+      case MOVEMENT_TYPES.TRANSFER_IN: return 'Received';
+      case MOVEMENT_TYPES.TRANSFER_RETURN_OUT: return 'Return In Transit';
+      case MOVEMENT_TYPES.TRANSFER_RETURN_IN: return 'Return Received';
+      case MOVEMENT_TYPES.ECOM_OUT: return 'Despatched';
+      default: return movementLabel(type);
+    }
+  };
+  for (let i = 0; i < movements.length; i += 1) {
+    if (used.has(i)) continue;
+    const m = movements[i];
+    const type = String(m.type || '');
+    const isOut = type === MOVEMENT_TYPES.TRANSFER_OUT || type === MOVEMENT_TYPES.TRANSFER_RETURN_OUT;
+    const pairType = type === MOVEMENT_TYPES.TRANSFER_OUT ? MOVEMENT_TYPES.TRANSFER_IN
+      : (type === MOVEMENT_TYPES.TRANSFER_RETURN_OUT ? MOVEMENT_TYPES.TRANSFER_RETURN_IN : null);
+    if (isOut && pairType) {
+      let j = -1;
+      for (let k = i + 1; k < movements.length; k += 1) {
+        if (used.has(k)) continue;
+        const n = movements[k];
+        if (String(n.type) !== pairType) continue;
+        if (str(m.refNo) && str(n.refNo) && str(m.refNo) !== str(n.refNo)) continue;
+        if (!str(m.refNo) && m.refId && n.refId && String(m.refId) !== String(n.refId)) continue;
+        if (str(m.refNo) || m.refId) { j = k; break; }
+      }
+      if (j !== -1) {
+        const n = movements[j];
+        used.add(i); used.add(j);
+        const qty = Math.abs(Number(m.qty ?? n.qty ?? 0));
+        journey.push({
+          id: `j-${String(m._id)}`,
+          date: m.at || m.createdAt || null,
+          transaction: type === MOVEMENT_TYPES.TRANSFER_RETURN_OUT ? 'Stock Return Sent' : 'Stock Sent',
+          from: locOf(m.fromLocationId),
+          to: locOf(n.toLocationId || m.toLocationId || n.fromLocationId),
+          reference: str(m.refNo) || str(n.refNo),
+          qty,
+          status: 'Completed',
+          movementIds: [String(m._id), String(n._id)],
+          rawTypes: [type, String(n.type)],
+        });
+        continue;
+      }
+    }
+    used.add(i);
+    journey.push({
+      id: `j-${String(m._id)}`,
+      date: m.at || m.createdAt || null,
+      transaction: movementLabel(type),
+      from: locOf(m.fromLocationId),
+      to: locOf(m.toLocationId),
+      reference: str(m.refNo),
+      qty: Math.abs(Number(m.qty ?? 0)),
+      status: rowStatus(type),
+      movementIds: [String(m._id)],
+      rawTypes: [type],
+    });
+  }
+
+  /* ---------------------------------------------- location balances ---- */
+  const locBalances = new Map();
+  const bump = (id, delta) => {
+    const key = String(id || '');
+    if (!key) return;
+    locBalances.set(key, round2((locBalances.get(key) || 0) + delta));
+  };
+  movements.forEach((m) => {
+    const qty = Number(m.qty) || 0;
+    if (qty > 0 && m.toLocationId) bump(m.toLocationId, qty);
+    if (qty < 0 && m.fromLocationId) bump(m.fromLocationId, qty);
+  });
+  if (currentLocationKey && availableQty > 0 && !locBalances.has(currentLocationKey)) {
+    locBalances.set(currentLocationKey, round2(availableQty));
+  }
+  const allLocKeys = new Set([...locBalances.keys(), ...[currentLocationKey, originLocationKey].filter(Boolean)]);
+  const lastKnownLocation = availableQty <= 0 ? (currentLoc?.name || originLoc?.name || '') : '';
+  const stockEntries = [...allLocKeys].map((id) => {
+    const q = round2(locBalances.get(id) || 0);
+    return {
+      locationId: id,
+      location: locName.get(id) || (id === currentLocationKey ? (currentLoc?.name || '') : (id === originLocationKey ? (originLoc?.name || '') : '')),
+      availableQty: q,
+      status: q > 0 ? 'IN STOCK' : 'OUT OF STOCK',
+      isCurrent: id === currentLocationKey,
+      isOrigin: id === originLocationKey,
+      isLastKnown: Boolean(availableQty <= 0 && id === currentLocationKey),
+    };
+  }).sort((a, b) => (Number(b.isCurrent) - Number(a.isCurrent)) || (b.availableQty - a.availableQty));
+  const unpairedTransit = journey
+    .filter((j) => j.status === 'In Transit' || j.status === 'Return In Transit')
+    .reduce((s, j) => s + (Number(j.qty) || 0), 0);
+  const stockSummary = {
+    entries: stockEntries,
+    totalAvailable: availableQty,
+    originalWarehouse: {
+      companyId: originCompanyKey,
+      companyName: str(originCompany?.name),
+      locationId: originLocationKey,
+      location: originLoc?.name || locOf(originLocationKey),
+      grcNo: str(unit.grcNo) || str(grcDoc?.grcNumber),
+      grcDate: unit.stockDate || grcDoc?.grcDate || null,
+      quantity: originalQty,
+    },
+    currentStock: {
+      companyId: companyKey,
+      companyName: str(company?.name),
+      locationId: currentLocationKey,
+      location: currentLoc?.name || locOf(currentLocationKey),
+      stockPoint: str(stockPointDoc?.name) || str(grcDoc?.stockPointName) || '',
+      availableQty,
+      status: statusLabel,
+    },
+    lastKnownLocation,
+    inTransitQty: round2(unpairedTransit || (unit.status === BARCODE_STATUS.IN_TRANSIT ? availableQty : 0)),
+  };
+
   const latestTransfer = [...movements].reverse().find((m) => /TRANSFER/i.test(String(m.type || '')) && str(m.refNo));
   const latestBilling = [...movements].reverse().find((m) => /POS_OUT|SALE/i.test(String(m.type || '')) && str(m.refNo));
+  const lastMovementDate = movements.length ? (movements[movements.length - 1].at || movements[movements.length - 1].createdAt || null) : null;
 
-  const supplierName = supplier
+  const supplierReadDenied = supplier
+    ? await screenDenial({
+      session, screen: SCREENS.SUPPLIER, label: 'suppliers', action: PERM.READ, businessId: supplier.businessId,
+    })
+    : null;
+  const mayReadSupplierDetails = caps.canViewSupplierDetails && !supplierReadDenied;
+  const mayViewCost = caps.canViewCost;
+
+  const supplierName = mayReadSupplierDetails && supplier
     ? [supplier.businessName || [supplier.firstName, supplier.lastName].filter(Boolean).join(' ')]
       .filter(Boolean)
       .concat(supplier.contactId ? ['[' + supplier.contactId + ']'] : [])
       .join(' ')
-    : str(unit.supplierId);
-  const supplierReadDenied = supplier
-    ? await screenDenial({
-      session,
-      screen: SCREENS.SUPPLIER,
-      label: 'suppliers',
-      action: PERM.READ,
-      businessId: supplier.businessId,
-    })
-    : null;
-  const mayReadSupplierDetails = !supplierReadDenied;
+    : '';
 
-  /* THE BARCODE IMAGE - this barcode's own (barcodeLabel.imageUrl), as saved
-     here or by the mobile app; nothing borrowed from the Item master. The
-     item's picture, when it has one, is its own field beside it. */
-  const barcodeImageUrl = imageUrl(
-    unit.imageUrl || unit.filePath || '',
-    unit.barcodeNo || unit.barcodeGenerated,
-    unit.oldBarcode
-  );
+  const barcodeImageUrl = imageUrl(unit.imageUrl || unit.filePath || '', unit.barcodeNo || unit.barcodeGenerated, unit.oldBarcode);
   const itemImageUrl = imageUrl(str(item?.image));
 
-  return json({
+  const pricing = derivePricing({
+    purchaseRate: unit.purRate,
+    discountType: unit.discountType || '%',
+    purchaseDiscount: unit.discount ?? unit.disc ?? '',
+    finalRate: unit.finalNet,
+    rsp: unit.retailPrice,
+    offerPrice: unit.offerPrice,
+    offerDiscountPct: unit.rspOfferPct,
+    wsp: unit.wspPrice ?? unit.wsp,
+    dp: unit.dpPrice ?? unit.dp,
+    markupRSP: unit.markupRSP,
+    markupWSP: unit.markupWSP,
+    markupDP: unit.markupDP,
+  });
+
+  const includeParam = str(sp.get('include'));
+  const includeList = includeParam ? includeParam.split(',').map((s) => s.trim()) : [];
+  const wantMovements = (includeParam ? includeList.includes('movements') : true) && caps.canViewDetailedMovements;
+  const wantAudit = includeList.includes('audit') && caps.canViewAuditHistory;
+  let auditRows = [];
+  if (wantAudit) {
+    const logs = await BarcodeAuditLog.find({
+      $or: [{ unitId: unit._id }, ...(str(unit.barcodeNo) ? [{ barcodeNo: str(unit.barcodeNo) }] : [])],
+    }).sort({ changedAt: -1, _id: -1 }).limit(200).lean();
+    const auditBizIds = [...new Set(logs.map((l) => String(l.businessId || '')).filter((v) => isValidObjectId(v)))];
+    const auditLocIds = [...new Set(logs.map((l) => String(l.locationId || '')).filter((v) => isValidObjectId(v)))];
+    const [auditBizDocs, auditLocDocs] = await Promise.all([
+      auditBizIds.length ? Business.find({ _id: { $in: auditBizIds } }).select('name').lean() : [],
+      auditLocIds.length ? CompanyLocation.find({ _id: { $in: auditLocIds } }).select('name').lean() : [],
+    ]);
+    const auditBizName = new Map(auditBizDocs.map((b) => [String(b._id), b.name]));
+    const auditLocName = new Map(auditLocDocs.map((l) => [String(l._id), l.name]));
+    auditRows = logs.map((l) => ({
+      _id: String(l._id),
+      category: l.category || '',
+      field: l.field || '',
+      fieldLabel: l.fieldLabel || l.field || '',
+      oldValue: l.oldValue ?? '',
+      newValue: l.newValue ?? '',
+      reason: l.reason || '',
+      changedBy: l.changedByName || l.changedByEmail || 'System',
+      changedByEmail: l.changedByEmail || '',
+      changedAt: l.changedAt || l.createdAt || null,
+      businessId: l.businessId || '',
+      business: auditBizName.get(String(l.businessId || '')) || '',
+      locationId: l.locationId || '',
+      location: locName.get(String(l.locationId || '')) || auditLocName.get(String(l.locationId || '')) || '',
+    }));
+  }
+
+  const response = {
     detail: {
-      /* the one row shown - what its Barcode Image is saved on */
       unitId: String(unit._id),
+      updatedAt: unit.updatedAt || null,
       barcodeImageUrl,
-      /* as stored, never trimmed: the image is replaced or removed only
-         while the barcode still holds exactly this (app/api/barcode-image) */
       barcodeImageStored: String(unit.imageUrl ?? ''),
       itemImageUrl,
       itemName: item?.name || str(unit.itemName) || str(unit.itemCode),
       itemCode: str(unit.itemCode) || item?.itemCode || '',
       barcodeNo: str(unit.barcodeNo),
       barcodeGenerated: str(unit.barcodeGenerated),
-      /* Description comes from Print Description only. */
-      description: str(unit.printDescription) || item?.description || '',
+      /* Description and Print Description are separate fields; older rows
+         with only printDescription fall back to it for Description. */
+      description: str(unit.description) || str(unit.printDescription) || item?.description || '',
+      printDescription: str(unit.printDescription),
       hsn: str(unit.hsn),
       gst: unit.gst ?? '',
       uom: str(unit.uom),
       status: str(unit.status),
+      statusLabel,
       quantity: Number(unit.qtyNum ?? unit.qty ?? 0),
-      /* kept for any older reader: the barcode's image, else the item's */
+      originalQty,
+      availableQty,
       imageUrl: barcodeImageUrl || itemImageUrl,
 
-      purchaseRate: unit.purRate ?? null,
+      purchaseRate: mayViewCost ? (unit.purRate ?? null) : null,
+      discountType: mayViewCost ? (pricing.discountType || '%') : '',
+      discount: mayViewCost ? (pricing.discount || null) : null,
       rsp: unit.retailPrice ?? null,
       offerPrice: unit.offerPrice ?? null,
-      wsp: unit.wsp || unit.wspPrice || null,
-      discount: unit.discount ?? unit.disc ?? null,
-      finalRate: unit.finalNet ?? null,
-      dp: unit.dp || unit.dpPrice || null,
+      offerDiscountPct: pricing.offerDiscountPct,
+      offerDiscountAmount: pricing.offerDiscountAmount,
+      wsp: mayViewCost ? (pricing.wsp || null) : null,
+      finalRate: mayViewCost ? (pricing.finalRate || null) : null,
+      dp: mayViewCost ? (pricing.dp || null) : null,
+      markupRSP: mayViewCost ? num(unit.markupRSP) : null,
+      markupWSP: mayViewCost ? num(unit.markupWSP) : null,
+      markupDP: mayViewCost ? num(unit.markupDP) : null,
 
-      /* a top-level group picked outright is the Group - not a Sub Group */
       subGroup: (sub && isSubGroup ? sub.name : '') || '',
       group: group?.name || (sub && !isSubGroup ? sub.name : '') || '',
-      gstSlab: slab?.taxName || (str(unit.gst) ? 'GST ' + str(unit.gst) + ' %' : ''),
+      gstSlab: resolvedSlab?.taxName || (str(unit.gst) ? 'GST ' + str(unit.gst) + ' %' : ''),
       subGroupId,
       groupId,
       hsnId,
       gstSlabId,
       uomId,
       pma: str(unit.p_m_f),
-      /* Design No. uses Supplier Description as its source (the "Supplier Description" label on the page),
-         falling back to the dedicated designNo field if available. */
       designNo: str(unit.designNo || unit.supplierDescription),
-      taxRegion: str(unit.supplierTaxRegion) || str(supplier?.billingState),
+      taxRegion: mayReadSupplierDetails ? (str(unit.supplierTaxRegion) || str(supplier?.billingState)) : '',
       source: str(unit.source),
 
-      supplierId: str(unit.supplierId),
-      supplierDisplayName: supplier
+      supplierId: mayReadSupplierDetails ? str(unit.supplierId) : '',
+      supplierDisplayName: mayReadSupplierDetails && supplier
         ? str(supplier.businessName) || [supplier.firstName, supplier.lastName].filter(Boolean).join(' ')
         : '',
       supplierCode: mayReadSupplierDetails ? str(supplier?.contactId) : '',
@@ -1308,43 +1367,64 @@ export async function GET(req) {
       supplierContact: mayReadSupplierDetails ? str(supplier?.billingMobile) : '',
       supplierEmail: mayReadSupplierDetails ? str(supplier?.billingEmail) : '',
       supplierAddress: mayReadSupplierDetails ? [
-        supplier?.billingAddressLine1,
-        supplier?.billingAddressLine2,
-        supplier?.billingCity,
-        supplier?.billingState,
-        supplier?.billingZipCode,
+        supplier?.billingAddressLine1, supplier?.billingAddressLine2,
+        supplier?.billingCity, supplier?.billingState, supplier?.billingZipCode,
       ].map(str).filter(Boolean).join(', ') : '',
       supplierName,
-      /* the pair the screen calls Company and Location: the company this unit
-         belongs to, and the location it sits at inside that company */
+      purchaseInvoiceNo: str(grcDoc?.vendorDocNo),
+
       companyId: companyKey,
       companyName: str(company?.name),
-      locationId: String(unit.currentLocationId || unit.locationId || ''),
-      currentLocationId: String(unit.currentLocationId || unit.locationId || ''),
-      originLocationId: String(unit.locationId || ''),
+      currentCompanyId: companyKey,
+      currentCompanyName: str(company?.name),
+      locationId: currentLocationKey,
+      currentLocationId: currentLocationKey,
+      originLocationId: originLocationKey,
       currentLocation: currentLoc?.name || '',
       originLocation: originLoc?.name || '',
+      originalCompanyId: originCompanyKey,
+      originalCompanyName: str(originCompany?.name),
+      currentStockPoint: str(stockPointDoc?.name) || '',
+      grcId: str(unit.grcId) || str(grcDoc?._id || ''),
       grcNo: str(unit.grcNo) || str(grcDoc?.grcNumber),
       grcDate: unit.stockDate || grcDoc?.grcDate || unit.createdAt || null,
+      barcodeGeneratedAt: unit.createdAt || null,
       stockAge: resolveAgeDays({
-        stockDate: unit.stockDate,
-        grcDate: grcDoc?.grcDate,
-        createdAt: unit.createdAt,
-        stockAge: unit.stockAge,
+        stockDate: unit.stockDate, grcDate: grcDoc?.grcDate, createdAt: unit.createdAt, stockAge: unit.stockAge,
       }),
       serialNo: unit.serialNo ?? unit.billSlNo ?? '',
       batchNo: str(unit.batchNo),
       transferNo: str(unit.transferNo) || str(latestTransfer?.refNo),
       billingNo: str(unit.billingNo) || str(latestBilling?.refNo),
+      lastTransferNo: str(latestTransfer?.refNo),
+      lastSalesBillNo: str(latestBilling?.refNo),
+      lastMovementDate,
     },
-    movements: rows,
-    /* what the other ERP's Details page said about a unit imported from it
-       (Barcode Report -> Import): its own movements, their totals and its
-       stock by location - history, apart from this ERP's ledger above */
+    permissions: caps,
+    reconciliation: {
+      availableQty,
+      ledgerBalance,
+      receipts,
+      issues,
+      originalQty,
+      storedStatus: str(unit.status),
+      statusLabel,
+      hasLedgerRows,
+      discrepancy,
+      balanceMismatch,
+      statusMismatch,
+    },
+    warnings,
+    journey,
+    stockSummary,
     history: unit.sourceMovements?.length || unit.sourceStock?.length ? {
       movements: (unit.sourceMovements || []).map((m) => ({ ...m, locationId: undefined, stockPointId: undefined })),
       totals: unit.sourceTotals || null,
       stock: (unit.sourceStock || []).map((s) => ({ ...s, locationId: undefined, stockPointId: undefined })),
     } : null,
-  });
+  };
+  if (wantMovements) response.movements = rows;
+  if (wantAudit) response.audit = auditRows;
+  return json(response);
 }
+

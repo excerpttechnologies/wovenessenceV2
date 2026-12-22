@@ -4,6 +4,7 @@ import { handler, json } from '@/lib/apiError';
 import { requireUser, requirePermission, PERMISSIONS } from '@/lib/rbac';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
+import { barcodeCapabilityDenial, BARCODE_CAPABILITIES } from '@/lib/barcodePermissions';
 import { BarcodeLabel } from '@/lib/barcodeLabel';
 import { verifyBarcodeImage, setBarcodeImage, barcodeImageSrc } from '@/lib/barcodeImageService';
 import { syncEcommerceImageForTarget } from '@/lib/ecommerceImageSync';
@@ -42,8 +43,17 @@ async function unitFor(body) {
   await requirePermission(PERMISSIONS.BARCODE_GENERATE, { locationId: String(unit.currentLocationId || unit.locationId || '') || undefined });
   /* Roles & Permissions (17-10-2026): changing a barcode's image on its
      Details view also needs Barcode Report -> Update */
-  const denied = await screenDenial({ session: await requireSession(), screen: SCREENS.BARCODE_REPORT, label: 'the barcode report', action: PERM.UPDATE, businessId: unit.businessId });
+  const authSession = await requireSession();
+  const denied = await screenDenial({ session: authSession, screen: SCREENS.BARCODE_REPORT, label: 'the barcode report', action: PERM.UPDATE, businessId: unit.businessId });
   if (denied) return { error: json({ error: denied.message, code: denied.code }, 403) };
+  const capDenied = await barcodeCapabilityDenial({
+    session: authSession,
+    businessId: unit.businessId,
+    locationId: String(unit.currentLocationId || unit.locationId || ''),
+    capability: BARCODE_CAPABILITIES.EDIT_IMAGE,
+    label: 'change the barcode image',
+  });
+  if (capDenied) return { error: json({ error: capDenied.message, code: capDenied.code }, 403) };
   return { unit };
 }
 
