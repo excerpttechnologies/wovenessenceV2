@@ -74,7 +74,7 @@ import {
 const SHOW_ARCHIVE = false;
 
 export const NAV = [
- 
+
   {
     label: 'Dashboard',
     icon: LuGauge,
@@ -89,7 +89,7 @@ export const NAV = [
     icon: LuSparkles,
     href: '/admin/ai-assistant',
   },
- 
+
   {
     label: 'Masters',
     icon: LuSettings,
@@ -276,7 +276,7 @@ export const NAV = [
       },
     ],
   },
- 
+
   {
     label: 'Inventory',
     icon: LuGrid3X3,
@@ -323,7 +323,7 @@ export const NAV = [
       },
     ],
   },
- 
+
   {
     label: 'Contacts',
     icon: LuUsers,
@@ -350,21 +350,21 @@ export const NAV = [
       },
     ],
   },
- 
- 
+
+
   {
     label: 'Logistic',
     icon: LuTruck,
     href: '/admin/logistic',
   },
- 
- 
+
+
   {
     label: 'Transportation',
     icon: LuTruck,
     children: [
-      
-      
+
+
       {
         label: 'Vehicle Master',
         icon: LuBus,
@@ -387,12 +387,12 @@ export const NAV = [
       },
     ],
   },
- 
+
   {
     label: 'Purchase',
     icon: LuShoppingBasket,
     children: [
-       {
+      {
         label: 'Goods Received',
         icon: LuPackageCheck,
         href: '/admin/transport/delivery',
@@ -417,11 +417,11 @@ export const NAV = [
       //   icon: LuFileMinus,
       //   href: '/admin/transaction/purchase/debitnote',
       // },
-     
+
     ],
   },
- 
- 
+
+
   {
     label: 'Sell',
     icon: LuShoppingBag,
@@ -473,7 +473,7 @@ export const NAV = [
       // },
     ],
   },
- 
+
   {
     label: 'Stock Transfers',
     icon: LuShuffle,
@@ -482,8 +482,10 @@ export const NAV = [
          This is the one that moves stock. The three Packet/Location/Received
          screens below it are the earlier document flow and are kept for the
          records already raised on them. */
-      { label: 'Stock Transfer', icon: LuShuffle,
-        href: '/admin/transaction/stocktransfers/transfer' },
+      {
+        label: 'Stock Transfer', icon: LuShuffle,
+        href: '/admin/transaction/stocktransfers/transfer'
+      },
       // { label: 'Incoming Transfers', icon: LuPackageCheck,
       //   href: '/admin/transaction/stocktransfers/incoming' },
 
@@ -542,52 +544,56 @@ export const NAV = [
   // },
 
 
-//  {
-//     label: 'Inter Company Sell',
-//     icon: LuHouse,
-//     children: [
-//       { label: 'Consignment', icon: LuFileCheck,
-//         href: '/admin/transaction/intercompanysell/deliverychallan' },
-//       { label: 'Receive Delivery Challan', icon: LuPackageCheck,
-//         href: '/admin/transaction/intercompanysell/receivedeliverychallan' },
-//       /* Consignment billing: the sender invoices the units its receivers
-//          have SOLD - not the whole challan, which is what the older hidden
-//          salesinvoice screen below did. */
-//       { label: 'Sales Invoice', icon: LuFileText,
-//         href: '/admin/transaction/intercompanysell/sales-invoice' },
-//       /* the receiver saves the sender's Sales Invoice as its purchase -
-//          static page for now (14-10-2026) */
-//       { label: 'Auto Purchases Receiveds', icon: LuPackageCheck,
-//         href: '/admin/transaction/intercompanysell/auto-purchase-receiveds' },
-//       /* the returns of IC challans, moved out of Receive Delivery
-//          Challan's Returns tab onto a page of their own */
-//       { label: 'Return Approval', icon: LuUndo2,
-//         href: '/admin/transaction/intercompanysell/consignment' },
-//       // { label: 'Sales Invoice', icon: LuFileText,
-//       //   href: '/admin/transaction/intercompanysell/salesinvoice' },
-//       // { label: 'Auto Purchases Received', icon: LuPackageCheck,
-//       //   href: '/admin/transaction/intercompanysell/auto-purchases-received' },
-//       // { label: 'Auto Purchases Return', icon: LuPackageMinus,
-//       //   href: '/admin/transaction/intercompanysell/auto-purchases-return' },
-//       // { label: 'Sales Return', icon: LuUndo2,
-//       //   href: '/admin/transaction/intercompanysell/salereturn' },
-//     ],
-//   },
+  //  {
+  //     label: 'Inter Company Sell',
+  //     icon: LuHouse,
+  //     children: [
+  //       { label: 'Consignment', icon: LuFileCheck,
+  //         href: '/admin/transaction/intercompanysell/deliverychallan' },
+  //       { label: 'Receive Delivery Challan', icon: LuPackageCheck,
+  //         href: '/admin/transaction/intercompanysell/receivedeliverychallan' },
+  //       /* Consignment billing: the sender invoices the units its receivers
+  //          have SOLD - not the whole challan, which is what the older hidden
+  //          salesinvoice screen below did. */
+  //       { label: 'Sales Invoice', icon: LuFileText,
+  //         href: '/admin/transaction/intercompanysell/sales-invoice' },
+  //       /* the receiver saves the sender's Sales Invoice as its purchase -
+  //          static page for now (14-10-2026) */
+  //       { label: 'Auto Purchases Receiveds', icon: LuPackageCheck,
+  //         href: '/admin/transaction/intercompanysell/auto-purchase-receiveds' },
+  //       /* the returns of IC challans, moved out of Receive Delivery
+  //          Challan's Returns tab onto a page of their own */
+  //       { label: 'Return Approval', icon: LuUndo2,
+  //         href: '/admin/transaction/intercompanysell/consignment' },
+  //       // { label: 'Sales Invoice', icon: LuFileText,
+  //       //   href: '/admin/transaction/intercompanysell/salesinvoice' },
+  //       // { label: 'Auto Purchases Received', icon: LuPackageCheck,
+  //       //   href: '/admin/transaction/intercompanysell/auto-purchases-received' },
+  //       // { label: 'Auto Purchases Return', icon: LuPackageMinus,
+  //       //   href: '/admin/transaction/intercompanysell/auto-purchases-return' },
+  //       // { label: 'Sales Return', icon: LuUndo2,
+  //       //   href: '/admin/transaction/intercompanysell/salereturn' },
+  //     ],
+  //   },
 
   {
-  label: 'Inter Company Sell',
-  icon: LuHouse,
-  children: [
-    { label: 'Consignment Given', icon: LuFileCheck,
-      href: '/admin/transaction/intercompanysell/deliverychallan' },
-    { label: 'Consignment Receive', icon: LuPackageCheck,
-      href: '/admin/transaction/intercompanysell/receivedeliverychallan' },
-    // { label: 'Auto Purchases Received', icon: LuPackageCheck,
-    //   href: '/admin/transaction/intercompanysell/auto-purchase-receiveds' },
-    // { label: 'Return Approval', icon: LuUndo2,
-    //   href: '/admin/transaction/intercompanysell/consignment' },
-  ],
-},
+    label: 'Inter Company Sell',
+    icon: LuHouse,
+    children: [
+      {
+        label: 'Consignment Given', icon: LuFileCheck,
+        href: '/admin/transaction/intercompanysell/deliverychallan'
+      },
+      {
+        label: 'Consignment Receive', icon: LuPackageCheck,
+        href: '/admin/transaction/intercompanysell/receivedeliverychallan'
+      },
+      // { label: 'Auto Purchases Received', icon: LuPackageCheck,
+      //   href: '/admin/transaction/intercompanysell/auto-purchase-receiveds' },
+      // { label: 'Return Approval', icon: LuUndo2,
+      //   href: '/admin/transaction/intercompanysell/consignment' },
+    ],
+  },
 
 
 
@@ -639,16 +645,22 @@ export const NAV = [
     label: 'Main Reports',
     icon: LuChartNoAxesColumn,
     children: [
-      { label: 'Master Stock Report', icon: LuWarehouse,
-        href: '/admin/report/master-stock-report' },
+      {
+        label: 'Master Stock Report', icon: LuWarehouse,
+        href: '/admin/report/master-stock-report'
+      },
       /* Sits with Master Stock Report rather than in the Reports list below,
          because that is where it is reached from: every barcode number on the
          Master Stock Report links straight into it. The href is unchanged, so
          any permission already saved against it still applies. */
-      { label: 'Barcode Report', icon: LuBarcode,
-        href: '/admin/reports/barcode-report' },
-      { label: 'Excel / Data Import', icon: LuFileCog,
-        href: '/admin/report/data-import' },
+      {
+        label: 'Barcode Report', icon: LuBarcode,
+        href: '/admin/reports/barcode-report'
+      },
+      {
+        label: 'Excel / Data Import', icon: LuFileCog,
+        href: '/admin/report/data-import'
+      },
     ],
   },
 
@@ -660,115 +672,175 @@ export const NAV = [
         label: 'Voucher Reports',
         icon: LuBookMarked,
         children: [
-          { label: 'Receipt Voucher Report', icon: LuBadgeIndianRupee,
-            href: '/admin/reports/receipt-voucher-report' },
-          { label: 'Payment Voucher Report', icon: LuWalletCards,
-            href: '/admin/reports/payment-voucher-report' },
-          { label: 'Journal Voucher Report', icon: LuBookMarked,
-            href: '/admin/reports/journal-voucher-report' },
+          {
+            label: 'Receipt Voucher Report', icon: LuBadgeIndianRupee,
+            href: '/admin/reports/receipt-voucher-report'
+          },
+          {
+            label: 'Payment Voucher Report', icon: LuWalletCards,
+            href: '/admin/reports/payment-voucher-report'
+          },
+          {
+            label: 'Journal Voucher Report', icon: LuBookMarked,
+            href: '/admin/reports/journal-voucher-report'
+          },
         ],
       },
       {
         label: 'Sales Reports',
         icon: LuChartNoAxesColumn,
         children: [
-          { label: 'Sales Analysis', icon: LuChartNoAxesColumn,
-            href: '/admin/reports/sales-analysis' },
-          { label: 'Sales Report', icon: LuFileText,
-            href: '/admin/reports/sales-report' },
-          { label: 'Sales Image', icon: LuImage,
-            href: '/admin/reports/sales-image-report' },
-          { label: 'Performance Log Report', icon: LuClipboardList,
-            href: '/admin/reports/performance-log-report' },
-          { label: 'Sales Person', icon: LuUserRound,
-            href: '/admin/reports/sales-person' },
+          {
+            label: 'Sales Analysis', icon: LuChartNoAxesColumn,
+            href: '/admin/reports/sales-analysis'
+          },
+          {
+            label: 'Sales Report', icon: LuFileText,
+            href: '/admin/reports/sales-report'
+          },
+          {
+            label: 'Sales Image', icon: LuImage,
+            href: '/admin/reports/sales-image-report'
+          },
+          {
+            label: 'Performance Log Report', icon: LuClipboardList,
+            href: '/admin/reports/performance-log-report'
+          },
+          {
+            label: 'Sales Person', icon: LuUserRound,
+            href: '/admin/reports/sales-person'
+          },
         ],
       },
       {
         label: 'Tax Reports',
         icon: LuPercent,
         children: [
-          { label: 'GST Report', icon: LuPercent,
-            href: '/admin/reports/gst-report' },
-          { label: 'HSN Summary', icon: LuScanBarcode,
-            href: '/admin/reports/hsn-summary' },
-          { label: 'GST Summary Report', icon: LuPercent,
-            href: '/admin/reports/gst-summary' },
+          {
+            label: 'GST Report', icon: LuPercent,
+            href: '/admin/reports/gst-report'
+          },
+          {
+            label: 'HSN Summary', icon: LuScanBarcode,
+            href: '/admin/reports/hsn-summary'
+          },
+          {
+            label: 'GST Summary Report', icon: LuPercent,
+            href: '/admin/reports/gst-summary'
+          },
         ],
       },
       {
         label: 'POS Reports',
         icon: LuMonitor,
         children: [
-          { label: 'POS Summary', icon: LuMonitor,
-            href: '/admin/reports/pos-summary' },
-          { label: 'POS Report', icon: LuStore,
-            href: '/admin/reports/pos-report' },
-          { label: 'POS Credit Note', icon: LuFileMinus,
-            href: '/admin/reports/pos-credit-note' },
-          { label: 'Day End Report', icon: LuFileText,
-            href: '/admin/reports/day-end-report' },
+          {
+            label: 'POS Summary', icon: LuMonitor,
+            href: '/admin/reports/pos-summary'
+          },
+          {
+            label: 'POS Report', icon: LuStore,
+            href: '/admin/reports/pos-report'
+          },
+          {
+            label: 'POS Credit Note', icon: LuFileMinus,
+            href: '/admin/reports/pos-credit-note'
+          },
+          {
+            label: 'Day End Report', icon: LuFileText,
+            href: '/admin/reports/day-end-report'
+          },
         ],
       },
       {
         label: 'Stock Reports',
         icon: LuWarehouse,
         children: [
-          { label: 'Item Stock', icon: LuWarehouse,
-            href: '/admin/reports/item-stock' },
-          { label: 'Stock Summary Report', icon: LuWarehouse,
-            href: '/admin/reports/stock-summary' },
+          {
+            label: 'Item Stock', icon: LuWarehouse,
+            href: '/admin/reports/item-stock'
+          },
+          {
+            label: 'Stock Summary Report', icon: LuWarehouse,
+            href: '/admin/reports/stock-summary'
+          },
           /* Daily stock transactions from the movement ledger - received,
              transferred, returned, sold - by day, type, location, barcode
              and document. */
-          { label: 'Stock Movement', icon: LuShuffle,
-            href: '/admin/reports/stock-movement' },
-          { label: 'Stock Image', icon: LuImage,
-            href: '/admin/reports/stock-image' },
-          { label: 'Stock Gallery View', icon: LuWarehouse,
-            href: '/admin/reports/stock-gallery-view' },
-          { label: 'Get Item Barcode', icon: LuBarcode,
-            href: '/admin/reports/item-barcode' },
+          {
+            label: 'Stock Movement', icon: LuShuffle,
+            href: '/admin/reports/stock-movement'
+          },
+          {
+            label: 'Stock Image', icon: LuImage,
+            href: '/admin/reports/stock-image'
+          },
+          {
+            label: 'Stock Gallery View', icon: LuWarehouse,
+            href: '/admin/reports/stock-gallery-view'
+          },
+          {
+            label: 'Get Item Barcode', icon: LuBarcode,
+            href: '/admin/reports/item-barcode'
+          },
         ],
       },
       {
         label: 'Supplier Reports',
         icon: LuReceipt,
         children: [
-          { label: 'Supplier Bill Report', icon: LuReceipt,
-            href: '/admin/reports/supplier-bill' },
-          { label: 'Supplier Outstanding Report', icon: LuCreditCard,
-            href: '/admin/reports/supplier-outstanding' },
+          {
+            label: 'Supplier Bill Report', icon: LuReceipt,
+            href: '/admin/reports/supplier-bill'
+          },
+          {
+            label: 'Supplier Outstanding Report', icon: LuCreditCard,
+            href: '/admin/reports/supplier-outstanding'
+          },
           /* Supplier stock reports - Summary -> Bill-wise -> Batch-wise, and
              the visual gallery. The two supplier reports above are the money
              side (what a bill is, what is still owed); these are the stock
              side. */
-          { label: 'Supplier Summary Report', icon: LuChartNoAxesColumn,
-            href: '/admin/reports/supplier-summary-report' },
-          { label: 'Supplier Bill-wise Report', icon: LuReceipt,
-            href: '/admin/reports/supplier-summary-report/bill-wise' },
-          { label: 'Supplier Batch-wise Report', icon: LuFileText,
-            href: '/admin/reports/supplier-summary-report/batch-wise' },
+          {
+            label: 'Supplier Summary Report', icon: LuChartNoAxesColumn,
+            href: '/admin/reports/supplier-summary-report'
+          },
+          {
+            label: 'Supplier Bill-wise Report', icon: LuReceipt,
+            href: '/admin/reports/supplier-summary-report/bill-wise'
+          },
+          {
+            label: 'Supplier Batch-wise Report', icon: LuFileText,
+            href: '/admin/reports/supplier-summary-report/batch-wise'
+          },
         ],
       },
       {
         label: 'Customer Reports',
         icon: LuContactRound,
         children: [
-          { label: 'Customer Report', icon: LuContactRound,
-            href: '/admin/reports/customer-report' },
-          { label: 'Customer Outstanding Report', icon: LuContactRound,
-            href: '/admin/reports/customer-outstanding' },
-          { label: 'Transaction Summary Report', icon: LuBookMarked,
-            href: '/admin/reports/transaction-summary-report' },
+          {
+            label: 'Customer Report', icon: LuContactRound,
+            href: '/admin/reports/customer-report'
+          },
+          {
+            label: 'Customer Outstanding Report', icon: LuContactRound,
+            href: '/admin/reports/customer-outstanding'
+          },
+          {
+            label: 'Transaction Summary Report', icon: LuBookMarked,
+            href: '/admin/reports/transaction-summary-report'
+          },
         ],
       },
       {
         label: 'Other Reports',
         icon: LuFileText,
         children: [
-          { label: 'Master Report', icon: LuFileText,
-            href: '/admin/reports/master-report' },
+          {
+            label: 'Master Report', icon: LuFileText,
+            href: '/admin/reports/master-report'
+          },
         ],
       },
     ],
@@ -785,20 +857,61 @@ export const NAV = [
     label: 'Tools',
     icon: LuWrench,
     children: [
-      { label: 'Barcode Split', icon: LuSplit,
-        href: '/admin/tools/barcode-split' },
-      { label: 'Barcode Merge', icon: LuLayers3,
-        href: '/admin/tools/barcode-merge' },
-      { label: 'Create New Barcode', icon: LuBarcode,
-        href: '/admin/inventory/barcode-generation' },
+      {
+        label: 'Barcode Split', icon: LuSplit,
+        href: '/admin/tools/barcode-split'
+      },
+      {
+        label: 'Barcode Merge', icon: LuLayers3,
+        href: '/admin/tools/barcode-merge'
+      },
+      {
+        label: 'Create New Barcode', icon: LuBarcode,
+        href: '/admin/inventory/barcode-generation'
+      },
 
-      { label: 'UOM Conversion', icon: LuRuler,
-        href: '/admin/tools/uom-conversion' },
-      { label: 'Imports', icon: LuFileCog,
-        href: '/admin/report/data-import' },
+      {
+        label: 'UOM Conversion', icon: LuRuler,
+        href: '/admin/tools/uom-conversion'
+      },
+      {
+        label: 'Imports', icon: LuFileCog,
+        href: '/admin/report/data-import'
+      },
     ],
   },
 
+
+
+  // {
+  //   label: 'Staff Management',
+  //   icon: LuUsers,
+  //   children: [
+  //     {
+  //       label: 'Roles & Permissions',
+  //       icon: LuShieldCheck,
+  //       href: '/admin/staff-management/roles-permissions',
+  //     },
+  //     /* Staffs still has no screen - kept commented rather than shipped as a
+  //        dead link, the same call the E-commerce block's Orders and Coupons
+  //        entries got. */
+  //     // {
+  //     //   label: 'Staffs',
+  //     //   icon: LuUsers,
+  //     //   href: '/admin/staff-management/staff',
+  //     // },
+  //     {
+  //       label: 'Sales Persons',
+  //       icon: LuUserRound,
+  //       href: '/admin/staff-management/staff/salesperson',
+  //     },
+  //     {
+  //       label: 'Barcode Scan User',
+  //       icon: LuScanBarcode,
+  //       href: '/admin/staff-management/barcode-scan-user',
+  //     },
+  //   ],
+  // },
 
 
   {
@@ -828,57 +941,63 @@ export const NAV = [
         icon: LuScanBarcode,
         href: '/admin/staff-management/barcode-scan-user',
       },
+      /* E-com Register (19-12-2026) - logins for the mobile app's E-com Login */
       {
-        label: 'Ecom Register',
-        icon: LuUserRound,
+        label: 'E-com Register',
+        icon: LuScanBarcode,
         href: '/admin/staff-management/ecom-register',
       },
+      // {
+      //   label: 'Ecom Register',
+      //   icon: LuUserRound,
+      //   href: '/admin/staff-management/ecom-register',
+      // },
     ],
   },
-  
- 
+
+
   // {
   //   label: 'Stock Transfers',
   //   icon: LuShuffle,
   //   children: [],
   // },
- 
+
   // {
   //   label: 'Inter Company Sell',
   //   icon: LuHouse,
   //   children: [],
   // },
- 
+
   // {
   //   label: 'Communication',
   //   icon: LuMail,
   //   children: [],
   // },
- 
+
   // {
   //   label: 'Tools',
   //   icon: LuWrench,
   //   children: [],
   // },
- 
+
   // {
   //   label: 'Cash Register',
   //   icon: LuCircleDollarSign,
   //   children: [],
   // },
- 
+
   // {
   //   label: 'Voucher',
   //   icon: LuFileCheck,
   //   children: [],
   // },
- 
+
   // {
   //   label: 'Ledger Transaction',
   //   icon: LuBookMarked,
   //   children: [],
   // },
- 
+
   /* ==========================================================================
      ACCOUNTS (31-10-2026).
 
@@ -892,27 +1011,45 @@ export const NAV = [
     label: 'Accounts',
     icon: LuWalletCards,
     children: [
-      { label: 'Chart of Accounts', icon: LuBookOpen,
-        href: '/admin/accounting/chart-of-accounts' },
-      { label: 'Journal Entries', icon: LuFileCheck,
-        href: '/admin/accounting/journal' },
-      { label: 'Accounting Settings', icon: LuSettings,
-        href: '/admin/accounting/settings' },
-      { label: 'Ledger', icon: LuBookMarked,
-        href: '/admin/accounting/reports/ledger' },
-      { label: 'Trial Balance', icon: LuChartNoAxesColumn,
-        href: '/admin/accounting/reports/trial-balance' },
-      { label: 'Profit & Loss', icon: LuChartNoAxesColumn,
-        href: '/admin/accounting/reports/profit-loss' },
-      { label: 'Balance Sheet', icon: LuLayers3,
-        href: '/admin/accounting/reports/balance-sheet' },
-      { label: 'GST Ledger', icon: LuPercent,
-        href: '/admin/accounting/reports/gst-ledger' },
-      { label: 'Bank & Cash', icon: LuWalletCards,
-        href: '/admin/accounting/reports/bank-cash' },
+      {
+        label: 'Chart of Accounts', icon: LuBookOpen,
+        href: '/admin/accounting/chart-of-accounts'
+      },
+      {
+        label: 'Journal Entries', icon: LuFileCheck,
+        href: '/admin/accounting/journal'
+      },
+      {
+        label: 'Accounting Settings', icon: LuSettings,
+        href: '/admin/accounting/settings'
+      },
+      {
+        label: 'Ledger', icon: LuBookMarked,
+        href: '/admin/accounting/reports/ledger'
+      },
+      {
+        label: 'Trial Balance', icon: LuChartNoAxesColumn,
+        href: '/admin/accounting/reports/trial-balance'
+      },
+      {
+        label: 'Profit & Loss', icon: LuChartNoAxesColumn,
+        href: '/admin/accounting/reports/profit-loss'
+      },
+      {
+        label: 'Balance Sheet', icon: LuLayers3,
+        href: '/admin/accounting/reports/balance-sheet'
+      },
+      {
+        label: 'GST Ledger', icon: LuPercent,
+        href: '/admin/accounting/reports/gst-ledger'
+      },
+      {
+        label: 'Bank & Cash', icon: LuWalletCards,
+        href: '/admin/accounting/reports/bank-cash'
+      },
     ],
   },
- 
+
   {
     label: 'Cash Register',
     icon: LuCircleDollarSign,
@@ -956,13 +1093,17 @@ export const NAV = [
       { label: 'By Colour', icon: LuTag, href: '/admin/ecommerce/by-colour' },
       /* The same transfer engine as Stock Transfers, raised from the
          e-commerce side - not a separate inventory path. */
-      { label: 'Direct Stock Transfer', icon: LuShuffle,
-        href: '/admin/ecommerce/direct-stock-transfer' },
+      {
+        label: 'Direct Stock Transfer', icon: LuShuffle,
+        href: '/admin/ecommerce/direct-stock-transfer'
+      },
       /* Visitor behaviour, traffic sources and online order performance. Reads
          the storefront collections that share this database; it never writes
          to an order, cart or customer record. */
-      { label: 'Website Analytics', icon: LuChartNoAxesColumn,
-        href: '/admin/ecommerce/website-analytics' },
+      {
+        label: 'Website Analytics', icon: LuChartNoAxesColumn,
+        href: '/admin/ecommerce/website-analytics'
+      },
       /* Orders and Coupons are on the deployed sidebar but have no screen
          here yet. Left out rather than shipped as dead links - the same call
          Staff Management's three entries got. */
@@ -986,5 +1127,5 @@ export const NAV = [
     icon: LuLogOut,
     href: '/logout',
   },
- 
+
 ];
