@@ -495,7 +495,9 @@ import StockTransferLocation from '@/models/StockTransferLocation';
 import StockTransferPacket from '@/models/StockTransferPacket';
 import BarcodeSetting from '@/models/BarcodeSetting';
 import PosStockAlert from '@/models/PosStockAlert';
+import StockAdjustment from '@/models/StockAdjustment';
 import { unreadPosAlertFilter } from '@/lib/posStockAlerts';
+import { CORRECTION_STATUS, isApproverRole } from '@/lib/stockCorrection';
 
 /* ==========================================================================
    /api/notifications - what needs attention in the current scope.
@@ -711,20 +713,71 @@ export async function GET(req) {
     }
   } catch { /* the bell still works without the alert list */ }
 
+  /* Pending Stock Correction approvals (> 0.24 MTR addition or reduction).
+     Visible to authorized Admin / Super Admin users within the active scope. */
+  let stockCorrections = [];
+  let stockCorrectionsCount = 0;
+  if (isApproverRole(session.role)) {
+    try {
+      const scFilter = {
+        status: CORRECTION_STATUS.PENDING_APPROVAL,
+        ...(ctx.businessFilter ? { businessId: ctx.businessFilter } : ctx.business ? { businessId: ctx.business } : {}),
+        ...(ctx.locationFilter ? { locationId: ctx.locationFilter } : ctx.location ? { locationId: ctx.location } : {}),
+      };
+      const [scRows, scCount] = await Promise.all([
+        StockAdjustment.find(scFilter)
+          .sort({ createdAt: -1 })
+          .limit(20)
+          .select('adjustmentNo type adjustmentReason salesPersonName createdBy createdByUserId createdAt totalAddedMtr totalReducedMtr items businessId locationId status')
+          .lean(),
+        StockAdjustment.countDocuments(scFilter),
+      ]);
+      stockCorrections = scRows.map((c) => {
+        const first = Array.isArray(c.items) && c.items[0] ? c.items[0] : {};
+        return {
+          _id: String(c._id),
+          adjustmentNo: c.adjustmentNo || '',
+          type: c.type || '',
+          adjustmentReason: c.adjustmentReason || '',
+          salesPersonName: c.salesPersonName || '',
+          createdBy: c.createdBy || '',
+          createdByUserId: c.createdByUserId || '',
+          createdAt: c.createdAt,
+          totalAddedMtr: Number(c.totalAddedMtr || 0),
+          totalReducedMtr: Number(c.totalReducedMtr || 0),
+          barcodeNo: first.barcodeNo || '',
+          itemCode: first.itemCode || '',
+          printDescription: first.printDescription || first.itemName || '',
+          imageUrl: first.imageUrl || '',
+          uom: first.uom || '',
+          originalStock: first.originalStock ?? null,
+          physicalStock: first.physicalStock ?? first.correctedStock ?? null,
+          correctionDifference: first.correctionDifference ?? 0,
+          itemCount: Array.isArray(c.items) ? c.items.length : 0,
+          status: c.status,
+          href: '/admin/inventory/stock-adjustment?status=Pending+Approval',
+        };
+      });
+      stockCorrectionsCount = scCount;
+    } catch { /* leave empty rather than failing the bell */ }
+  }
+
   const order = { inbox: 0, warning: 1, pending: 2 };
   items.sort((x, y) => order[x.kind] - order[y.kind] || y.count - x.count);
 
   return json({
-    total: items.reduce((a, i) => a + i.count, 0) + alertsUnread,
+    total: items.reduce((a, i) => a + i.count, 0) + alertsUnread + stockCorrectionsCount,
     /* What the badge shows: how many documents are actually waiting on you,
        plus any setup warning. Deliberately excludes 'pending' - uninvoiced
        GRCs are normal business, and counting them would leave the badge red
        permanently, which is the same as it meaning nothing. */
     actionable: items
       .filter((i) => i.kind !== 'pending')
-      .reduce((a, i) => a + i.count, 0) + alertsUnread,
+      .reduce((a, i) => a + i.count, 0) + alertsUnread + stockCorrectionsCount,
     items,
     alerts,
     alertsUnread,
+    stockCorrections,
+    stockCorrectionsCount,
   });
 }

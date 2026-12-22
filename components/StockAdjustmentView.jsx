@@ -1,79 +1,44 @@
 'use client';
+import { useState } from 'react';
 import Icon from './Icon';
+import { useScope } from './ScopeContext';
+import { formatSignedQty, isApproverRole, isSameUser } from '@/lib/stockCorrection';
 
-/* View Stock Adjustment - the popup behind the eye on Inventory -> Stock
-   Adjustment.
-
-   The columns are not invented here: they are the ones the ADD form already
-   declares for its Items card (app/admin/inventory/stock-adjustment/form.js -
-   Item Code, Item Name, HSN, GST Slab, UOM, QTY, Final Rate, Before Tax,
-   IGST/CGST/SGST Amount, Net Amount), so an adjustment reads back in the same
-   shape it was entered in.
-
-   Addition and Subtraction render identically. They differ in the badge and
-   in what the movement did to stock - not in what the paperwork says - and
-   two different layouts for one document would only invite the two to drift
-   apart. */
-
-const money = (v) => Number(v || 0).toFixed(2);
+const qty = (v) => {
+  const n = Number(v ?? 0);
+  return Number.isFinite(n) ? n.toFixed(2) : '0.00';
+};
 const text = (v) => {
   const s = String(v ?? '').trim();
   return s === '' ? '-' : s;
 };
-const day = (v) => {
+const dateTime = (v) => {
   if (!v) return '-';
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return String(v);
-  const p = (n) => String(n).padStart(2, '0');
-  return p(d.getDate()) + '-' + p(d.getMonth() + 1) + '-' + d.getFullYear();
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
 };
 
-/* ADDITION or SUBTRACTION, whatever the record happens to spell it.
+const statusPill = (status) => {
+  switch (status) {
+    case 'Pending Approval': return 'pill-yellow';
+    case 'Rejected': return 'pill-red';
+    case 'Cancelled': return 'pill-grey';
+    case 'Draft': return 'pill-blue';
+    default: return 'pill-green';
+  }
+};
 
-   Four spellings are on file: 'Addition' and 'Subtraction' from the POS till,
-   and 'ISSUE' from the older rows it wrote before those two words settled.
-   Matched loosely so an old adjustment is not left with a blank badge. */
-const direction = (type) => {
+const typePill = (type) => {
   const v = String(type || '').toLowerCase();
+  if (v === 'mixed') return { label: 'Mixed', tone: 'pill-blue' };
   if (v.includes('add')) return { label: 'Addition', tone: 'pill-green' };
-  if (v.includes('sub') || v.includes('issue')) return { label: 'Subtraction', tone: 'pill-red' };
+  if (v.includes('sub') || v.includes('issue')) return { label: 'Reduction', tone: 'pill-red' };
   return { label: text(type), tone: 'pill-grey' };
 };
 
-/* ONE LINE'S MONEY.
-
-   RSP IS GST-INCLUSIVE IN THIS APP. The till backs the tax out of the ticket
-   price rather than adding it on top - the POS footer shows a 600 line at 5%
-   as "Taxable 571.43, Tax 28.57 (inclusive)" - and a POS-raised adjustment
-   stores exactly that ticket price in `netAmount`, `rate` and `rsp` alike.
-   So the net is taken as given and the taxable value is derived from it;
-   computing qty x rate and adding GST on top would report 630.00 against a
-   line the till itself calls 600.00.
-
-   A line that carries the form's own 'Net Amount' / 'Before Tax' keys - what
-   the manual Items card writes - is believed instead of recomputed, because
-   there the rate is held tax-exclusive and only the form knows that.
-
-   The split is CGST + SGST, never IGST. A stock adjustment is an internal
-   correction inside one location, so there is no second state for an
-   inter-state supply to cross. The same choice is hard-coded in the add form
-   and in the Goods Received Return preview. */
-const lineAmounts = (item) => {
-  const qty = Number(item.qty ?? item.QTY ?? 0) || 0;
-  const rate = Number(item.rate ?? item.finalNet ?? item.purRate ?? item.rsp ?? item['Final Rate'] ?? 0) || 0;
-  const gst = Number(item.gst ?? item['GST Slab'] ?? 0) || 0;
-
-  const stated = Number(item.netAmount ?? item['Net Amount'] ?? 0) || 0;
-  const net = stated || qty * rate;
-
-  const statedBefore = Number(item['Before Tax'] ?? 0) || 0;
-  const beforeTax = statedBefore || net / (1 + gst / 100);
-
-  const tax = net - beforeTax;
-  return { qty, rate, gst, beforeTax, igst: 0, cgst: tax / 2, sgst: tax / 2, net };
-};
-
-/* One labelled value in the header block. */
 function Cell({ label, children }) {
   return (
     <div className="px-4 py-2.5">
@@ -83,142 +48,259 @@ function Cell({ label, children }) {
   );
 }
 
-function Chip({ children }) {
-  return (
-    <span className="rounded bg-[#eef2f7] px-2 py-0.5 text-[11.5px] font-semibold text-inkmuted">
-      {children}
-    </span>
-  );
-}
+export default function StockAdjustmentView({ row, labels = {}, onClose, onUpdated }) {
+  const { user } = useScope();
+  const [previewImg, setPreviewImg] = useState('');
+  const [mode, setMode] = useState(''); // '' | 'accept' | 'reject'
+  const [remarks, setRemarks] = useState('');
+  const [rejectReason, setRejectReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
 
-export default function StockAdjustmentView({ row, labels = {}, onClose }) {
-  const items = Array.isArray(row.items) ? row.items : [];
-  const kind = direction(row.type);
+  const items = Array.isArray(row?.items) ? row.items : [];
+  const status = row?.status || 'Completed';
+  const kind = typePill(row?.type);
+  const audit = Array.isArray(row?.auditLog) ? row.auditLog : [];
 
-  const lines = items.map((item) => ({ item, amounts: lineAmounts(item) }));
-  const totals = lines.reduce((sum, { amounts }) => ({
-    qty: sum.qty + amounts.qty,
-    beforeTax: sum.beforeTax + amounts.beforeTax,
-    igst: sum.igst + amounts.igst,
-    cgst: sum.cgst + amounts.cgst,
-    sgst: sum.sgst + amounts.sgst,
-    net: sum.net + amounts.net,
-  }), { qty: 0, beforeTax: 0, igst: 0, cgst: 0, sgst: 0, net: 0 });
+  const mayAct = status === 'Pending Approval'
+    && isApproverRole(user?.role)
+    && !isSameUser(row?.createdByUserId, user?.id);
+
+  async function submitAccept() {
+    if (busy) return;
+    setBusy(true);
+    setErr('');
+    try {
+      const res = await fetch(`/api/stock-adjustment/${encodeURIComponent(row._id)}/accept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ remarks }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not accept stock correction.');
+      setMode('');
+      onUpdated?.(data);
+      onClose?.();
+    } catch (e) {
+      setErr(e.message || 'Accept failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitReject() {
+    if (busy) return;
+    if (!rejectReason.trim()) {
+      setErr('Rejection reason is required.');
+      return;
+    }
+    setBusy(true);
+    setErr('');
+    try {
+      const res = await fetch(`/api/stock-adjustment/${encodeURIComponent(row._id)}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: rejectReason.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not reject stock correction.');
+      setMode('');
+      onUpdated?.(data);
+      onClose?.();
+    } catch (e) {
+      setErr(e.message || 'Reject failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="rounded-lg bg-white shadow-xl">
-      <div className="flex items-center border-b border-line px-5 py-3">
-        <span className="card-title">View Stock Adjustment</span>
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+        <span className="card-title">View Stock Correction</span>
+        <span className={'pill ' + statusPill(status)}>{status}</span>
         <span className="flex-1" />
-        <button
-          type="button"
-          className="act-btn bg-danger"
-          title="Close"
-          onClick={onClose}
-        >
+        {mayAct && !mode && (
+          <>
+            <button
+              type="button"
+              className="btn btn-sm bg-green-600 text-white hover:bg-green-700"
+              onClick={() => { setErr(''); setMode('accept'); }}
+            >
+              <Icon name="check" size={13} /> Accept
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm bg-red-600 text-white hover:bg-red-700"
+              onClick={() => { setErr(''); setMode('reject'); }}
+            >
+              <Icon name="x" size={13} /> Reject
+            </button>
+          </>
+        )}
+        <button type="button" className="act-btn bg-danger" title="Close" onClick={onClose}>
           <Icon name="x" size={12} />
         </button>
       </div>
 
-      <div className="p-5">
-        {/* THE DOCUMENT ITSELF - six facts, in the order the add form asks
-            for them. */}
-        <div className="grid grid-cols-1 divide-y divide-line rounded border border-line bg-[#f7f9fc] sm:grid-cols-3 sm:divide-y-0">
-          <Cell label="Adjustment Code">
+      <div className="space-y-4 p-5">
+        {err && <div role="alert" className="flash flash-err">{err}</div>}
+
+        <div className="grid grid-cols-1 divide-y divide-line rounded border border-line bg-[#f7f9fc] sm:grid-cols-4 sm:divide-y-0">
+          <Cell label="Correction Number">
             <span className="font-semibold text-brand-link">{text(row.adjustmentNo)}</span>
           </Cell>
-          <Cell label="Adjustment Type">
+          <Cell label="Correction Type">
             <span className={'pill ' + kind.tone}>{kind.label}</span>
           </Cell>
-          <Cell label="Adjustment Date">
-            {/* adjustmentDate is what the operator entered; createdAt is when
-                the record was written. The manual form fills the first and
-                the till does not, so it falls back rather than showing a
-                dash against every POS-raised adjustment. */}
-            {day(row.adjustmentDate || row.createdAt)}
-          </Cell>
-          <Cell label="Adjustment Reason">{text(row.adjustmentReason)}</Cell>
-          <Cell label="Financial Year">{text(row.finYear)}</Cell>
+          <Cell label="Correction Date">{dateTime(row.adjustmentDate || row.createdAt)}</Cell>
+          <Cell label="Approval Status">{text(row.approvalStatus || 'Not Required')}</Cell>
+          <Cell label="Correction Reason">{text(row.adjustmentReason)}</Cell>
+          <Cell label="Salesperson">{text(row.salesPersonName)}</Cell>
           <Cell label="Created By">{text(row.createdBy)}</Cell>
+          <Cell label="Location">{text(labels?.locationId?.[String(row.locationId)] || row.locationName || '')}</Cell>
+          {row.acceptedBy && <Cell label="Accepted By">{row.acceptedBy} ({dateTime(row.acceptedAt)})</Cell>}
+          {row.rejectedBy && <Cell label="Rejected By">{row.rejectedBy} ({dateTime(row.rejectedAt)})</Cell>}
+          {row.rejectionReason && (
+            <div className="sm:col-span-2 px-4 py-2.5">
+              <div className="text-[11px] uppercase tracking-wide text-danger">Rejection Reason</div>
+              <div className="mt-0.5 text-[13.5px] text-danger">{row.rejectionReason}</div>
+            </div>
+          )}
         </div>
 
         {row.remarks ? (
-          <div className="mt-3 rounded border border-line px-4 py-2.5">
+          <div className="rounded border border-line px-4 py-2.5">
             <div className="text-[11px] uppercase tracking-wide text-inkmuted">Remarks</div>
             <div className="mt-0.5 text-[13.5px] text-ink">{text(row.remarks)}</div>
           </div>
         ) : null}
 
-        <div className="mt-4 mb-2 flex flex-wrap items-center gap-2 border-b border-line pb-2">
-          <span className="card-title">Adjusted Items List</span>
-          <span className="flex-1" />
-          <Chip>{lines.length} {lines.length === 1 ? 'Item' : 'Items'}</Chip>
-          <Chip>Total Qty: {Number(totals.qty.toFixed(3))}</Chip>
-          <Chip>{'₹'} Total Net: {money(totals.net)}</Chip>
-        </div>
+        {mode === 'accept' && (
+          <div className="rounded border border-green-300 bg-green-50 p-4 space-y-2.5">
+            <div className="text-sm font-semibold text-green-900">Confirm Accept Stock Correction ({row.adjustmentNo})</div>
+            <p className="text-xs text-green-800">
+              Latest available stock will be verified against original stock before updating inventory and recording Stock Movement entries.
+            </p>
+            <input
+              type="text"
+              className="inp w-full"
+              placeholder="Optional acceptance remarks..."
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setMode('')}>Cancel</button>
+              <button type="button" className="btn bg-green-600 text-white hover:bg-green-700" disabled={busy} onClick={submitAccept}>
+                {busy ? 'Accepting...' : 'Confirm Accept'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {mode === 'reject' && (
+          <div className="rounded border border-red-300 bg-red-50 p-4 space-y-2.5">
+            <div className="text-sm font-semibold text-red-900">Confirm Reject Stock Correction ({row.adjustmentNo})</div>
+            <p className="text-xs text-red-800">Inventory will remain unchanged. A rejection reason is mandatory.</p>
+            <textarea
+              className="inp w-full"
+              rows={2}
+              placeholder="Enter mandatory rejection reason..."
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setMode('')}>Cancel</button>
+              <button type="button" className="btn bg-red-600 text-white hover:bg-red-700" disabled={busy} onClick={submitReject}>
+                {busy ? 'Rejecting...' : 'Confirm Reject'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="overflow-x-auto">
-          <table className="dt min-w-[1100px]">
+          <table className="dt min-w-[1000px]">
             <thead>
               <tr>
                 <th>#</th>
+                <th>Image</th>
+                <th>Barcode</th>
                 <th>Item Code</th>
-                <th>Item Name</th>
-                <th>HSN</th>
-                <th>GST Slab</th>
+                <th>Print Description</th>
                 <th>UOM</th>
-                <th className="text-right">QTY</th>
-                <th className="text-right">Final Rate</th>
-                <th className="text-right">Before Tax</th>
-                <th className="text-right">IGST</th>
-                <th className="text-right">CGST</th>
-                <th className="text-right">SGST</th>
-                <th className="text-right">Net Amount</th>
+                <th className="text-right">Original Stock</th>
+                <th className="text-right">Physical / Corrected</th>
+                <th className="text-right">Added Qty</th>
+                <th className="text-right">Reduced Qty</th>
+                <th className="text-right">Difference</th>
               </tr>
             </thead>
             <tbody>
-              {!lines.length && (
-                <tr><td colSpan={13} className="dt-empty">No items on this adjustment.</td></tr>
+              {!items.length && (
+                <tr><td colSpan={11} className="dt-empty">No items on this stock correction.</td></tr>
               )}
-
-              {lines.map(({ item, amounts }, index) => (
-                <tr key={item.barcodeNo || item.itemId || index}>
-                  <td>{index + 1}</td>
-                  <td className="font-semibold text-brand-link">
-                    {text(item.itemCode || item.code || item['Item Code'])}
-                  </td>
-                  {/* itemName on a POS line repeats the code, so the typed
-                      description is preferred where there is one. */}
-                  <td>{text(item.description || item.itemName || item.name || item['Item Name'])}</td>
-                  <td>{text(item.hsn || item.HSN)}</td>
-                  <td>{amounts.gst ? 'GST ' + amounts.gst + ' %' : '-'}</td>
-                  <td>{text(item.uom || item.UOM)}</td>
-                  <td className="text-right">{Number(amounts.qty.toFixed(3))}</td>
-                  <td className="text-right">{money(amounts.rate)}</td>
-                  <td className="text-right">{money(amounts.beforeTax)}</td>
-                  <td className="text-right">{money(amounts.igst)}</td>
-                  <td className="text-right">{money(amounts.cgst)}</td>
-                  <td className="text-right">{money(amounts.sgst)}</td>
-                  <td className="text-right font-semibold text-okgreen">{money(amounts.net)}</td>
-                </tr>
-              ))}
-
-              {lines.length > 0 && (
-                <tr className="font-semibold">
-                  <td colSpan={6}>Total</td>
-                  <td className="text-right">{Number(totals.qty.toFixed(3))}</td>
-                  <td className="text-right">-</td>
-                  <td className="text-right">{money(totals.beforeTax)}</td>
-                  <td className="text-right">{money(totals.igst)}</td>
-                  <td className="text-right">{money(totals.cgst)}</td>
-                  <td className="text-right">{money(totals.sgst)}</td>
-                  <td className="text-right text-okgreen">{money(totals.net)}</td>
-                </tr>
-              )}
+              {items.map((item, idx) => {
+                const orig = item.originalStock ?? item.currentStock ?? null;
+                const phys = item.physicalStock ?? item.correctedStock ?? null;
+                const added = Number(item.addedQuantity ?? 0);
+                const reduced = Number(item.reducedQuantity ?? 0);
+                const diff = item.correctionDifference ?? (String(row.type || '').toLowerCase().startsWith('sub') ? -Number(item.qty || 0) : Number(item.qty || 0));
+                const bc = text(item.barcodeNo || item.barcode || item['Barcode No']);
+                const img = item.imageUrl || item.image || '';
+                return (
+                  <tr key={bc + '-' + idx}>
+                    <td>{idx + 1}</td>
+                    <td>
+                      {img ? (
+                        <button type="button" onClick={() => setPreviewImg(img)} className="block h-10 w-10 overflow-hidden rounded border border-line">
+                          <img src={img} alt={bc} className="h-full w-full object-cover" />
+                        </button>
+                      ) : (
+                        <span className="flex h-10 w-10 items-center justify-center rounded border border-line bg-[#f4f6fa] text-[10px] text-inkmuted">N/A</span>
+                      )}
+                    </td>
+                    <td className="font-semibold text-brand-link">{bc}</td>
+                    <td>{text(item.itemCode || item.code || item['Item Code'])}</td>
+                    <td>{text(item.printDescription || item.description || item.itemName || item['Item Name'])}</td>
+                    <td>{text(item.uom || item.UOM)}</td>
+                    <td className="text-right">{orig !== null ? qty(orig) : '-'}</td>
+                    <td className="text-right font-semibold">{phys !== null ? qty(phys) : qty(item.qty)}</td>
+                    <td className="text-right font-semibold text-okgreen">{added > 0 ? `+${qty(added)}` : '0.00'}</td>
+                    <td className="text-right font-semibold text-danger">{reduced > 0 ? `−${qty(reduced)}` : '0.00'}</td>
+                    <td className={'text-right font-semibold ' + (Number(diff) > 0 ? 'text-okgreen' : Number(diff) < 0 ? 'text-danger' : '')}>
+                      {formatSignedQty(diff)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
+
+        {audit.length > 0 && (
+          <div className="rounded border border-line p-3">
+            <div className="mb-2 text-xs font-bold uppercase tracking-wide text-inkmuted">Audit History</div>
+            <div className="space-y-1.5 text-xs">
+              {audit.map((a, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-2 border-b border-line pb-1 last:border-0">
+                  <span className="font-semibold">{a.action}</span>
+                  <span className="text-inkmuted">by {a.by || '-'} · {dateTime(a.at)}</span>
+                  {a.previousStatus && a.updatedStatus && (
+                    <span className="rounded bg-[#eef2f7] px-1.5 py-0.5">{a.previousStatus} → {a.updatedStatus}</span>
+                  )}
+                  {a.note && <span className="text-inkmuted">— {a.note}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
+
+      {previewImg && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4" onMouseDown={() => setPreviewImg('')}>
+          <img src={previewImg} alt="Product preview" className="max-h-[85vh] max-w-[90vw] rounded bg-white p-1 shadow-2xl" />
+        </div>
+      )}
     </div>
   );
 }

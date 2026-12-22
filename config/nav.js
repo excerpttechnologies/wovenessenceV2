@@ -317,7 +317,7 @@ export const NAV = [
         href: '/admin/inventory/barcodeitem',
       },
       {
-        label: 'Stock Adjustment',
+        label: 'Stock Correction',
         icon: LuClipboardList,
         href: '/admin/inventory/stock-adjustment',
       },
