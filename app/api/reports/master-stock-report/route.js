@@ -1521,7 +1521,26 @@ export async function GET(req) {
     const supplierKeys = [...new Set(
       patternSuppliers.flatMap((vendor) => [String(vendor._id), s(vendor.contactId)]).filter(Boolean)
     )];
-    ands.push({ supplierId: { $in: supplierKeys } });
+    /* Rows written before barcodeLabel carried supplierId are still reached
+       through their GRC (barcode.grcId -> grc.supplierId), the same way the
+       Ecommerce Product module's Supplier No filter (/api/product-eccom)
+       resolves it. The GRC business scope accepts both the string and the
+       ObjectId spelling, since the two collections store it differently. */
+    const vendorIds = patternSuppliers.map((vendor) => vendor._id).filter(Boolean);
+    const grcQuery = { supplierId: { $in: vendorIds } };
+    if (businessId && isValidObjectId(businessId)) {
+      grcQuery.businessId = { $in: [String(businessId), new Types.ObjectId(businessId)] };
+    }
+    const grcs = vendorIds.length
+      ? await Grc.collection.find(grcQuery, { projection: { _id: 1 } }).toArray()
+      : [];
+    const grcKeys = grcs.flatMap((grc) => [String(grc._id), grc._id]);
+    ands.push({
+      $or: [
+        { supplierId: { $in: supplierKeys } },
+        ...(grcKeys.length ? [{ grcId: { $in: grcKeys } }] : []),
+      ],
+    });
   }
 
   /* CITY narrows to the vendors based there: barcodeLabel carries no city of

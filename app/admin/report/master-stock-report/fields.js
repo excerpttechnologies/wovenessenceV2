@@ -621,17 +621,21 @@ export const REPORT = {
       suggest: '/api/reports/barcode-suggest',
     },
     { k: 'groupName', label: 'Group Name', type: 'ref', ref: 'product/group', all: 'Select Group', showAllOptions: true },
-    /* Picked from the Item master, several at a time. The route resolves
-       each id back to the item's code AND name, because stock rows carry
-       whichever of the two the import that created them wrote - the same
-       reason the Group Name filter matches on both. */
+    /* Picked from the Item master by its CODE, several at a time - the same
+       option list the Ecommerce Product page uses (ref 'item-code', which
+       labels rows with itemCode instead of the product description, searches
+       itemCode + name, and is not capped by the 200-row limit). The report
+       route resolves each picked id back to the item's code AND name, because
+       stock rows carry whichever of the two the import that created them wrote
+       - the same reason the Group Name filter matches on both. */
     {
       k: 'itemId',
       label: 'Item Code',
       type: 'ref',
-      ref: 'item',
+      ref: 'item-code',
       multi: true,
       all: 'Type to search',
+      showAllOptions: true,
     },
     { k: 'hsn', label: 'HSN', type: 'text', placeholder: 'HSN code' },
     /* GST % is typed, not picked from the Tax master. That master
