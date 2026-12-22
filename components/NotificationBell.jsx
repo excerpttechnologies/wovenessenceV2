@@ -401,70 +401,7 @@
 //               </div>
 //             )}
 
-//             {stockCorrections.length > 0 && (
-              <div>
-                <div className="flex items-center gap-2 bg-[#fffbeb] px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wide text-[#92400e]">
-                  <span className="flex-1">Stock Correction – Acceptance Required</span>
-                  <span className="font-bold">{stockCorrections.length}</span>
-                </div>
-                {stockCorrections.map((sc) => {
-                  const isRed = Number(sc.totalReducedMtr) > 0 && Number(sc.totalAddedMtr) === 0;
-                  const diffLabel = isRed
-                    ? `−${Number(sc.totalReducedMtr).toFixed(2)} MTR`
-                    : Number(sc.totalAddedMtr) > 0 && Number(sc.totalReducedMtr) === 0
-                      ? `+${Number(sc.totalAddedMtr).toFixed(2)} MTR`
-                      : `+${Number(sc.totalAddedMtr).toFixed(2)} / −${Number(sc.totalReducedMtr).toFixed(2)} MTR`;
-                  return (
-                    <div key={sc._id} className="border-b border-line px-3.5 py-2.5">
-                      <div className="flex items-start gap-2.5">
-                        {sc.imageUrl ? (
-                          <img src={sc.imageUrl} alt={sc.barcodeNo} className="h-9 w-9 shrink-0 rounded border border-line object-cover" />
-                        ) : (
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-line bg-[#f4f6fa] text-[9px] text-inkmuted">N/A</span>
-                        )}
-                        <div className="min-w-0 flex-1 text-[12px] leading-snug text-cell">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-brand-link">{sc.adjustmentNo}</span>
-                            <span className={'font-bold ' + (isRed ? 'text-danger' : 'text-okgreen')}>{diffLabel}</span>
-                          </div>
-                          <div>Barcode: <b>{sc.barcodeNo || '-'}</b>{sc.itemCount > 1 ? ` (+${sc.itemCount - 1})` : ''}</div>
-                          <div className="text-[11px] text-inkmuted">
-                            {sc.salesPersonName ? `SP: ${sc.salesPersonName} · ` : ''}{sc.adjustmentReason || '-'}
-                          </div>
-                          <div className="text-[11px] text-inkmuted">
-                            By {sc.createdBy || '-'} · {fmtWhen(sc.createdAt)}
-                          </div>
-                          <div className="mt-1.5 flex items-center gap-1.5">
-                            <button type="button" onClick={() => go(sc.href)} className="text-[11px] font-semibold text-brand-link hover:underline">
-                              View Details
-                            </button>
-                            <span className="flex-1" />
-                            <button
-                              type="button"
-                              disabled={scBusyId === sc._id}
-                              onClick={() => handleScAction(sc, 'accept')}
-                              className="rounded bg-green-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-green-700 disabled:opacity-50"
-                            >
-                              Accept
-                            </button>
-                            <button
-                              type="button"
-                              disabled={scBusyId === sc._id}
-                              onClick={() => handleScAction(sc, 'reject')}
-                              className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {alerts.length > 0 && (
+//             {alerts.length > 0 && (
 //               <div>
 //                 <div className="flex items-center gap-2 bg-[#fff4f3] px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wide text-danger">
 //                   <span className="flex-1">POS stock − / + by cashier</span>
@@ -508,7 +445,7 @@
 //               </div>
 //             )}
 
-//             {business && groups.length === 0 && alerts.length === 0 && stockCorrections.length === 0 && (
+//             {business && groups.length === 0 && alerts.length === 0 && (
 //               <div className="px-3.5 py-6 text-center text-[13px] text-inkmuted">
 //                 {loading ? <span className="spin" /> : 'Nothing waiting. You are all caught up.'}
 //               </div>
