@@ -1689,10 +1689,8 @@ export const POST = handler(async (req) => {
     }
   }
 
-  /* Cashiers cannot discount: the till hides the discount fields for the
-     role, and a hand-edited request must not slip one past them either.
-     Checked on the normalised lines so qty/rate spelling tricks cannot
-     smuggle a discount through a differently-named field. */
+  /* The till shows discount fields as read-only for cashiers. Enforce the
+     same restriction on the normalized sales lines when saving. */
   if (String(session.role || '').trim() === ROLES.CASHIER
       && (doc.items || []).some((l) => !l.isReturn && (Number(l.discountPct || 0) !== 0 || Number(l.discountAmt || 0) !== 0))) {
     return json({ error: 'Cashier accounts cannot apply discounts.', code: 'CASHIER_NO_DISCOUNT' }, 403);
