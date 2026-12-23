@@ -138,6 +138,7 @@ import { Customer } from '@/lib/contacts';
 import { isCashierRole } from '@/lib/roles';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { assertCashierDocumentAccess } from '@/lib/posOwnership';
+import { assertCashierHistoryAccess } from '@/lib/posHistory';
 import { screenDenial, SCREENS, ACTIONS } from '@/lib/screenPermission';
 
 /* POST /api/invoice-email  (26-10-2026)
@@ -178,6 +179,7 @@ export async function POST(req) {
   try { form = await req.formData(); } catch { return json({ error: 'Send the PDF as form data.' }, 400); }
   const to = String(form.get('to') || '').trim();
   const invoiceId = String(form.get('invoiceId') || '');
+  const isReturn = form.get('documentType') === 'return';
   const file = form.get('file');
   if (!EMAIL_RX.test(to)) return json({ error: 'Enter a valid email address.' }, 422);
   if (!isValidObjectId(invoiceId)) return json({ error: 'Invoice not found.' }, 404);
@@ -188,24 +190,26 @@ export async function POST(req) {
   if (bytes.subarray(0, 5).toString() !== '%PDF-') return json({ error: 'That is not a PDF.' }, 400);
 
   await dbConnect();
-  const invoice = await mongoose.connection.db.collection('posinvoice').findOne(
+  const invoice = await mongoose.connection.db.collection(isReturn ? 'posreturn' : 'posinvoice').findOne(
     { _id: new Types.ObjectId(invoiceId) },
-    { projection: { invoiceNo: 1, totalAmount: 1, date: 1, customerId: 1, businessId: 1, locationId: 1, createdByUserId: 1 } },
+    { projection: { invoiceNo: 1, totalAmount: 1, refundAmount: 1, date: 1, customerId: 1, businessId: 1, locationId: 1, createdByUserId: 1, processedByUserId: 1 } },
   );
   if (!invoice) return json({ error: 'Invoice not found.' }, 404);
-  if (isCashierRole(session.role)) {
+  if (isReturn || isCashierRole(session.role)) {
     const deniedScope = await assertDocumentLocationAccess(session, invoice);
     if (deniedScope) return deniedScope;
-    const ownerDenied = assertCashierDocumentAccess(session, invoice);
+    const ownerDenied = isReturn
+      ? await assertCashierHistoryAccess(session, invoice, 'processedByUserId')
+      : assertCashierDocumentAccess(session, invoice);
     if (ownerDenied) return ownerDenied;
-    const denied = await screenDenial({ session, screen: SCREENS.POS, action: ACTIONS.READ, businessId: invoice.businessId });
+    const denied = await screenDenial({ session, screen: isReturn ? SCREENS.POS_RETURN : SCREENS.POS, action: ACTIONS.READ, businessId: invoice.businessId });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
   const invoiceNo = invoice.invoiceNo || '';
   const amount = Math.trunc(Number(invoice.totalAmount || 0));
   const date = invoice.date ? new Date(invoice.date).toLocaleDateString('en-GB') : '';
-  const fileName = 'Invoice_' + String(invoiceNo || 'invoice').replace(/[^\w-]+/g, '_') + '.pdf';
+  const fileName = (isReturn ? 'Return_Invoice_' : 'Invoice_') + String(invoiceNo || 'invoice').replace(/[^\w-]+/g, '_') + '.pdf';
 
   const port = Number(SMTP_PORT || 465);
   const transport = nodemailer.createTransport({
@@ -225,13 +229,16 @@ export async function POST(req) {
     const rows = [
       ['Invoice No', invoiceNo],
       ...(date ? [['Date', date]] : []),
-      ['Amount', 'Rs ' + amount],
+      ...(isReturn ? [
+        ['Total Return Amount', 'Rs ' + Number(invoice.totalAmount || 0).toFixed(2)],
+        ['Actual Refunded Amount', 'Rs ' + Number(invoice.refundAmount || 0).toFixed(2)],
+      ] : [['Amount', 'Rs ' + amount]]),
     ];
     await transport.sendMail({
       from: sender,
       replyTo: sender,
       to,
-      subject: 'Invoice ' + invoiceNo + ' from ' + SHOP,
+      subject: (isReturn ? 'Return Invoice ' : 'Invoice ') + invoiceNo + ' from ' + SHOP,
       text: [
         'Dear Customer,',
         '',
@@ -269,7 +276,7 @@ export async function POST(req) {
     }, 502);
   }
 
-  const savedToCustomer = await saveEmailOnCustomer(invoice.customerId, to);
+  const savedToCustomer = !isReturn && await saveEmailOnCustomer(invoice.customerId, to);
   return json({ ok: true, to, invoiceNo, savedToCustomer });
 }
 

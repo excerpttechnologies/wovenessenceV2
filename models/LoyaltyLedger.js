@@ -23,6 +23,8 @@ export const LOYALTY_KIND = {
   REDEEM: 'REDEEM',
   /* points handed back when the sale that earned them is returned */
   REVERSAL: 'REVERSAL',
+  /* redeemed points returned to the customer when the bill they paid for is returned */
+  RESTORE: 'RESTORE',
 };
 
 const LoyaltyLedgerSchema = new mongoose.Schema(
@@ -47,6 +49,12 @@ const LoyaltyLedgerSchema = new mongoose.Schema(
 
     invoiceId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
     invoiceNo: { type: String, default: '' },
+    /* POS Return linkage: which credit note wrote this row, so the same
+       return can never reverse or restore its points twice. */
+    returnId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+    returnNo: { type: String, default: '' },
+    parentInvoiceId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
+    parentInvoiceNo: { type: String, default: '' },
     schemeId: { type: mongoose.Schema.Types.ObjectId, ref: 'loyaltyPoint', default: null, index: true },
     schemeName: { type: String, default: '' },
     note: { type: String, default: '' },

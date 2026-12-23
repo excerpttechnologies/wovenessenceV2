@@ -32,6 +32,9 @@ export async function GET(req) {
 
   let denied = await screenDenial({ session, ...POS_FOOTER, action: PERM.READ, businessId: sp.get('business') });
   if (denied) denied = await screenDenial({ session, screen: SCREENS.POS, label: 'POS', action: PERM.READ, businessId: sp.get('business') });
+  if (denied && isValidObjectId(sp.get('business'))) {
+    denied = await screenDenial({ session, screen: SCREENS.POS_RETURN, label: 'POS returns', action: PERM.READ, businessId: sp.get('business') });
+  }
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const filter = {};

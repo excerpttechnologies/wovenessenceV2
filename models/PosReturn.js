@@ -161,6 +161,15 @@ const PosReturnSchema = new mongoose.Schema(
     originalDate: { type: Date, default: null },
     originalTotalAmount: { type: Number, default: null },
 
+    /* Loyalty snapshot taken once, inside the return transaction, when the
+       return reverses points earned on the original bill and/or restores
+       redeemed points. Stored as values so viewing or printing an old return
+       never recalculates or touches a customer's balance. */
+    loyaltyPointsReturned: { type: Number, default: 0 },
+    loyaltyPointsRestored: { type: Number, default: 0 },
+    loyaltySchemeId: { type: mongoose.Schema.Types.ObjectId, ref: 'loyaltyPoint', default: null },
+    loyaltySchemeName: { type: String, default: '' },
+
     /* line items: one per barcode returned */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
   },

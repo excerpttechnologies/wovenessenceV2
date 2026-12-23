@@ -126,7 +126,8 @@ test('POS invoice reads use both branch scope and authenticated creator ownershi
   for (const file of ['invoice-share', 'invoice-email', 'invoice-whatsapp']) {
     const src = fs.readFileSync(`app/api/${file}/route.js`, 'utf8');
     assert.match(src, /assertDocumentLocationAccess\(session, invoice\)/, file);
-    assert.match(src, /screenDenial\(\{ session, screen: SCREENS\.POS, action: ACTIONS\.READ/, file);
+    const screen = file === 'invoice-email' ? /screen: isReturn \? SCREENS\.POS_RETURN : SCREENS\.POS, action: ACTIONS\.READ/ : /screen: SCREENS\.POS, action: ACTIONS\.READ/;
+    assert.match(src, screen, file);
     assert.match(src, /assertCashierDocumentAccess\(session, invoice\)/, file);
   }
 

@@ -213,5 +213,8 @@ export const POST = handler(async (req) => {
     returnedCount: created.returnedCount,
     returnedQty: created.returnedQty,
     paymentStatus: created.paymentStatus,
+    loyaltyPointsReturned: created.loyaltyPointsReturned || 0,
+    loyaltyPointsRestored: created.loyaltyPointsRestored || 0,
+    loyaltySchemeName: created.loyaltySchemeName || '',
   }, 201);
 });

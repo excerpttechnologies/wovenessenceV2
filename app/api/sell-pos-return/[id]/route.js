@@ -106,6 +106,8 @@ import PosReturn from '@/models/PosReturn';
 import PosInvoice from '@/models/PosInvoice';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
+import PosCounter from '@/models/PosCounter';
+import SalesPerson from '@/models/SalesPerson';
 import User from '@/models/User';
 import { Customer } from '@/lib/contacts';
 import { requireSession } from '@/lib/session';
@@ -177,16 +179,16 @@ export async function GET(req, { params }) {
   // The return's own branch supplies the letterhead, including for returns
   // without a parent invoice or when the cashier cannot read the parent sale.
   const letterhead = 'name businessPrintName addressLine1 addressLine2 city state zipCode gstin mobile';
-  const exchangeFields = 'invoiceNo businessId locationId counterId createdByUserId date createdAt totalAmount paid sellDue billingType paymentStatus payments exchangeReturnId exchangeReturnNo exchangeParentInvoiceNo exchangeCreditAmount exchangeReplacementAmount exchangeSettlementAmount exchangeRefundAmount exchangeRefundPayments';
+  const exchangeFields = 'invoiceNo businessId locationId counterId createdByUserId date createdAt totalAmount paid sellDue billingType paymentStatus payments exchangeReturnId exchangeReturnNo exchangeParentInvoiceNo exchangeCreditAmount exchangeReplacementAmount exchangeSettlementAmount exchangeRefundAmount exchangeRefundPayments loyaltyPointsEarned loyaltySchemeName loyaltyPointsRedeemed loyaltyAmount';
   const [business, location, customer, cashierUser, parent, exchange] = await Promise.all([
     doc.businessId ? Business.findById(doc.businessId).select(letterhead).lean() : null,
     doc.locationId ? CompanyLocation.findById(doc.locationId).select(`${letterhead} landmark`).lean() : null,
     doc.customerId ? Customer.findOne({ _id: doc.customerId, contactKind: 'Customer' })
       .select('contactId businessName firstName middleName lastName billingMobile billingEmail billingAddressLine1 billingAddressLine2 billingCity billingDistrict billingTaluk billingState billingCountry billingZipCode').lean() : null,
     !doc.processedBy && doc.processedByUserId ? User.findById(doc.processedByUserId).select('name').lean() : null,
-    !doc.parentInvoice && doc.parentInvoiceId && doc.businessId && doc.locationId
+    doc.parentInvoiceId && doc.businessId && doc.locationId
       ? PosInvoice.findOne({ _id: doc.parentInvoiceId, businessId: doc.businessId, locationId: doc.locationId })
-        .select('invoiceNo businessId locationId counterId createdByUserId').lean() : null,
+        .select('invoiceNo businessId locationId counterId createdByUserId loyaltySchemeId loyaltySchemeName loyaltyPointsEarned loyaltyPointsRedeemed loyaltyAmount').lean() : null,
     doc.exchangeInvoiceId && doc.businessId && doc.locationId
       ? PosInvoice.findOne({ _id: doc.exchangeInvoiceId, businessId: doc.businessId, locationId: doc.locationId })
         .select(exchangeFields).lean() : null,
@@ -195,6 +197,44 @@ export async function GET(req, { params }) {
     && !(await screenDenial({ session, screen: SCREENS.POS, action: PERM.READ, businessId: parent.businessId }));
   const exchangeVisible = exchange && !(await assertCashierHistoryAccess(session, exchange))
     && !(await screenDenial({ session, screen: SCREENS.POS, action: PERM.READ, businessId: exchange.businessId }));
+
+  /* Display-only lookups: the till counter and the salesperson(s) recorded on
+     the returned lines. Neither is stored on the return itself. */
+  const counterId = (parentVisible && parent?.counterId)
+    || (exchangeVisible && exchange?.counterId)
+    || doc.counterId
+    || null;
+  const counter = counterId && isValidObjectId(counterId)
+    ? await PosCounter.findById(counterId).select('counterName').lean()
+    : null;
+  const counterName = counter?.counterName || '';
+
+  const salesPersonIds = [...new Set((doc.items || [])
+    .map((item) => String(item?.salesPerson || '').trim())
+    .filter((value) => value && isValidObjectId(value)))];
+  const salesPersons = salesPersonIds.length
+    ? await SalesPerson.find({ _id: { $in: salesPersonIds } }).select('_id name').lean()
+    : [];
+  const salesPersonNameById = new Map(salesPersons.map((person) => [String(person._id), String(person.name || '').trim()]));
+  const salesPerson = [...new Set((doc.items || []).map((item) => {
+    const raw = String(item?.salesPerson || '').trim();
+    if (raw) {
+      const found = salesPersonNameById.get(raw);
+      if (found) return found;
+      if (!isValidObjectId(raw)) return raw;
+    }
+    return String(item?.salesPersonName || '').trim();
+  }).filter(Boolean))].join(', ');
+
+  const returnWhenRaw = doc.date || doc.createdAt || null;
+  const returnWhen = returnWhenRaw ? new Date(returnWhenRaw) : null;
+  const validReturnWhen = returnWhen && !Number.isNaN(returnWhen.getTime()) ? returnWhen : null;
+  const returnDate = validReturnWhen
+    ? validReturnWhen.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '';
+  const returnTime = validReturnWhen
+    ? validReturnWhen.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).toUpperCase()
+    : '';
+  const returnStatus = String(doc.status || 'Completed');
 
   const businessName = business?.businessPrintName || business?.name || location?.businessPrintName || '';
   const locationName = location?.name || location?.businessPrintName || '';
@@ -263,6 +303,12 @@ export async function GET(req, { params }) {
       customer.billingCountry, customer.billingZipCode,
     ].filter(Boolean).join(', ') : '',
     processedBy: doc.processedBy || cashierUser?.name || '',
+    counterName,
+    salesPerson,
+    returnStatus,
+    returnDate,
+    returnTime,
+    reason: String(doc.reason || ''),
     parentInvoice: doc.parentInvoice || (parentVisible ? parent.invoiceNo : ''),
     parentInvoiceId: doc.parentInvoiceId ? String(doc.parentInvoiceId) : '',
     exchangeInvoiceNo: exchangeVisible ? exchange.invoiceNo || doc.exchangeInvoiceNo || '' : (doc.exchangeInvoiceId ? '' : doc.exchangeInvoiceNo || ''),
@@ -302,6 +348,21 @@ export async function GET(req, { params }) {
     exchangeRefundAmount,
   } : null;
 
+  /* Loyalty snapshot stored on the return when it was processed. Receipts
+     and views read these stored figures only - nothing is recalculated and
+     no customer balance is touched by viewing. */
+  const loyalty = {
+    pointsReturned: Math.max(0, Math.floor(Number(doc.loyaltyPointsReturned) || 0)),
+    pointsRestored: Math.max(0, Math.floor(Number(doc.loyaltyPointsRestored) || 0)),
+    schemeId: doc.loyaltySchemeId ? String(doc.loyaltySchemeId) : '',
+    schemeName: String(doc.loyaltySchemeName || (parentVisible ? parent?.loyaltySchemeName || '' : '') || ''),
+    originalPointsEarned: parentVisible ? Math.max(0, Math.floor(Number(parent?.loyaltyPointsEarned) || 0)) : 0,
+    originalPointsRedeemed: parentVisible ? Math.max(0, Math.floor(Number(parent?.loyaltyPointsRedeemed) || 0)) : 0,
+    exchangePointsEarned: exchangeVisible ? Math.max(0, Math.floor(Number(exchange?.loyaltyPointsEarned) || 0)) : 0,
+    exchangeSchemeName: exchangeVisible ? String(exchange?.loyaltySchemeName || '') : '',
+  };
+  result.loyalty = loyalty;
+
   return Response.json({
     doc: result,
     print: {
@@ -313,9 +374,17 @@ export async function GET(req, { params }) {
       customerCode: doc.customerCode || customer?.contactId || '',
       customerContact: doc.customerContact || customer?.billingMobile || '',
       customerEmail: customer?.billingEmail || '',
+      customerAddress: details.customerAddress,
       processedBy: doc.processedBy || cashierUser?.name || '',
       parentInvoice: doc.parentInvoice || (parentVisible ? parent.invoiceNo : ''),
       customerName,
+      counterName,
+      salesPerson,
+      returnStatus,
+      returnDate,
+      returnTime,
+      reason: String(doc.reason || ''),
+      loyalty,
     },
   }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
