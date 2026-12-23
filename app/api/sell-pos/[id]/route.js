@@ -582,7 +582,7 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { normaliseSalesChannel } from '@/lib/salesChannel';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { assertCashierDocumentAccess, cashierOwnerId } from '@/lib/posOwnership';
-import { assertCashierHistoryAccess, cashierHasBranchHistory, cashierHistoryOwnershipFilter } from '@/lib/posHistory';
+import { assertCashierHistoryAccess, cashierHasBranchHistory, cashierHistoryOwnershipFilter, cashierHistoryReturnOwnershipFilter } from '@/lib/posHistory';
 import PosReturn from '@/models/PosReturn';
 import StockMovement from '@/models/StockMovement';
 import { withTransaction, returnSoldUnits, loadUnits, sellUnits, BARCODE_STATUS, InventoryError } from '@/lib/inventory';
@@ -636,7 +636,7 @@ export async function GET(req, { params }) {
     doc.counterId ? PosCounter.findById(doc.counterId).lean() : null,
     PosReturn.find({
       parentInvoiceId: doc._id,
-      ...cashierHistoryOwnershipFilter(session, 'processedByUserId'),
+      ...(await cashierHistoryReturnOwnershipFilter(session, cashierHistoryOwnershipFilter(session, 'processedByUserId'))),
       ...(cashierHasBranchHistory(session) ? { businessId: doc.businessId, locationId: doc.locationId } : {}),
     }).sort({ date: -1, createdAt: -1 }).lean(),
   ]);

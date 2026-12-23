@@ -1,10 +1,11 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import ListView from '@/components/ListView';
 import Icon from '@/components/Icon';
 import PosInvoiceView from '@/components/PosInvoiceView';
 import PosPaymentsView from '@/components/PosPaymentsView';
+import PosReturnView from '@/components/PosReturnView';
+import PosReturnPaymentsView from '@/components/PosReturnPaymentsView';
 import { useScope } from '@/components/ScopeContext';
 import { POS_TRANSACTION_CHANGED } from '@/lib/posRefresh';
 
@@ -287,10 +288,10 @@ const CONFIG = {
 };
 
 export default function TransactionSellPosListPage() {
-  const router = useRouter();
   const { can, permsReady } = useScope();
   const mayReadReturns = permsReady && can('/admin/transaction/sell/pos-return', 'read');
-  /* the invoice open in a popup, and which one: 'view' or 'payments' */
+  /* the invoice or return open in a popup, and which one: 'view' or
+     'payments' for sales, 'return-view' or 'return-payments' for returns */
   const [popup, setPopup] = useState(null);   // { id, kind }
   /* bumped after a payment is edited, so Paid / Sell Due and the cards
      refresh without losing the filters */
@@ -348,17 +349,29 @@ export default function TransactionSellPosListPage() {
         }),
       ...(SHOW_ARCHIVE ? [{ label: 'Archive', icon: 'archive', tone: 'act-amber', need: 'delete', onClick: archiveBill, show: (row) => row.transactionType !== 'RETURN' }] : []),
       ...(SHOW_DELETE ? [{ label: 'Delete', icon: 'trash', tone: 'act-red', need: 'delete', onClick: deleteBill, show: (row) => row.transactionType !== 'RETURN' }] : []),
+      /* Returns get three independent read-only actions, in the same order
+         and colours as the sale buttons: View Bill opens the return details
+         popup, View Payments opens the refund / exchange settlement popup and
+         Print Bill opens the existing return print preview. No Edit or Delete
+         is offered for returns. */
       {
-        label: 'View Return', icon: 'eye', show: (row) => mayReadReturns && row.transactionType === 'RETURN',
-        onClick: (row) => router.push(`/admin/transaction/sell/pos-return/print/${row._id}?source=pos&view=1`),
+        label: 'View Bill', title: 'View Bill', icon: 'eye',
+        show: (row) => mayReadReturns && row.transactionType === 'RETURN',
+        onClick: (row) => setPopup({ id: row._id, kind: 'return-view' }),
       },
       {
-        label: 'Print Return Invoice', icon: 'printer', show: (row) => mayReadReturns && row.transactionType === 'RETURN',
+        label: 'View Payments', title: 'View Payments', icon: 'ledger',
+        show: (row) => mayReadReturns && row.transactionType === 'RETURN',
+        onClick: (row) => setPopup({ id: row._id, kind: 'return-payments' }),
+      },
+      {
+        label: 'Print Bill', title: 'Print Bill', icon: 'printer',
+        show: (row) => mayReadReturns && row.transactionType === 'RETURN',
         to: (row) => `/admin/transaction/sell/pos-return/print/${row._id}?source=pos`,
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [mayReadReturns, router]);
+  }), [mayReadReturns]);
 
   const close = () => setPopup(null);
 
@@ -381,6 +394,10 @@ export default function TransactionSellPosListPage() {
                 backLabel="Close"
                 onSaved={() => setReloadKey((k) => k + 1)}
               />
+            ) : popup.kind === 'return-payments' ? (
+              <PosReturnPaymentsView id={popup.id} onBack={close} backLabel="Close" />
+            ) : popup.kind === 'return-view' ? (
+              <PosReturnView id={popup.id} onBack={close} backLabel="Close" />
             ) : (
               <PosInvoiceView id={popup.id} onBack={close} backLabel="Close" />
             )}

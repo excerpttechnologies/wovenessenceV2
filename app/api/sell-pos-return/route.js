@@ -15,7 +15,7 @@ import { parseRequestedReturnItems, executePosReturnInTransaction } from '@/lib/
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { assertCashierDocumentAccess } from '@/lib/posOwnership';
-import { cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
+import { cashierHistoryOwnershipFilter, cashierHistoryReturnOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
@@ -47,8 +47,9 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  const ownerFilter = cashierHistoryOwnershipFilter(session, 'processedByUserId');
   const filter = {
-    ...cashierHistoryOwnershipFilter(session, 'processedByUserId'),
+    ...(await cashierHistoryReturnOwnershipFilter(session, ownerFilter)),
   };
   if (scope.businessFilter) filter.businessId = scope.businessFilter;
   if (scope.locationFilter) filter.locationId = scope.locationFilter;

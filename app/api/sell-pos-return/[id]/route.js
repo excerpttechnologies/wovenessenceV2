@@ -103,8 +103,10 @@ import { isCashierRole } from '@/lib/roles';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosReturn from '@/models/PosReturn';
+import PosInvoice from '@/models/PosInvoice';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
+import User from '@/models/User';
 import { Customer } from '@/lib/contacts';
 import { requireSession } from '@/lib/session';
 import { validate } from '@/lib/validate';
@@ -112,6 +114,8 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { assertCashierDocumentAccess } from '@/lib/posOwnership';
 import { assertCashierHistoryAccess } from '@/lib/posHistory';
+import { isPosCreditMode } from '@/lib/posFinancials';
+import { round2 } from '@/lib/posRounding';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 const FIELDS = [];
@@ -119,6 +123,18 @@ const FIELDS = [];
 /* /api/sell-pos-return/<id> - read one, update, delete. */
 
 const json = (d, s = 200) => Response.json(d, { status: s });
+
+// Only rows that actually carry money describe a refund or payment. The same
+// rule is used by the POS sale Payments view and the period summary.
+const positivePaymentRows = (rows) => (Array.isArray(rows) ? rows : [])
+  .filter((row) => row && typeof row === 'object' && Number(row.amount || 0) > 0)
+  .map((row) => ({
+    method: String(row.method || row.mode || '').trim() || 'Other',
+    amount: round2(row.amount),
+    reference: String(row.reference || row.ref || row.transactionId || '').trim(),
+    note: String(row.note || '').trim(),
+    date: row.date || null,
+  }));
 
 export async function GET(req, { params }) {
   const session = await requireSession();
@@ -144,35 +160,162 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  const result = { ...(isCashierRole(session.role) ? cashierPosDocument(doc) : doc), _id: String(doc._id) };
-  if (new URL(req.url).searchParams.get('print') !== '1') return json({ doc: result });
+  const cashier = isCashierRole(session.role);
+  const result = { ...(cashier ? cashierPosDocument(doc) : doc), _id: String(doc._id) };
+  if (cashier && Array.isArray(result.items)) {
+    // These legacy tax aliases and modes are invoice display data only.
+    result.items = result.items.map((line, index) => {
+      const saved = doc.items[index] || {};
+      for (const key of ['cgstAmount', 'sgstAmount', 'igstAmount', 'gstMode']) {
+        if (typeof saved[key] === 'number' || typeof saved[key] === 'string') line[key] = saved[key];
+      }
+      return line;
+    });
+    if (typeof doc.gstMode === 'string') result.gstMode = doc.gstMode;
+  }
 
   // The return's own branch supplies the letterhead, including for returns
   // without a parent invoice or when the cashier cannot read the parent sale.
-  const letterhead = 'name businessPrintName addressLine1 addressLine2 city state zipCode gstin';
-  const [business, location, customer] = await Promise.all([
+  const letterhead = 'name businessPrintName addressLine1 addressLine2 city state zipCode gstin mobile';
+  const exchangeFields = 'invoiceNo businessId locationId counterId createdByUserId date createdAt totalAmount paid sellDue billingType paymentStatus payments exchangeReturnId exchangeReturnNo exchangeParentInvoiceNo exchangeCreditAmount exchangeReplacementAmount exchangeSettlementAmount exchangeRefundAmount exchangeRefundPayments';
+  const [business, location, customer, cashierUser, parent, exchange] = await Promise.all([
     doc.businessId ? Business.findById(doc.businessId).select(letterhead).lean() : null,
     doc.locationId ? CompanyLocation.findById(doc.locationId).select(`${letterhead} landmark`).lean() : null,
     doc.customerId ? Customer.findOne({ _id: doc.customerId, contactKind: 'Customer' })
-      .select('contactId businessName firstName middleName lastName').lean() : null,
+      .select('contactId businessName firstName middleName lastName billingMobile billingEmail billingAddressLine1 billingAddressLine2 billingCity billingDistrict billingTaluk billingState billingCountry billingZipCode').lean() : null,
+    !doc.processedBy && doc.processedByUserId ? User.findById(doc.processedByUserId).select('name').lean() : null,
+    !doc.parentInvoice && doc.parentInvoiceId && doc.businessId && doc.locationId
+      ? PosInvoice.findOne({ _id: doc.parentInvoiceId, businessId: doc.businessId, locationId: doc.locationId })
+        .select('invoiceNo businessId locationId counterId createdByUserId').lean() : null,
+    doc.exchangeInvoiceId && doc.businessId && doc.locationId
+      ? PosInvoice.findOne({ _id: doc.exchangeInvoiceId, businessId: doc.businessId, locationId: doc.locationId })
+        .select(exchangeFields).lean() : null,
   ]);
+  const parentVisible = parent && !(await assertCashierHistoryAccess(session, parent))
+    && !(await screenDenial({ session, screen: SCREENS.POS, action: PERM.READ, businessId: parent.businessId }));
+  const exchangeVisible = exchange && !(await assertCashierHistoryAccess(session, exchange))
+    && !(await screenDenial({ session, screen: SCREENS.POS, action: PERM.READ, businessId: exchange.businessId }));
+
+  const businessName = business?.businessPrintName || business?.name || location?.businessPrintName || '';
+  const locationName = location?.name || location?.businessPrintName || '';
+  const address = [
+    location?.addressLine1 || business?.addressLine1,
+    location?.addressLine2 || business?.addressLine2,
+    location?.landmark,
+    location?.city || business?.city,
+    location?.state || business?.state,
+    location?.zipCode || business?.zipCode,
+  ].filter(Boolean).join(', ');
+  const customerName = doc.customerName || customer?.businessName
+    || [customer?.firstName, customer?.middleName, customer?.lastName].filter(Boolean).join(' ');
+
+  /* Refund / exchange settlement display. Only stored values are shown: the
+     return's own refund rows (or its saved refund mode + amount for legacy
+     returns that predate split refunds), and the linked exchange invoice's
+     own settlement fields. Nothing is calculated into the database. */
+  const creditMode = isPosCreditMode(doc.refundMode);
+  const totalAmount = round2(doc.totalAmount);
+  const storedRefundRows = positivePaymentRows(doc.refundPayments);
+  const refundRows = storedRefundRows.length
+    ? storedRefundRows
+    : (!creditMode && Number(doc.refundAmount || 0) > 0
+      ? [{ method: String(doc.refundMode || 'Cash').trim() || 'Cash', amount: round2(doc.refundAmount), reference: '', note: '', date: doc.date || null }]
+      : []);
+  const refundedFromReturn = refundRows.length
+    ? round2(refundRows.reduce((total, row) => total + row.amount, 0))
+    : (creditMode ? 0 : round2(doc.refundAmount));
+  const customerCreditAmount = round2(doc.customerCreditAmount ?? (creditMode ? Math.max(0, totalAmount - refundedFromReturn) : 0));
+  const exchangeRefundAmount = exchangeVisible ? round2(exchange.exchangeRefundAmount || 0) : 0;
+  const exchangeRefundRows = exchangeVisible ? positivePaymentRows(exchange.exchangeRefundPayments) : [];
+  const exchangeReturnId = exchangeVisible && exchange.exchangeReturnId ? String(exchange.exchangeReturnId) : '';
+  // A barcode exchange refund is recorded on both the return and the exchange
+  // invoice; an older credit note settled later only carries it on the exchange.
+  const sameRefund = exchangeRefundAmount > 0 && exchangeRefundAmount === refundedFromReturn
+    && exchangeReturnId && exchangeReturnId === String(doc._id);
+  const refundedAmount = round2(refundedFromReturn + (sameRefund ? 0 : exchangeRefundAmount));
+  const exchangeCreditAmount = exchangeVisible ? round2(exchange.exchangeCreditAmount || 0) : 0;
+  const exchangeSettlementAmount = exchangeVisible ? round2(exchange.exchangeSettlementAmount ?? exchange.totalAmount ?? 0) : 0;
+  const exchangePayments = exchangeVisible ? positivePaymentRows(exchange.payments) : [];
+  // What the customer actually paid on the exchange, not what was billed on it.
+  const exchangeCollected = exchangeVisible
+    ? round2(exchangePayments.length
+      ? exchangePayments.reduce((total, row) => total + row.amount, 0)
+      : Math.max(0, Number(exchange.paid ?? 0) || 0))
+    : 0;
+  const exchangeApplied = exchangeVisible ? Math.min(totalAmount, Math.max(0, exchangeCreditAmount)) : 0;
+  const remainingRefund = creditMode ? 0 : round2(Math.max(0, totalAmount - refundedAmount - customerCreditAmount - exchangeApplied));
+  const refundStatus = doc.paymentStatus || (remainingRefund > 0 ? 'Part Refunded' : creditMode ? 'Credit' : 'Refunded');
+  const displayRefundRows = sameRefund ? refundRows : [...refundRows, ...exchangeRefundRows];
+
+  const details = {
+    businessName,
+    locationName,
+    address,
+    gstin: location?.gstin || business?.gstin || '',
+    phone: location?.mobile || business?.mobile || '',
+    customerName,
+    customerContact: doc.customerContact || customer?.billingMobile || '',
+    customerEmail: customer?.billingEmail || '',
+    customerCode: doc.customerCode || customer?.contactId || '',
+    customerAddress: customer ? [
+      customer.billingAddressLine1, customer.billingAddressLine2, customer.billingCity,
+      customer.billingDistrict, customer.billingTaluk, customer.billingState,
+      customer.billingCountry, customer.billingZipCode,
+    ].filter(Boolean).join(', ') : '',
+    processedBy: doc.processedBy || cashierUser?.name || '',
+    parentInvoice: doc.parentInvoice || (parentVisible ? parent.invoiceNo : ''),
+    parentInvoiceId: doc.parentInvoiceId ? String(doc.parentInvoiceId) : '',
+    exchangeInvoiceNo: exchangeVisible ? exchange.invoiceNo || doc.exchangeInvoiceNo || '' : (doc.exchangeInvoiceId ? '' : doc.exchangeInvoiceNo || ''),
+    exchangeInvoiceId: doc.exchangeInvoiceId ? String(doc.exchangeInvoiceId) : '',
+  };
+  if (!result.parentInvoice && details.parentInvoice) result.parentInvoice = details.parentInvoice;
+  result.details = details;
+  result.refundPayments = displayRefundRows;
+  result.exchangeRefundPayments = sameRefund ? [] : exchangeRefundRows;
+  result.refundSummary = {
+    creditMode,
+    totalReturnAmount: totalAmount,
+    refundedAmount,
+    remainingRefund,
+    customerCreditAmount,
+    refundStatus,
+    refundMode: doc.refundMode || '',
+    exchangeAdjustmentAmount: exchangeCreditAmount,
+    exchangeAdditionalCollected: exchangeCollected,
+    exchangeSettlementAmount,
+    exchangeRefundAmount,
+    exchangeRefunded: exchangeRefundAmount > 0 && !sameRefund,
+  };
+  result.exchangeInvoice = exchangeVisible ? {
+    ...(cashier ? cashierPosDocument(exchange) : exchange),
+    _id: String(exchange._id),
+    invoiceNo: exchange.invoiceNo || '',
+    businessName,
+    locationName,
+    customerName,
+    customerContact: doc.customerContact || customer?.billingMobile || '',
+    payments: exchangePayments,
+    exchangeRefundPayments: exchangeRefundRows,
+    exchangeCreditAmount,
+    exchangeReplacementAmount: round2(exchange.exchangeReplacementAmount || 0),
+    exchangeSettlementAmount: round2(exchange.exchangeSettlementAmount || 0),
+    exchangeRefundAmount,
+  } : null;
+
   return Response.json({
     doc: result,
     print: {
-      businessName: business?.businessPrintName || business?.name || location?.businessPrintName || '',
-      locationName: location?.name || location?.businessPrintName || '',
-      address: [
-        location?.addressLine1 || business?.addressLine1,
-        location?.addressLine2 || business?.addressLine2,
-        location?.landmark,
-        location?.city || business?.city,
-        location?.state || business?.state,
-        location?.zipCode || business?.zipCode,
-      ].filter(Boolean).join(', '),
+      businessName,
+      locationName,
+      address,
       gstin: location?.gstin || business?.gstin || '',
+      phone: location?.mobile || business?.mobile || '',
       customerCode: doc.customerCode || customer?.contactId || '',
-      customerName: doc.customerName || customer?.businessName
-        || [customer?.firstName, customer?.middleName, customer?.lastName].filter(Boolean).join(' '),
+      customerContact: doc.customerContact || customer?.billingMobile || '',
+      customerEmail: customer?.billingEmail || '',
+      processedBy: doc.processedBy || cashierUser?.name || '',
+      parentInvoice: doc.parentInvoice || (parentVisible ? parent.invoiceNo : ''),
+      customerName,
     },
   }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

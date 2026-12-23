@@ -296,7 +296,7 @@ const RULES = {
     resources: {
       [RECEIVED_DC_SCREEN]: CASHIER_INWARD_ACTIONS,
       '/admin/transaction/sell/pos': [...WRITE, 'adjustStock'],
-      '/admin/transaction/sell/pos-return': WRITE,
+      '/admin/transaction/sell/pos-return': ['create', 'read', 'download'],
       '/admin/cashregister': READ,
       '/admin/cashregister/open': ['create', 'read', 'update'],
     },
