@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { amountInWords } from '@/lib/amountWords';
+import { returnReasonLabel, savedReturnReason } from '@/lib/purchaseReturnReasons';
 import styles from '@/components/StoreTradeDocument.module.css';
 
 const inr = (v) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(v || 0));
@@ -50,6 +51,8 @@ function PurchaseReturnSheet({ doc, parties }) {
               <th>Sl No</th>
               <th>Barcode</th>
               <th>Item Name</th>
+              <th>Reason for Return</th>
+              <th>Remarks</th>
               <th>HSN</th>
               <th>Qty</th>
               <th>UOM</th>
@@ -67,6 +70,8 @@ function PurchaseReturnSheet({ doc, parties }) {
                 <td>{idx + 1}</td>
                 <td className="font-semibold">{l.barcodeNo || '—'}</td>
                 <td>{l.printDescription || l.itemName || l.itemCode || '—'}</td>
+                <td>{returnReasonLabel(savedReturnReason(l, doc.reason)) || '—'}</td>
+                <td className="whitespace-normal">{l.remarks || '—'}</td>
                 <td>{l.hsn || '—'}</td>
                 <td className={styles.number}>{l.qty}</td>
                 <td>{l.uom || '—'}</td>

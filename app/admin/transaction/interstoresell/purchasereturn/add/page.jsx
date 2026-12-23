@@ -5,15 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Icon from '@/components/Icon';
 import { useScope } from '@/components/ScopeContext';
-
-const RETURN_REASONS = [
-  'Defective item',
-  'Damaged item',
-  'Quality issue',
-  'Wrong item received',
-  'Excess quantity',
-  'Other',
-];
+import PurchaseReturnReasonFields from '@/components/PurchaseReturnReasonFields';
+import { returnReasonError, savedReturnReason } from '@/lib/purchaseReturnReasons';
 
 export default function AddInterStorePurchaseReturnPage() {
   const router = useRouter();
@@ -25,9 +18,9 @@ export default function AddInterStorePurchaseReturnPage() {
   const [selectedReturnDcId, setSelectedReturnDcId] = useState('');
   const [eligibleItems, setEligibleItems] = useState([]);
   const [qtyByBarcode, setQtyByBarcode] = useState({});
+  const [detailsByBarcode, setDetailsByBarcode] = useState({});
 
   const [returnDate, setReturnDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [reason, setReason] = useState(RETURN_REASONS[0]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [flash, setFlash] = useState(null);
@@ -42,6 +35,7 @@ export default function AddInterStorePurchaseReturnPage() {
   }, [business, location, finYear]);
 
   useEffect(() => {
+    setDetailsByBarcode({});
     if (!selectedPiId || !business || !location) {
       setReturnChallans([]);
       setSelectedReturnDcId('');
@@ -49,34 +43,41 @@ export default function AddInterStorePurchaseReturnPage() {
       setQtyByBarcode({});
       return;
     }
+    let cancelled = false;
     setLoading(true);
     setFlash(null);
     fetch(`/api/is-purchase-return?eligibleFor=${encodeURIComponent(selectedPiId)}&business=${encodeURIComponent(business)}&location=${encodeURIComponent(location)}`, { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => {
+        if (cancelled) return;
         setEligibleItems(d.items || []);
         setReturnChallans(d.returnChallans || []);
         setSelectedReturnDcId('');
         setQtyByBarcode({});
       })
-      .catch(() => setFlash({ type: 'err', msg: 'Could not load Purchase Invoice items.' }))
-      .finally(() => setLoading(false));
+      .catch(() => { if (!cancelled) setFlash({ type: 'err', msg: 'Could not load Purchase Invoice items.' }); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
   }, [selectedPiId, business, location]);
 
   function onSelectReturnDc(dcId) {
     setSelectedReturnDcId(dcId);
     if (!dcId) {
       setQtyByBarcode({});
+      setDetailsByBarcode({});
       return;
     }
     const dc = returnChallans.find((c) => String(c._id) === String(dcId));
     if (!dc) return;
-    if (dc.returnReason) setReason(dc.returnReason);
     const nextQty = {};
+    const nextDetails = {};
     for (const item of dc.items || []) {
-      if (item.barcodeNo) nextQty[item.barcodeNo] = String(item.qty);
+      if (!item.barcodeNo) continue;
+      nextQty[item.barcodeNo] = String(item.qty);
+      nextDetails[item.barcodeNo] = { ...savedReturnReason(item, dc.returnReason), remarks: item.remarks || '' };
     }
     setQtyByBarcode(nextQty);
+    setDetailsByBarcode(nextDetails);
   }
 
   async function submit(e) {
@@ -85,19 +86,21 @@ export default function AddInterStorePurchaseReturnPage() {
     setFlash(null);
 
     if (!selectedPiId) { setFlash({ type: 'err', msg: 'Select an accepted Purchase Invoice.' }); return; }
-    if (!reason.trim()) { setFlash({ type: 'err', msg: 'Return reason is required.' }); return; }
-
     const picked = eligibleItems
       .filter((item) => Number(qtyByBarcode[item.barcodeNo] || 0) > 0)
       .map((item) => ({
         barcodeNo: item.barcodeNo,
         qty: Number(qtyByBarcode[item.barcodeNo]),
-        remarks: reason.trim(),
+        ...detailsByBarcode[item.barcodeNo],
       }));
 
     if (!picked.length) {
       setFlash({ type: 'err', msg: 'Enter return quantity on at least one item.' });
       return;
+    }
+    for (const item of picked) {
+      const error = returnReasonError(item);
+      if (error) { setFlash({ type: 'err', msg: `${item.barcodeNo}: ${error}` }); return; }
     }
 
     setSaving(true);
@@ -113,7 +116,6 @@ export default function AddInterStorePurchaseReturnPage() {
             purchaseInvoiceId: selectedPiId,
             returnDeliveryChallanId: selectedReturnDcId || null,
             returnDate,
-            reason: reason.trim(),
             items: picked,
           },
         }),
@@ -184,12 +186,6 @@ export default function AddInterStorePurchaseReturnPage() {
             <input type="date" className="f-input" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
           </div>
 
-          <div>
-            <label className="f-label">Return Reason *</label>
-            <select className="f-input" value={reason} onChange={(e) => setReason(e.target.value)}>
-              {RETURN_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
-            </select>
-          </div>
         </div>
 
         {linkedDc?.returnStockMoved && (
@@ -213,19 +209,25 @@ export default function AddInterStorePurchaseReturnPage() {
                 <th>Already Returned</th>
                 <th>Returnable Qty</th>
                 <th>Return Qty</th>
+                <th>Reason for Return *</th>
+                <th>Remarks</th>
               </tr>
             </thead>
             <tbody>
               {loading && (
-                <tr><td colSpan={11} className="dt-empty"><span className="spin" /></td></tr>
+                <tr><td colSpan={13} className="dt-empty"><span className="spin" /></td></tr>
               )}
               {!loading && eligibleItems.length === 0 && (
-                <tr><td colSpan={11} className="dt-empty">Select a Purchase Invoice to load returnable items.</td></tr>
+                <tr><td colSpan={13} className="dt-empty">Select a Purchase Invoice to load returnable items.</td></tr>
               )}
               {!loading && eligibleItems.map((item) => {
                 const maxQty = linkedDc?.returnStockMoved
                   ? Math.max(0, Number(item.purchasedQty) - Number(item.alreadyReturnedQty))
                   : Number(item.returnableQty);
+                const details = detailsByBarcode[item.barcodeNo] || {};
+                const updateDetails = (patch) => setDetailsByBarcode((current) => ({
+                  ...current, [item.barcodeNo]: { ...current[item.barcodeNo], ...patch },
+                }));
                 return (
                   <tr key={item.barcodeNo + (item.lineId || '')}>
                     <td className="font-semibold">{item.barcodeNo}</td>
@@ -250,6 +252,11 @@ export default function AddInterStorePurchaseReturnPage() {
                         onChange={(e) => setQtyByBarcode((cur) => ({ ...cur, [item.barcodeNo]: e.target.value }))}
                       />
                     </td>
+                    <td><PurchaseReturnReasonFields item={details} barcode={item.barcodeNo}
+                      onChange={updateDetails} disabled={!Number(qtyByBarcode[item.barcodeNo])} /></td>
+                    <td><textarea className="f-input min-w-48" rows={2} aria-label={`Remarks for ${item.barcodeNo}`}
+                      disabled={!Number(qtyByBarcode[item.barcodeNo])} value={details.remarks || ''}
+                      onChange={(event) => updateDetails({ remarks: event.target.value })} /></td>
                   </tr>
                 );
               })}

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { amountInWords } from '@/lib/amountWords';
 import { roundStepQty, uomBucketOf } from '@/lib/barcodeUnits';
+import { returnReasonLabel } from '@/lib/purchaseReturnReasons';
 
 /* ==========================================================================
    GOODS RETURN NOTE - the printable document.
@@ -105,7 +106,7 @@ function ParcelLabel({ row, parcel, items, itemDetails }) {
   );
 }
 
-export default function GrtPrintDocument({ row, printData, labels = {} }) {
+export default function GrtPrintDocument({ row, printData }) {
   /* ---- ITS OWN PRINT SURFACE, AT BODY LEVEL ----------------------------
      The document is rendered through a portal into a div that is a direct
      child of <body>, and globals.css then display:none's everything else at
@@ -141,7 +142,6 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
 
   if (!row) return null;
   const b = printData.business || {};
-  const lbl = (v) => dash(labels[String(v)] || v);
 
   const items = Array.isArray(row.items) ? row.items : [];
 
@@ -152,6 +152,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
   let totalQty = 0;
   let totalTaxable = 0;
   const lines = items.map((item, i) => {
+    const purchase = printData.lines[i] || {};
     const qty = num(item.qty);
     const rate = num(item.finalNet || item.purRate);
     const taxable = rate * qty;
@@ -173,11 +174,16 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
       /* the unit's OWN sticker number. barcodeGenerated is the composed
          reference ("G513 * 05182 * 1 * 2") and is a different thing. */
       barcode: dash(item.barcodeNo),
-      reference: dash(printData.lines[i]?.reference),
-      supplierDescription: dash(printData.lines[i]?.supplierDescription),
+      supplierInvoiceNo: dash(purchase.supplierInvoiceNo),
+      supplierInvoiceLineNo: dash(purchase.supplierInvoiceLineNo),
+      supplierDescription: dash(purchase.supplierDescription),
+      returnReason: returnReasonLabel(item),
+      remarks: item.remarks,
       hsn: dash(item.hsn),
-      purRate: money(item.purRate),
-      finalRate: money(item.finalNet || item.purRate),
+      purRate: purchase.originalPurchaseRate == null || purchase.originalPurchaseRate === '' ? '-' : money(purchase.originalPurchaseRate),
+      discount: purchase.originalPurchaseDiscount == null ? '-' : money(purchase.originalPurchaseDiscount),
+      finalRate: money(rate),
+      netValue: money(taxable),
       qty: qty.toFixed(2),
     };
   });
@@ -246,76 +252,69 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
         </div>
         <div className="grt-band grt-title">Goods Return Note</div>
 
-        {/* ------------------------------------------ supplier details --- */}
-        <div className="grt-band">
-          <div className="grt-sec">Supplier Details</div>
-          <div className="grt-grid grt-g2 grt-supplier">
+        <div className="grt-band grt-grid grt-parties">
             <div className="grt-grid">
+              <div className="grt-sec">Supplier Details</div>
               <F label="Supplier Name" value={supplierCode ? `${supplierName} [${supplierCode}]` : supplierName} />
               <F label="Supplier Address" value={supplierAddress.length ? supplierAddress.map((line, index) => (
                 <span key={index} className="block">{line}</span>
               )) : '-'} />
-              <F label="Supplier Document No." value={dash(row.vendorDocNo)} />
+              <F label="Supplier GST No." value={supplierGstNo} />
             </div>
             <div className="grt-grid">
-              <F label="Supplier GST No." value={supplierGstNo} />
-              <F label="Supplier Document Date" value={dash(d(row.vendorDocDate))} />
+              <div className="grt-sec">Document Details</div>
+              <F label="Date" value={dash(d(row.grtDate))} />
+              <F label="GRT Number" value={dash(row.grtNo)} />
             </div>
-          </div>
-        </div>
-
-        {/* ------------------------------------------ document details --- */}
-        {/* eleven short fields in THREE columns rather than eleven stacked
-            lines: the same information in four rows instead of eleven, which
-            is most of what buys the one-page fit */}
-        <div className="grt-band">
-          <div className="grt-sec">Document Details</div>
-          <div className="grt-grid grt-g3">
-            <F label="GRT No." value={dash(row.grtNo)} />
-            <F label="GRT Date" value={dash(d(row.grtDate))} />
-            <F label="GRC No." value={dash(row.grcNumber)} />
-            <F label="Total Qty" value={num(row.qty ?? totalQty).toFixed(2)} />
-            <F label="No. of Items" value={String(row.itemCount ?? items.length)} />
-          </div>
         </div>
 
         {/* ------------------------------------------------ the items ----- */}
         <table className="prn-tbl grt-tbl">
           <colgroup>
-            <col className="c-sl" /><col className="c-qty" /><col className="c-bc" />
-            <col className="c-reference" /><col className="c-description" />
-            <col className="c-hsn" /><col className="c-amt" /><col className="c-amt" />
+            <col className="c-sl" /><col className="c-bc" /><col className="c-reference" />
+            <col className="c-ref-sl" /><col className="c-description" /><col className="c-reason" />
+            <col className="c-hsn" /><col className="c-qty" /><col className="c-amt" />
+            <col className="c-disc" /><col className="c-amt" /><col className="c-amt" />
           </colgroup>
           <thead>
             <tr>
-              <th>Sl No.</th><th>Qty</th><th>Barcode</th>
-              <th>Supplier<br />Reference No.</th><th>Supplier Description</th>
-              <th>HSN</th><th>Pur Rate</th><th>Final Rate</th>
+              <th>SL NO.</th><th>BARCODE</th><th>REF INV NUMBER</th><th>REF SL NO.</th>
+              <th>SUPPLIER DESC</th><th>REASON FOR DEFECT</th><th>HSN</th><th>QTY</th>
+              <th className="grt-n">PUR</th><th className="grt-n">DISC</th>
+              <th className="grt-n">NET</th><th className="grt-n">NET VALUE</th>
             </tr>
           </thead>
           <tbody>
             {lines.length === 0 && (
-              <tr><td colSpan={8} className="grt-none">No items on this return.</td></tr>
+              <tr><td colSpan={12} className="grt-none">No items on this return.</td></tr>
             )}
             {lines.map((r) => (
               <tr key={r.sl}>
                 <td className="grt-c">{r.sl}</td>
-                <td className="grt-n">{r.qty}</td>
                 <td>{r.barcode}</td>
-                <td className="c-reference">{r.reference}</td>
-                <td className="c-description">{r.supplierDescription}</td>
+                <td className="grt-wrap">{r.supplierInvoiceNo}</td>
+                <td className="grt-c">{r.supplierInvoiceLineNo}</td>
+                <td className="grt-wrap">{r.supplierDescription}</td>
+                <td className="grt-wrap">
+                  {r.returnReason && <div className="grt-reason">{r.returnReason}</div>}
+                  {r.remarks && <div className="grt-remarks">{r.remarks}</div>}
+                </td>
                 <td>{r.hsn}</td>
+                <td className="grt-n">{r.qty}</td>
                 <td className="grt-n">{r.purRate}</td>
+                <td className="grt-n">{r.discount}</td>
                 <td className="grt-n">{r.finalRate}</td>
+                <td className="grt-n">{r.netValue}</td>
               </tr>
             ))}
             {/* TOTAL sits in tbody on purpose: a tfoot is a table-footer-group
                 in paged media and would reprint at the bottom of every sheet.
                 This belongs once, under the last line. */}
             <tr className="grt-total">
-              <td className="grt-c">Total</td>
+              <td colSpan={7}>Total</td>
               <td className="grt-n">{num(row.qty ?? totalQty).toFixed(2)}</td>
-              <td colSpan={6} />
+              <td colSpan={3} />
+              <td className="grt-n">{money(totalTaxable)}</td>
             </tr>
           </tbody>
         </table>

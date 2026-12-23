@@ -83,13 +83,19 @@ export async function PUT(req, { params }) {
 
   const { errors, doc, ok } = validate(FIELDS, body.data || {});
   if (!ok) return json({ errors }, 422);
+  const sameSupplier = String(doc.supplierId || existing.supplierId) === String(existing.supplierId);
+  if (!sameSupplier && !Array.isArray(body.data?.items)) {
+    return json({ error: 'Select the vendor items for the new supplier.' }, 422);
+  }
 
   if (Array.isArray(body.data?.items)) {
     const check = await validateGrtReturnItems({
       items: body.data.items,
-      businessId: existing.businessId || body.business,
+      businessId: existing.businessId,
+      locationId: existing.locationId,
       supplierId: doc.supplierId || existing.supplierId,
       excludeGrtId: id,
+      existingItems: sameSupplier ? existing.items : [],
     });
     if (!check.ok) {
       return json({ errors: { items: check.error }, error: check.error }, 422);

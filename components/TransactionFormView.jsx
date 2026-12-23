@@ -1309,6 +1309,8 @@ import { refreshOptions, useOptions } from './useOptions';
 import { fmt } from '@/lib/format';
 import { sourceLabel } from '@/lib/sourceLabel';
 import { barcodeKey } from '@/lib/barcodeValue';
+import { returnReasonError } from '@/lib/purchaseReturnReasons';
+import PurchaseReturnReasonFields from '@/components/PurchaseReturnReasonFields';
 
 /* Renders the Purchase add screens from the registry `form.cards` spec:
    fields | info | scan | source | grid | totals   (see purchaseRegistry.js) */
@@ -1722,9 +1724,26 @@ const returnableQtyOf = (row) => {
 
 const isEligibleVendorRow = (row) => {
   if (!row) return false;
-  if (row.status && row.status !== 'IN_STOCK') return false;
   return returnableQtyOf(row) > 0;
 };
+
+function applyGrtPurchaseReturn(row, source) {
+  const maximumQuantity = source?.remaining ?? returnableQtyOf(row);
+  const metadata = source && source.metadata.purchaseInvoiceId !== row.purchaseInvoiceId
+    ? { ...source.metadata, supplierDescription: source.metadata.supplierDescription || row.supplierDescription,
+      finalNet: source.metadata.originalNetRate == null ? row.finalNet : String(source.metadata.originalNetRate) }
+    : {};
+  return {
+    ...row, ...metadata,
+    maximumQuantity, returnableQty: maximumQuantity,
+    qty: Number(row.qty) > 0 ? Math.min(Number(row.qty), maximumQuantity) : maximumQuantity,
+    purchaseReturnId: source?.id || '',
+    purchaseReturnLineId: source?.lineId || '',
+    returnReason: source?.returnReason || '',
+    otherReturnReason: source?.otherReturnReason || '',
+    remarks: source?.remarks || '',
+  };
+}
 
 function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
   const [available, setAvailable] = useState([]);
@@ -1749,6 +1768,7 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
       setOpen(false);
       return undefined;
     }
+    if (!scope.business || !scope.location) return undefined;
     if (supplierChanged && (!grtId || prevSupplier)) {
       setChecked([]);
       onChange([]);
@@ -1759,13 +1779,14 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
       supplier: supplierId,
       business: scope.business || '',
       location: scope.location || '',
-      returnableOnly: '1',
       ...(grtId ? { excludeGrtId: grtId } : {}),
-      perPage: '1000',
-      page: '1',
     });
-    fetch('/api/barcode-generation?' + qs, { cache: 'no-store' })
-      .then((response) => response.json())
+    fetch('/api/purchase-grt/vendor-items?' + qs, { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Failed to load eligible vendor items.');
+        return result;
+      })
       .then((result) => {
         if (cancelled) return;
         const eligible = (result.rows || []).filter(isEligibleVendorRow);
@@ -1774,10 +1795,11 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
           setOpen(true);
         }
       })
-      .catch(() => {
+      .catch((error) => {
         if (!cancelled) {
           setAvailable([]);
-          setPopupError('Failed to load eligible vendor items.');
+          setPopupError(error.message);
+          setOpen(true);
         }
       })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -1807,18 +1829,23 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
   };
   const applySelection = () => {
     const selectedById = new Map((selected || []).map((row) => [String(row._id), row]));
+    const availableIds = new Set(available.map((row) => String(row._id)));
     const picked = available
       .filter((row) => checked.includes(String(row._id)) && isEligibleVendorRow(row))
       .map((row) => {
-        const maxQty = returnableQtyOf(row);
         const existing = selectedById.get(String(row._id));
+        if (!existing) return applyGrtPurchaseReturn(row, row.sourceReturns.length === 1 ? row.sourceReturns[0] : null);
+        const source = row.sourceReturns.find((option) => option.id === existing.purchaseReturnId
+          && option.lineId === existing.purchaseReturnLineId);
+        const maxQty = source?.remaining ?? returnableQtyOf(row);
         const existingQty = Number(existing?.qty);
         const safeQty = existing && Number.isFinite(existingQty) && existingQty > 0
           ? Math.min(existingQty, maxQty)
           : maxQty;
         return {
           ...row,
-          ...(existing || {}),
+          ...existing,
+          sourceReturns: row.sourceReturns,
           maximumQuantity: maxQty,
           returnableQty: maxQty,
           qty: safeQty,
@@ -1828,7 +1855,7 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
       setPopupError('Selected items no longer have positive returnable quantity.');
       return;
     }
-    onChange(picked);
+    onChange([...selected.filter((row) => !availableIds.has(String(row._id))), ...picked]);
     setOpen(false);
   };
   const removeSelectedRow = (index) => {
@@ -1843,6 +1870,9 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
     onChange(selected.map((row, rowIndex) => rowIndex === index
       ? { ...row, [key]: value, ...(key === 'finalNet' ? { purRate: value } : {}) }
       : row));
+  };
+  const patchSelectedRow = (index, patch) => {
+    onChange(selected.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row));
   };
   const amountFor = (row) => {
     const qty = Number(row.qty) || 0;
@@ -1875,7 +1905,7 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
       </div>
       <div className="card-body">
         {!supplierId && <div className="text-sm text-gray-500">Select a vendor to view its items.</div>}
-        {supplierId && selected.length > 0 && <div className="overflow-x-auto"><table className="dt min-w-[1550px]"><thead><tr><th style={{ width: 64 }}>Action</th><th>Sl No</th><th>Item Code</th><th>Item Name</th><th>HSN</th><th>GST Slab</th><th>UOM</th><th>Maximum Quantity</th><th>Final Rate</th><th>Return Quantity</th><th>Before GST</th><th>IGST Amount</th><th>CGST Amount</th><th>SGST Amount</th><th>Net Amount</th></tr></thead><tbody>
+        {supplierId && selected.length > 0 && <div className="overflow-x-auto"><table className="dt min-w-[2300px]"><thead><tr><th style={{ width: 64 }}>Action</th><th>Sl No.</th><th>Barcode</th><th>Item Code</th><th>Supplier Description</th><th>Ref Inv Number</th><th>Ref Sl No.</th><th>Reason for Return</th><th>Remarks</th><th>HSN</th><th>GST Slab</th><th>UOM</th><th>Maximum Quantity</th><th>Final Rate</th><th>Return Quantity</th><th>Before GST</th><th>IGST Amount</th><th>CGST Amount</th><th>SGST Amount</th><th>Net Amount</th></tr></thead><tbody>
           {selected.map((row, index) => {
             const amounts = amountFor(row);
             const maxQty = returnableQtyOf(row);
@@ -1909,8 +1939,34 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
                   </button>
                 </td>
                 <td>{index + 1}</td>
+                <td><span className="whitespace-nowrap font-semibold">{row.barcodeNo || '—'}</span></td>
                 <td>{input('itemCode')}</td>
-                <td>{input('supplierDescription', 'text', row.itemName)}</td>
+                <td className="min-w-44">{row.supplierDescription || '—'}</td>
+                <td>{row.supplierInvoiceNo || '—'}</td>
+                <td>{row.supplierInvoiceLineNo || '—'}</td>
+                <td>
+                  {row.sourceReturns?.length > 1 && (
+                    <select className="f-input mb-1" aria-label={`Purchase Return for ${row.barcodeNo}`}
+                      value={row.purchaseReturnId ? `${row.purchaseReturnId}:${row.purchaseReturnLineId}` : ''}
+                      onChange={(event) => {
+                        const source = row.sourceReturns.find((entry) => `${entry.id}:${entry.lineId}` === event.target.value);
+                        patchSelectedRow(index, applyGrtPurchaseReturn(row, source));
+                      }}>
+                      <option value="" disabled>Select Purchase Return</option>
+                      {row.sourceReturns.map((entry) => (
+                        <option key={`${entry.id}:${entry.lineId}`} value={`${entry.id}:${entry.lineId}`}>
+                          {entry.returnNo} · Qty {entry.remaining}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {row.sourceReturns?.length === 1 && row.purchaseReturnId
+                    && <div className="mb-1 text-xs text-inkmuted">{row.sourceReturns[0].returnNo}</div>}
+                  <PurchaseReturnReasonFields item={row} barcode={row.barcodeNo}
+                    onChange={(patch) => patchSelectedRow(index, patch)} />
+                </td>
+                <td><textarea className="f-input min-w-48" rows={2} aria-label={`Remarks for ${row.barcodeNo}`}
+                  value={row.remarks ?? ''} onChange={(event) => updateSelectedRow(index, 'remarks', event.target.value)} /></td>
                 <td>{input('hsn')}</td>
                 <td>{input('gst', 'number')}</td>
                 <td>{input('uom')}</td>
@@ -1946,7 +2002,7 @@ function VendorItems({ supplierId, selected, onChange, scope, grtId }) {
               </tr>
             );
           })}
-          <tr className="font-semibold"><td colSpan={9}>Total</td><td>{selectedTotals.qty.toFixed(2)}</td><td>{selectedTotals.beforeGst.toFixed(2)}</td><td>{selectedTotals.igst.toFixed(2)}</td><td>{selectedTotals.cgst.toFixed(2)}</td><td>{selectedTotals.sgst.toFixed(2)}</td><td>{selectedTotals.net.toFixed(2)}</td></tr>
+          <tr className="font-semibold"><td colSpan={14}>Total</td><td>{selectedTotals.qty.toFixed(2)}</td><td>{selectedTotals.beforeGst.toFixed(2)}</td><td>{selectedTotals.igst.toFixed(2)}</td><td>{selectedTotals.cgst.toFixed(2)}</td><td>{selectedTotals.sgst.toFixed(2)}</td><td>{selectedTotals.net.toFixed(2)}</td></tr>
         </tbody></table></div>}
         {supplierId && selected.length === 0 && !loading && <div className="text-sm text-gray-500">No items selected yet.</div>}
       </div>
@@ -2158,7 +2214,8 @@ export default function TransactionFormView({ cfg, id, slug }) {
 
   useEffect(() => {
     if (!id) return;
-    fetch(cfg.endpoint + '/' + id)
+    const isGrt = cfg.endpoint === '/api/purchase-grt';
+    fetch(cfg.endpoint + '/' + id + (isGrt ? '?print=1' : ''))
       .then((r) => r.json())
       .then((d) => {
         if (!d.doc) return;
@@ -2172,7 +2229,16 @@ export default function TransactionFormView({ cfg, id, slug }) {
           return next;
         });
         setItems(d.doc.items || []);
-        setVendorItems(d.doc.items || []);
+        setVendorItems(isGrt && Array.isArray(d.doc.items) ? d.doc.items.map((item, index) => {
+          const line = d.printData?.lines?.[index];
+          return {
+            ...item,
+            supplierDescription: line?.supplierDescription || item.supplierDescription,
+            supplierInvoiceNo: line?.supplierInvoiceNo || item.supplierInvoiceNo,
+            supplierInvoiceLineNo: line?.supplierInvoiceLineNo || item.supplierInvoiceLineNo,
+            historicalReason: !item.returnReason,
+          };
+        }) : d.doc.items || []);
         if (voucherCard) {
           const savedRows = Array.isArray(d.doc.voucherRows) && d.doc.voucherRows.length
             ? d.doc.voucherRows
@@ -2410,6 +2476,19 @@ export default function TransactionFormView({ cfg, id, slug }) {
       for (let i = 0; i < vendorItems.length; i += 1) {
         const row = vendorItems[i] || {};
         const label = row.barcodeNo || row.itemCode || row.itemName || `Row ${i + 1}`;
+        if (!row.barcodeNo) {
+          setFlash({ type: 'err', msg: `A barcode is required for ${label}.` });
+          return;
+        }
+        if (row.sourceReturns?.length > 1 && !row.purchaseReturnId) {
+          setFlash({ type: 'err', msg: `Select the original Purchase Return for "${label}".` });
+          return;
+        }
+        const reasonError = returnReasonError(row);
+        if (reasonError && (!row.historicalReason || row.returnReason)) {
+          setFlash({ type: 'err', msg: `${label}: ${reasonError}` });
+          return;
+        }
         const qtyNum = Number(row.qty);
         const maxQty = returnableQtyOf(row);
         if (!Number.isFinite(qtyNum) || qtyNum <= 0) {

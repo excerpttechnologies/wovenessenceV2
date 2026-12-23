@@ -4118,7 +4118,7 @@ export default function ListView({ cfg, slug }) {
               ) : currentPrint?.data ? (
                 [
                   { mode: "grt", label: "Print GRT" },
-                  { mode: "parcel", label: "Print Debit Note", title: "Print the parcel address label only" },
+                  { mode: "parcel", label: "Print Address Label", title: "Print the parcel address label only" },
                   { mode: "both", label: "Print Both" },
                 ].map(({ mode, label, title }) => (
                   <button key={mode} type="button" className="btn btn-primary" title={title}
@@ -4138,7 +4138,7 @@ export default function ListView({ cfg, slug }) {
               <button type="button" className="btn" onClick={() => setViewRow(null)}>Close</button>
             </div>
             {currentPrint?.data && (
-              <GrtPrintDocument row={currentPrint.data.doc} printData={currentPrint.data.printData} labels={state.labels} />
+              <GrtPrintDocument row={currentPrint.data.doc} printData={currentPrint.data.printData} />
             )}
           </div>
         </div>

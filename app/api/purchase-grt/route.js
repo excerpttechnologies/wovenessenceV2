@@ -198,6 +198,7 @@ export async function POST(req) {
   const check = await validateGrtReturnItems({
     items: body.data.items,
     businessId: doc.businessId,
+    locationId: doc.locationId,
     supplierId: doc.supplierId,
   });
   if (!check.ok) {

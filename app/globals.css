@@ -1208,16 +1208,10 @@ html {
     padding-bottom: 0.4mm;
   }
 
-  /* ---- the label/value grids ------------------------------------------
-     Three columns turn eleven stacked lines into four rows, which is most of
-     what buys the one-page fit. column-gap is generous, row-gap is not:
-     vertical space is the scarce one. */
+  /* Compact document and return value fields. */
   .grt-grid { display: grid; column-gap: 3mm; row-gap: 0.5mm; }
-  .grt-g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grt-g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .grt-supplier { align-items: start; }
-  .grt-supplier .grt-f-l { flex-basis: 39%; }
-  .grt-g3 .grt-f-l { flex-basis: 46%; }
+  .grt-parties { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; break-inside: avoid; }
+  .grt-parties .grt-f-l { flex-basis: 33%; }
   .grt-f { display: flex; gap: 1.5mm; min-width: 0; break-inside: avoid; }
   /* min-width: 0 is what makes the basis real - a flex item's default
      min-width is auto, so a label longer than its share would otherwise
@@ -1225,7 +1219,6 @@ html {
   .grt-f-l { flex: 0 0 42%; min-width: 0; overflow-wrap: break-word; }
   .grt-f-l::after { content: ':'; }
   .grt-f-v { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: break-word; }
-  .grt-supplier .grt-f-l { flex: 0 0 auto; white-space: nowrap; min-width: 44mm; padding-right: 2mm; }
 
   .grt-summary .grt-col { padding: 1.5mm 2mm; min-width: 0; border-bottom: 0.5pt solid #000; }
   .grt-summary .grt-sec { break-after: avoid; }
@@ -1238,7 +1231,9 @@ html {
     border: 0;
   }
   /* Override the later shared .prn-tbl rule for GRT only. */
-  .grt-tbl, .grt-tax { width: 100% !important; font-size: 9.5pt !important; }
+  .grt-tbl, .grt-tax { width: 100% !important; }
+  .grt-tbl { font-size: 8pt !important; }
+  .grt-tax { font-size: 9.5pt !important; }
   .grt-tbl th, .grt-tbl td,
   .grt-tax th, .grt-tax td {
     border: 0.5pt solid #000;
@@ -1248,17 +1243,20 @@ html {
     overflow-wrap: normal !important;
     overflow: visible;
   }
-  .grt-tbl td.c-description {
+  .grt-tbl td { padding: 0.65mm 0.55mm !important; vertical-align: top; }
+  .grt-tbl td.grt-wrap {
     white-space: normal;
-    overflow-wrap: break-word !important;
+    overflow-wrap: anywhere !important;
   }
+  .grt-reason { font-weight: 700; text-transform: uppercase; }
+  .grt-remarks { white-space: pre-line; text-transform: none; }
   .grt-tbl thead th, .grt-tax thead th {
     font-size: 9pt;
     font-weight: 700;
     line-height: 1.15;
     vertical-align: middle;
   }
-  .grt-tbl thead th { white-space: normal; }
+  .grt-tbl thead th { white-space: normal; font-size: 7.5pt; padding: 0.65mm 0.55mm !important; }
   .grt-tbl thead, .grt-tax thead { display: table-header-group; }
   .grt-tbl tr, .grt-tax tr { break-inside: avoid; page-break-inside: avoid; }
   .grt-n { text-align: right; font-variant-numeric: tabular-nums; }
@@ -1270,13 +1268,16 @@ html {
      win on source order and this rule would never paint. */
   tr.grt-total td { border-top: 1pt solid #000 !important; font-weight: 700; }
 
-  .grt-tbl .c-sl { width: 7%; }
-  .grt-tbl .c-qty { width: 7%; }
-  .grt-tbl .c-bc { width: 12%; }
-  .grt-tbl .c-reference { width: 14%; }
-  .grt-tbl .c-description { width: 30%; }
-  .grt-tbl .c-hsn { width: 10%; }
-  .grt-tbl .c-amt { width: 10%; }
+  .grt-tbl .c-sl { width: 4%; }
+  .grt-tbl .c-qty { width: 5.5%; }
+  .grt-tbl .c-bc { width: 9%; }
+  .grt-tbl .c-reference { width: 13%; }
+  .grt-tbl .c-ref-sl { width: 6%; }
+  .grt-tbl .c-description { width: 15%; }
+  .grt-tbl .c-reason { width: 14%; }
+  .grt-tbl .c-hsn { width: 6%; }
+  .grt-tbl .c-disc { width: 5%; }
+  .grt-tbl .c-amt { width: 7.5%; }
 
   /* Give tax amounts more room than percentages. */
   .grt-tax .x-hsn { width: 15%; }

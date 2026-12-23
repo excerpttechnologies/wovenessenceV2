@@ -194,8 +194,8 @@ export async function POST(req) {
   if (!isValidObjectId(data.purchaseInvoiceId)) {
     return json({ error: 'Purchase Invoice is required.' }, 422);
   }
-  if (!String(data.reason || '').trim()) {
-    return json({ error: 'Return reason is required.' }, 422);
+  if (!Array.isArray(data.items) || !data.items.length) {
+    return json({ error: 'Select at least one item and its return reason.' }, 422);
   }
 
   try {
@@ -206,8 +206,8 @@ export async function POST(req) {
       purchaseInvoiceId: data.purchaseInvoiceId,
       returnDeliveryChallanId: data.returnDeliveryChallanId || null,
       returnDate: data.returnDate || new Date(),
-      reason: data.reason,
-      items: data.items || [],
+      items: data.items,
+      requireItemReasons: true,
       user: session,
       session: dbSession,
     }));
