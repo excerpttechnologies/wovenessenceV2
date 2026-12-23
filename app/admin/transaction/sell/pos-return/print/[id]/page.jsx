@@ -124,11 +124,13 @@ function buildModel(doc, print) {
 
   /* Refund settlement - the same stored figures the API computed for the
      View screen: the return's own refund rows (or the legacy mode + amount)
-     grouped by method, exchange credit and customer credit kept apart. */
+     grouped by method, exchange credit and customer credit kept apart.
+     Credit modes are not refund methods - they are shown once as exchange
+     or customer credit, never also as a refund row. */
   const summary = doc.refundSummary || {};
   const creditMode = summary.creditMode ?? isPosCreditMode(doc.refundMode);
   const refundRows = (Array.isArray(doc.refundPayments) ? doc.refundPayments : [])
-    .filter((row) => row && Number(row.amount || 0) > 0);
+    .filter((row) => row && Number(row.amount || 0) > 0 && !isPosCreditMode(row.method));
   const fallbackRefund = !creditMode ? r2(doc.refundAmount) : 0;
   const methodRows = refundRows.length
     ? refundRows
@@ -265,43 +267,33 @@ function ReturnReceipt({ doc, m, footerTpl = null }) {
       </div>
       <Rule />
 
-      {/* ------------------------------- refund modes | tax figures -- */}
-      <div className="grid grid-cols-2 gap-x-3">
-        <div>
-          <div className="font-bold">REFUND PAYMENT MODE:</div>
-          {m.cashRefund > 0 && <div className="flex justify-between gap-1"><span>CASH REFUND</span><span>{inr(m.cashRefund)}</span></div>}
-          {m.upiCardRefund > 0 && <div className="flex justify-between gap-1"><span>UPI/CARD REFUND</span><span>{inr(m.upiCardRefund)}</span></div>}
-          {m.otherRefundRows.map(([label, amount]) => (
-            <div key={label} className="flex justify-between gap-1"><span className="truncate">{label}</span><span>{inr(amount)}</span></div>
-          ))}
-          {m.exchangeAdjustment > 0 && <div className="flex justify-between gap-1"><span>EXCHANGE CREDIT</span><span>{inr(m.exchangeAdjustment)}</span></div>}
-          {m.customerCredit > 0 && <div className="flex justify-between gap-1"><span>CUSTOMER CREDIT</span><span>{inr(m.customerCredit)}</span></div>}
-          <div className="flex justify-between gap-1 border-t border-black font-bold"><span>Total Return Amt</span><span>{inr(m.netAmount)}</span></div>
-          <div className="flex justify-between gap-1"><span>Actual Refunded</span><span>{inr(m.refundedAmount)}</span></div>
-          {m.remainingRefund > 0 && <div className="flex justify-between gap-1"><span>Remaining Refund</span><span>{inr(m.remainingRefund)}</span></div>}
-          {m.refundStatus && <div className="flex justify-between gap-1"><span>Payment Status</span><span>{m.refundStatus}</span></div>}
-        </div>
-        <div>
-          <div className="flex justify-between gap-1"><span>Taxable Val</span><span>{inr(m.taxable)}</span></div>
-          <div className="flex justify-between gap-1"><span>CGST</span><span>{inr(m.cgst)}</span></div>
-          <div className="flex justify-between gap-1"><span>SGST</span><span>{inr(m.sgst)}</span></div>
-          {m.igst > 0 && <div className="flex justify-between gap-1"><span>IGST</span><span>{inr(m.igst)}</span></div>}
-          <div className="flex justify-between gap-1"><span>Round Off</span><span>{inr(m.roundOff)}</span></div>
-          <div className="flex justify-between gap-1 border-t border-black font-bold"><span>Net Return Amt</span><span>{inr(m.netAmount)}</span></div>
-        </div>
+      {/* --------------------------------- refund payment details -- */}
+      <div className="w-full">
+        <div className="font-bold">REFUND PAYMENT MODE:</div>
+        {m.cashRefund > 0 && <div className="flex justify-between gap-2 whitespace-nowrap"><span className="min-w-0 truncate">CASH REFUND</span><span className="shrink-0 tabular-nums">{inr(m.cashRefund)}</span></div>}
+        {m.upiCardRefund > 0 && <div className="flex justify-between gap-2 whitespace-nowrap"><span className="min-w-0 truncate">UPI/CARD REFUND</span><span className="shrink-0 tabular-nums">{inr(m.upiCardRefund)}</span></div>}
+        {m.otherRefundRows.map(([label, amount]) => (
+          <div key={label} className="flex justify-between gap-2 whitespace-nowrap"><span className="min-w-0 truncate">{label}</span><span className="shrink-0 tabular-nums">{inr(amount)}</span></div>
+        ))}
+        {m.exchangeAdjustment > 0 && <div className="flex justify-between gap-2 whitespace-nowrap"><span className="min-w-0 truncate">EXCHANGE CREDIT</span><span className="shrink-0 tabular-nums">{inr(m.exchangeAdjustment)}</span></div>}
+        {m.customerCredit > 0 && <div className="flex justify-between gap-2 whitespace-nowrap"><span className="min-w-0 truncate">CUSTOMER CREDIT</span><span className="shrink-0 tabular-nums">{inr(m.customerCredit)}</span></div>}
+        <div className="flex justify-between gap-2 whitespace-nowrap border-t border-black font-bold"><span className="min-w-0 truncate">TOTAL RETURN AMOUNT</span><span className="shrink-0 tabular-nums">{inr(m.netAmount)}</span></div>
+        <div className="flex justify-between gap-2 whitespace-nowrap"><span className="min-w-0 truncate">ACTUAL REFUNDED</span><span className="shrink-0 tabular-nums">{inr(m.refundedAmount)}</span></div>
+        {m.remainingRefund > 0 && <div className="flex justify-between gap-2 whitespace-nowrap"><span className="min-w-0 truncate">REMAINING REFUND</span><span className="shrink-0 tabular-nums">{inr(m.remainingRefund)}</span></div>}
+        {m.refundStatus && <div className="flex justify-between gap-2 whitespace-nowrap"><span className="min-w-0 truncate">PAYMENT STATUS</span><span className="shrink-0">{m.refundStatus}</span></div>}
       </div>
       {showReturnedLoyalty(m.loyalty) && (
-        <div className="mt-0.5 text-[9.5px] font-bold">
+        <div className="mt-0.5 whitespace-nowrap text-[9.5px] font-bold">
           LOYALTY POINTS RETURNED: {m.loyalty.pointsReturned}
         </div>
       )}
       {m.loyalty.pointsRestored > 0 && (
-        <div className="mt-0.5 text-[9.5px] font-bold">
+        <div className="mt-0.5 whitespace-nowrap text-[9.5px] font-bold">
           LOYALTY POINTS RESTORED: {m.loyalty.pointsRestored}
         </div>
       )}
       {m.loyalty.exchangePointsEarned > 0 && (
-        <div className="mt-0.5 text-[9.5px] font-bold">
+        <div className="mt-0.5 whitespace-nowrap text-[9.5px] font-bold">
           LOYALTY POINTS EARNED ON EXCHANGE PURCHASE: {m.loyalty.exchangePointsEarned}
         </div>
       )}
@@ -355,7 +347,7 @@ function ReturnReceipt({ doc, m, footerTpl = null }) {
 
 /* A5 / A4 RETURN INVOICE - the receipt's details laid out as a page, matching
    the POS sale sheet: letterhead, customer beside the return particulars, one
-   ruled table of lines, refund modes beside the tax figures, the HSN tax
+   ruled table of lines, refund modes across the full width, the HSN tax
    summary, then the thank-you line and the barcode. */
 function ReturnSheet({ doc, m, paper, footerTpl = null }) {
   const info = m.info;
@@ -368,8 +360,10 @@ function ReturnSheet({ doc, m, paper, footerTpl = null }) {
   const th = 'px-1.5 py-1 font-bold';
   const td = 'px-1.5 py-0.5 align-top';
   const Rule = () => <div className="my-1.5 border-t border-dashed border-black" />;
-  const Line = ({ label, children }) => (
-    <div className="flex justify-between gap-2"><span>{label}</span><span>{children}</span></div>
+  const Line = ({ label, children, strong = false }) => (
+    <div className={'flex justify-between gap-2 whitespace-nowrap' + (strong ? ' font-bold' : '')}>
+      <span className="min-w-0 truncate">{label}</span><span className="shrink-0 tabular-nums">{children}</span>
+    </div>
   );
 
   return (
@@ -457,43 +451,33 @@ function ReturnSheet({ doc, m, paper, footerTpl = null }) {
         </tbody>
       </table>
 
-      {/* ------------------------------- refund modes | tax figures -- */}
-      <div className="mt-1.5 grid grid-cols-2 gap-x-8">
-        <div>
-          <div className="font-bold">REFUND PAYMENT MODE:</div>
-          {m.cashRefund > 0 && <Line label="CASH REFUND">{inr(m.cashRefund)}</Line>}
-          {m.upiCardRefund > 0 && <Line label="UPI/CARD REFUND">{inr(m.upiCardRefund)}</Line>}
-          {m.otherRefundRows.map(([label, amount]) => <Line key={label} label={label}>{inr(amount)}</Line>)}
-          {m.exchangeAdjustment > 0 && <Line label="EXCHANGE CREDIT">{inr(m.exchangeAdjustment)}</Line>}
-          {m.customerCredit > 0 && <Line label="CUSTOMER CREDIT">{inr(m.customerCredit)}</Line>}
-          <div className="mt-0.5 border-t border-black pt-0.5 font-bold"><Line label="Total Return Amt">{inr(m.netAmount)}</Line></div>
-          <Line label="Actual Refunded">{inr(m.refundedAmount)}</Line>
-          {m.remainingRefund > 0 && <Line label="Remaining Refund">{inr(m.remainingRefund)}</Line>}
-          {m.refundStatus && <Line label="Payment Status">{m.refundStatus}</Line>}
+      {/* --------------------------------- refund payment details -- */}
+      <div className="mt-1.5 w-full">
+        <div className="font-bold">REFUND PAYMENT MODE:</div>
+        {m.cashRefund > 0 && <Line label="CASH REFUND">{inr(m.cashRefund)}</Line>}
+        {m.upiCardRefund > 0 && <Line label="UPI/CARD REFUND">{inr(m.upiCardRefund)}</Line>}
+        {m.otherRefundRows.map(([label, amount]) => <Line key={label} label={label}>{inr(amount)}</Line>)}
+        {m.exchangeAdjustment > 0 && <Line label="EXCHANGE CREDIT">{inr(m.exchangeAdjustment)}</Line>}
+        {m.customerCredit > 0 && <Line label="CUSTOMER CREDIT">{inr(m.customerCredit)}</Line>}
+        <div className="mt-0.5 border-t border-black pt-0.5">
+          <Line label="TOTAL RETURN AMOUNT" strong>{inr(m.netAmount)}</Line>
         </div>
-        <div>
-          <Line label="Taxable Val">{inr(m.taxable)}</Line>
-          <Line label="CGST">{inr(m.cgst)}</Line>
-          <Line label="SGST">{inr(m.sgst)}</Line>
-          {m.igst > 0 && <Line label="IGST">{inr(m.igst)}</Line>}
-          <Line label="Round Off">{inr(m.roundOff)}</Line>
-          <div className="mt-0.5 flex justify-between gap-2 border-t border-black pt-0.5 font-bold" style={{ fontSize: '1.2em' }}>
-            <span>Net Return Amt</span><span>{inr(m.netAmount)}</span>
-          </div>
-        </div>
+        <Line label="ACTUAL REFUNDED">{inr(m.refundedAmount)}</Line>
+        {m.remainingRefund > 0 && <Line label="REMAINING REFUND">{inr(m.remainingRefund)}</Line>}
+        {m.refundStatus && <Line label="PAYMENT STATUS">{m.refundStatus}</Line>}
       </div>
       {showReturnedLoyalty(m.loyalty) && (
-        <div className="mt-1 font-bold" style={{ fontSize: '0.9em' }}>
+        <div className="mt-1 whitespace-nowrap font-bold" style={{ fontSize: '0.9em' }}>
           LOYALTY POINTS RETURNED: {m.loyalty.pointsReturned}
         </div>
       )}
       {m.loyalty.pointsRestored > 0 && (
-        <div className="mt-1 font-bold" style={{ fontSize: '0.9em' }}>
+        <div className="mt-1 whitespace-nowrap font-bold" style={{ fontSize: '0.9em' }}>
           LOYALTY POINTS RESTORED: {m.loyalty.pointsRestored}
         </div>
       )}
       {m.loyalty.exchangePointsEarned > 0 && (
-        <div className="mt-1 font-bold" style={{ fontSize: '0.9em' }}>
+        <div className="mt-1 whitespace-nowrap font-bold" style={{ fontSize: '0.9em' }}>
           LOYALTY POINTS EARNED ON EXCHANGE PURCHASE: {m.loyalty.exchangePointsEarned}
         </div>
       )}
