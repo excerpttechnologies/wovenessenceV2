@@ -1214,6 +1214,7 @@ import { round2, roundRupee } from '@/lib/posRounding';
 import { posLinePricing } from '@/lib/posPricing';
 import { assertCashierSalePrice, cashierBarcodeSalePricing, priceCashierSaleLines } from '@/lib/posPricingServer';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
+import { posPayableWithShipment } from '@/lib/posShipping';
 import { activePosTransaction, addCashierSearch, combinedPosPage, posReturnListFilter, returnDateFilter, summarizePosTransactions } from '@/lib/posCombinedListing';
 import { exchangeAmounts, isPosCreditMode, refundableCredit, settlePosRefund, validPosRequestId } from '@/lib/posFinancials';
 
@@ -1731,10 +1732,13 @@ export const POST = handler(async (req) => {
     (sum, l) => sum + (l.isReturn ? -1 : 1) * Number(l.netAmount || 0),
     0,
   ));
-  const rawNetTotal = (doc.items?.length && (cashier || itemsSubTotal !== 0 || body.data?.totalAmount === undefined))
+  const useItemTotals = doc.shippingDetails?.enabled
+    || (doc.items?.length && (cashier || itemsSubTotal !== 0 || body.data?.totalAmount === undefined));
+  const rawNetTotal = useItemTotals
     ? round2(itemsSubTotal + doc.shipping)
     : round2(body.data?.totalAmount || 0);
-  doc.totalAmount = roundRupee(rawNetTotal);
+  doc.totalAmount = useItemTotals ? posPayableWithShipment(itemsSubTotal, doc.shipping, doc.shippingDetails)
+    : roundRupee(rawNetTotal);
   doc.roundOff = round2(doc.totalAmount - rawNetTotal);
   const forgedLoyaltyPaid = rawPayments
     .filter((p) => p && p.loyalty === true)
@@ -1931,7 +1935,9 @@ export const POST = handler(async (req) => {
   const returnLines = (doc.items || []).filter((l) => l.isReturn);
   const exchangeInvoiceId = isValidObjectId(body.data?.exchangeInvoiceId) ? body.data.exchangeInvoiceId : null;
   const exchangeReturnId = isValidObjectId(body.data?.exchangeReturnId) ? body.data.exchangeReturnId : null;
-  const replacementSubtotal = round2(saleLines.reduce((sum, line) => sum + line.netAmount, 0) + doc.shipping);
+  const replacementProducts = saleLines.reduce((sum, line) => sum + line.netAmount, 0);
+  const replacementSubtotal = round2(replacementProducts + doc.shipping);
+  const replacementPayable = posPayableWithShipment(replacementProducts, doc.shipping, doc.shippingDetails);
   const refundMode = String(body.data?.exchangeRefundMode || 'Exchange Credit');
 
   let parentInv = null;
@@ -2073,7 +2079,7 @@ export const POST = handler(async (req) => {
           { status: 409 }
         );
       }
-      const { refundDue } = exchangeAmounts(replacementSubtotal, credit.totalAmount, refundableCredit(credit));
+      const { refundDue } = exchangeAmounts(replacementPayable, credit.totalAmount, refundableCredit(credit), { roundReplacement: false });
       if (refundDue > 0) {
         if (refundMode === 'Exchange Credit') {
           throw new InventoryError('REFUND_MODE_REQUIRED', 'Choose how to settle the exchange refund.', { status: 422 });
@@ -2103,7 +2109,8 @@ export const POST = handler(async (req) => {
         notes: `Exchanged against POS invoice ${invoice.invoiceNo}`,
         refundMode,
         refundPayments: body.data?.exchangeRefundPayments,
-        replacementSubtotal,
+        replacementSubtotal: replacementPayable,
+        roundReplacement: false,
         customerName: '',
         processedBy: session.name || session.email || '',
         user: session,
@@ -2112,7 +2119,8 @@ export const POST = handler(async (req) => {
       });
     }
     if (credit) {
-      const settle = exchangeAmounts(replacementSubtotal, credit.totalAmount, existingCredit ? refundableCredit(existingCredit) : credit.totalAmount);
+      const settle = exchangeAmounts(replacementPayable, credit.totalAmount, existingCredit ? refundableCredit(existingCredit) : credit.totalAmount,
+        { roundReplacement: false });
       if (settle.settlementDue <= 0 && doc.paid > 0) {
         throw new InventoryError('INVALID_EXCHANGE_TENDER', 'This exchange has no additional payment due.', { status: 422 });
       }

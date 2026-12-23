@@ -14686,6 +14686,8 @@ import { isCashierRole } from '@/lib/roles';
 import {
   DEFAULT_SHIPMENT_DETAILS,
   computeShipmentTotals,
+  posPayableWithShipment,
+  shipmentDetailsForCheckout,
   isInterstatePosSupply,
   isShipmentEnabled,
   providerDisplayLabel,
@@ -15437,6 +15439,7 @@ function PosTillSession() {
           staffNote: doc.staffNote || '',
           salesChannel: doc.salesChannel || '',
           returns: Array.isArray(doc.returns) ? doc.returns : [],
+          savedAmounts: { totalAmount: doc.totalAmount, shipping: doc.shipping, roundOff: doc.roundOff },
         });
         setBusiness(String(doc.businessId || business));
         setLocation(String(doc.locationId || location));
@@ -15446,9 +15449,8 @@ function PosTillSession() {
         if (isShipmentEnabled(doc.shippingDetails?.enabled)) {
           setShippingDetails({
             ...emptyShipment(),
-            ...doc.shippingDetails,
+            ...shipmentDetailsForCheckout(doc.shippingDetails),
             enabled: true,
-            amountInput: doc.shippingDetails.amount ? String(doc.shippingDetails.amount) : '',
             legacyAmount: 0,
           });
         } else {
@@ -16335,11 +16337,8 @@ function PosTillSession() {
       if (isShipmentEnabled(saved.shippingDetails?.enabled)) {
         setShippingDetails({
           ...emptyShipment(),
-          ...saved.shippingDetails,
+          ...shipmentDetailsForCheckout(saved.shippingDetails),
           enabled: true,
-          amountInput: saved.shippingDetails.amountInput !== undefined
-            ? saved.shippingDetails.amountInput
-            : (Number(saved.shippingDetails.amount || 0) > 0 ? String(saved.shippingDetails.amount) : ''),
           legacyAmount: 0,
         });
       } else {
@@ -16420,9 +16419,8 @@ function PosTillSession() {
       if (isShipmentEnabled(h.shippingDetails?.enabled)) {
         setShippingDetails({
           ...emptyShipment(),
-          ...h.shippingDetails,
+          ...shipmentDetailsForCheckout(h.shippingDetails),
           enabled: true,
-          amountInput: h.shippingDetails.amount ? String(h.shippingDetails.amount) : '',
           legacyAmount: 0,
         });
       } else {
@@ -16648,16 +16646,15 @@ function PosTillSession() {
     return sum + (row.lineTotal - row.lineTotal / (1 + rate / 100));
   }, 0));
   const taxableAmount = round2(billValue - tax);
-  /* Final Net Amount rounds once to the nearest whole rupee (>= 0.50 up, < 0.50 down)
-     without altering GST, taxable amount, discounts, or line totals. */
-  const rawNetAmount = round2(billValue + Number(shipping || 0));
+  const checkoutPayable = posPayableWithShipment(billValue, shipping, computedShipping, editMeta?.savedAmounts);
   const exchangeCheckout = !editId && (rows.some(row => row.isReturn) || Boolean(exchangeReturnId));
   const returnValue = -round2(rows.filter(row => row.isReturn).reduce((sum, row) => sum + row.lineTotal, 0));
-  const replacementSubtotal = round2(rows.filter(row => !row.isReturn).reduce((sum, row) => sum + row.lineTotal, Number(shipping || 0)));
+  const replacementProducts = rows.filter(row => !row.isReturn).reduce((sum, row) => sum + row.lineTotal, 0);
+  const replacementPayable = posPayableWithShipment(replacementProducts, shipping, computedShipping);
   const loadedCredit = exchangeReturnId ? existingExchangeCredit : null;
-  const exchange = exchangeCheckout ? exchangeAmounts(replacementSubtotal, loadedCredit?.total ?? returnValue,
-    loadedCredit?.available ?? returnValue) : null;
-  const netAmount = exchange?.settlementDue ?? roundRupee(rawNetAmount);
+  const exchange = exchangeCheckout ? exchangeAmounts(replacementPayable, loadedCredit?.total ?? returnValue,
+    loadedCredit?.available ?? returnValue, { roundReplacement: false }) : null;
+  const netAmount = exchange?.settlementDue ?? checkoutPayable;
 
 
 
@@ -17042,7 +17039,7 @@ function PosTillSession() {
       {/* new code without tax add on top of bill value */}
       <div><div className="text-cell">Taxable Amt</div><div>{money(taxableAmount)}</div><div className="text-[11px] text-danger">Tax: {money(tax)} (inclusive)</div></div>
       
-      <div><div className="text-cell">Net Amount</div><div className="font-bold text-danger">{money(exchangeCheckout ? netAmount : billValue)}</div></div></div><div className="mt-2 grid grid-cols-2 gap-2 text-[13px] md:grid-cols-6">
+      <div><div className="text-cell">Net Amount</div><div className="font-bold text-danger">{money(exchangeCheckout || computedShipping.enabled ? netAmount : billValue)}</div></div></div><div className="mt-2 grid grid-cols-2 gap-2 text-[13px] md:grid-cols-6">
         <div>
           <label className="text-cell block" htmlFor="pos-line-discount-percent">Line Wise Discount %</label>
           <input id="pos-line-discount-percent" className="f-input read-only:cursor-not-allowed read-only:bg-[#f3f4f6]" type="number" min="0" max="100" step="0.01" readOnly={!canDiscount} title={!canDiscount ? cashierPriceLockTitle : undefined} value={lineDiscPct} onWheel={(e) => e.currentTarget.blur()} onChange={(e) => applyLineDiscountPct(e.target.value)} />
@@ -17234,7 +17231,7 @@ function PosTillSession() {
           </div>
         </div>
       )}
-      {showMultiplePay && <MultiplePayDialog isExchange={exchangeCheckout} totalItems={qty} /* WHAT IS LEFT TO COLLECT, not the value of the goods. Redeemed points are a payment the server adds on top of whatever is taken here (see app/api/sell-pos/route.js), so handing this the full figure would have the cashier collect 1000 in cash on a 1000 bill already part-settled by 300 points - and the customer would pay 1300. */ totalPayable={payableAfterPoints} productPayable={billValue} billingType={payMode} showShipmentControls shipmentDetails={shippingDetails} onShipmentChange={setShippingDetails} isInterstate={isInterstate} initialPayments={editId ? (editMeta?.payments || []) : []} initialSellNote={editId ? (editMeta?.sellNote || '') : ''} initialStaffNote={editId ? (editMeta?.staffNote || '') : ''} initialSalesChannel={editId ? (editMeta?.salesChannel || '') : ''} onClose={() => setShowMultiplePay(false)} onSubmit={submitPayment} saving={submitting} />}
+      {showMultiplePay && <MultiplePayDialog isExchange={exchangeCheckout} totalItems={qty} /* WHAT IS LEFT TO COLLECT, not the value of the goods. Redeemed points are a payment the server adds on top of whatever is taken here (see app/api/sell-pos/route.js), so handing this the full figure would have the cashier collect 1000 in cash on a 1000 bill already part-settled by 300 points - and the customer would pay 1300. */ totalPayable={payableAfterPoints} productPayable={roundRupee(exchangeCheckout ? replacementProducts : billValue)} billingType={payMode} showShipmentControls shipmentDetails={shippingDetails} onShipmentChange={setShippingDetails} isInterstate={isInterstate} initialPayments={editId ? (editMeta?.payments || []) : []} initialSellNote={editId ? (editMeta?.sellNote || '') : ''} initialStaffNote={editId ? (editMeta?.staffNote || '') : ''} initialSalesChannel={editId ? (editMeta?.salesChannel || '') : ''} onClose={() => setShowMultiplePay(false)} onSubmit={submitPayment} saving={submitting} />}
 
       {showReturnModal && editId && (
         <PosInvoiceReturnModal

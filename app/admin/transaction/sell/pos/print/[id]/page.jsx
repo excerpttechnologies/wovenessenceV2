@@ -1286,7 +1286,7 @@ import { uomTypeOf } from '@/lib/barcodeUnits';
 import { shareWhatsApp, shareEmail, shareInstagram } from '@/lib/shareRoutes';
 import { round2 as r2, roundRupee } from '@/lib/posRounding';
 import { posLinePricing } from '@/lib/posPricing';
-import { resolveInvoiceShipping, SHIPMENT_SAC_CODE } from '@/lib/posShipping';
+import { posPayableWithShipment, resolveInvoiceShipping, SHIPMENT_SAC_CODE } from '@/lib/posShipping';
 /* the logo is read straight from bill-template/ at the project root - an
    import, so Next bundles it; nothing is copied into public/ */
 import logoFile from '@/bill-template/posinvoice-temp.png';
@@ -1525,7 +1525,7 @@ export default function PrintPosPage() {
   const cgst = ship.enabled ? r2(productCgst + ship.cgst) : productCgst;
   const sgst = ship.enabled ? r2(productSgst + ship.sgst) : productSgst;
   const igst = ship.enabled ? r2(ship.igst) : 0;
-  const netAmount = doc.totalAmount != null ? r2(doc.totalAmount) : roundRupee(netSum + shipping);
+  const netAmount = doc.totalAmount != null ? r2(doc.totalAmount) : posPayableWithShipment(netSum, shipping, ship);
 
   /* THE SHARE MESSAGE - built exactly as on the View POS screen
      (components/PosInvoiceView.jsx). Whole rupees, as on the till. */
@@ -2051,23 +2051,23 @@ export default function PrintPosPage() {
           <div>
             <div className="font-bold">Payment Mode:</div>
             {[...paidBy.entries()].map(([m, a]) => (
-              <div key={m} className="flex justify-between gap-1"><span className="truncate">{m}</span><span>{inr0(a)}</span></div>
+              <div key={m} className="flex justify-between gap-1"><span className="truncate">{m}</span><span>{ship.enabled ? inr(a) : inr0(a)}</span></div>
             ))}
             {doc.exchangeRefundAmount > 0 && (
               <div className="flex justify-between gap-1"><span>Exchange Refund Paid</span><span>{inr(doc.exchangeRefundAmount)}</span></div>
             )}
             {changeReturn > 0 && (
-              <div className="flex justify-between gap-1"><span>Refund</span><span>{inr0(changeReturn)}</span></div>
+              <div className="flex justify-between gap-1"><span>Refund</span><span>{ship.enabled ? inr(changeReturn) : inr0(changeReturn)}</span></div>
             )}
             {Number(doc.sellDue || 0) > 0 && (
-              <div className="flex justify-between gap-1"><span>Due</span><span>{inr0(doc.sellDue)}</span></div>
+              <div className="flex justify-between gap-1"><span>Due</span><span>{ship.enabled ? inr(doc.sellDue) : inr0(doc.sellDue)}</span></div>
             )}
           </div>
           <div>
             {ship.enabled && ship.totalAmount > 0 ? (
               <>
                 <div className="flex justify-between gap-1"><span>Product Sub</span><span>{inr(netSum)}</span></div>
-                <div className="flex justify-between gap-1"><span>Ship - {ship.providerLabel}</span><span>{inr(ship.taxableAmount)}</span></div>
+                <div className="flex justify-between gap-1"><span>Ship Taxable - {ship.providerLabel}</span><span>{inr(ship.taxableAmount)}</span></div>
                 {ship.igst > 0 ? (
                   <div className="flex justify-between gap-1"><span>Ship IGST {r2(ship.gstRate)}%</span><span>{inr(ship.igst)}</span></div>
                 ) : ship.totalGst > 0 ? (
@@ -2076,6 +2076,7 @@ export default function PrintPosPage() {
                     <div className="flex justify-between gap-1"><span>Ship SGST {r2(ship.gstRate / 2)}%</span><span>{inr(ship.sgst)}</span></div>
                   </>
                 ) : null}
+                <div className="flex justify-between gap-1"><span>Ship GST</span><span>{inr(ship.totalGst)}</span></div>
                 <div className="flex justify-between gap-1 font-semibold"><span>Total Ship</span><span>{inr(ship.totalAmount)}</span></div>
               </>
             ) : (
@@ -2086,7 +2087,7 @@ export default function PrintPosPage() {
             <div className="flex justify-between gap-1"><span>SGST</span><span>{inr(sgst)}</span></div>
             {igst > 0 && <div className="flex justify-between gap-1"><span>IGST</span><span>{inr(igst)}</span></div>}
             <div className="flex justify-between gap-1"><span>Round Off</span><span>{inr(roundOff)}</span></div>
-            <div className="flex justify-between gap-1 border-t border-black font-bold"><span>Net Amt</span><span>{doc.exchangeSettlementAmount != null ? inr(netAmount) : inr0(netAmount)}</span></div>
+            <div className="flex justify-between gap-1 border-t border-black font-bold"><span>Net Amt</span><span>{ship.enabled || doc.exchangeSettlementAmount != null ? inr(netAmount) : inr0(netAmount)}</span></div>
           </div>
         </div>
         {loyaltyPointsEarned > 0 && (
@@ -2345,16 +2346,16 @@ function SheetInvoice({
       <div className="mt-1.5 grid grid-cols-2 gap-x-8">
         <div>
           <div className="font-bold">Payment Mode:</div>
-          {[...paidBy.entries()].map(([m, a]) => <Line key={m} label={m}>{inr0(a)}</Line>)}
+          {[...paidBy.entries()].map(([m, a]) => <Line key={m} label={m}>{t.ship?.enabled ? inr(a) : inr0(a)}</Line>)}
           {t.exchangeRefundAmount > 0 && <Line label="Exchange Refund Paid">{inr(t.exchangeRefundAmount)}</Line>}
-          {changeReturn > 0 && <Line label="Refund">{inr0(changeReturn)}</Line>}
-          {Number(doc.sellDue || 0) > 0 && <Line label="Due">{inr0(doc.sellDue)}</Line>}
+          {changeReturn > 0 && <Line label="Refund">{t.ship?.enabled ? inr(changeReturn) : inr0(changeReturn)}</Line>}
+          {Number(doc.sellDue || 0) > 0 && <Line label="Due">{t.ship?.enabled ? inr(doc.sellDue) : inr0(doc.sellDue)}</Line>}
         </div>
         <div>
           {t.ship?.enabled && t.ship.totalAmount > 0 ? (
             <>
               <Line label="Product Subtotal">{inr(t.netSum)}</Line>
-              <Line label={`Shipment Charges – ${t.ship.providerLabel}`}>{inr(t.ship.taxableAmount)}</Line>
+              <Line label={`Shipment Taxable Value – ${t.ship.providerLabel}`}>{inr(t.ship.taxableAmount)}</Line>
               {t.ship.igst > 0 ? (
                 <Line label={`Shipment IGST ${r2(t.ship.gstRate)}%`}>{inr(t.ship.igst)}</Line>
               ) : t.ship.totalGst > 0 ? (
@@ -2363,6 +2364,7 @@ function SheetInvoice({
                   <Line label={`Shipment SGST ${r2(t.ship.gstRate / 2)}%`}>{inr(t.ship.sgst)}</Line>
                 </>
               ) : null}
+              <Line label="Shipment GST">{inr(t.ship.totalGst)}</Line>
               <div className="font-semibold"><Line label="Total Shipment Charges">{inr(t.ship.totalAmount)}</Line></div>
             </>
           ) : (
@@ -2374,7 +2376,7 @@ function SheetInvoice({
           {t.igst > 0 && <Line label="IGST">{inr(t.igst)}</Line>}
           <Line label="Round Off">{inr(t.roundOff)}</Line>
           <div className="mt-0.5 flex justify-between gap-2 border-t border-black pt-0.5 font-bold" style={{ fontSize: '1.2em' }}>
-            <span>Final Payable</span><span>{t.exchangeSettlementAmount != null ? inr(t.netAmount) : inr0(t.netAmount)}</span>
+            <span>Final Payable</span><span>{t.ship?.enabled || t.exchangeSettlementAmount != null ? inr(t.netAmount) : inr0(t.netAmount)}</span>
           </div>
         </div>
       </div>

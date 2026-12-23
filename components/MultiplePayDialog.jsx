@@ -81,6 +81,7 @@ export default function MultiplePayDialog({
   const [selectedIndex, setSelectedIndex] = useState(
     () => initialPayments.findIndex((p) => Number(p.amount || 0) > 0)
   );
+  const [autoPayIndex, setAutoPayIndex] = useState(null);
   const [sellNote, setSellNote] = useState(initialSellNote);
   const [staffNote, setStaffNote] = useState(initialStaffNote);
   /* Recorded on the bill, not inferred later: "Instagram" only when the
@@ -108,12 +109,16 @@ export default function MultiplePayDialog({
 
   function removeMethod(index) {
     setShipError('');
+    setAutoPayIndex(null);
     setPayments((current) => current.filter((_, i) => i !== index));
   }
 
   function updatePayment(index, key, value) {
     setShipError('');
-    if (key === 'amount') setShipmentEditedAfterPay(false);
+    if (key === 'amount') {
+      setShipmentEditedAfterPay(false);
+      setAutoPayIndex(null);
+    }
     setPayments((current) => current.map((payment, i) => i === index ? { ...payment, [key]: value } : payment));
   }
 
@@ -128,6 +133,7 @@ export default function MultiplePayDialog({
     setShipError('');
     setShipmentEditedAfterPay(false);
     setSelectedIndex(index);
+    setAutoPayIndex(index);
     const payableText = String(targetPayable);
     setPayments((current) => current.map((payment, i) => (
       i === index
@@ -138,7 +144,15 @@ export default function MultiplePayDialog({
 
   function handleShipmentChange(next) {
     setShipError('');
-    if (totalPaying > 0) setShipmentEditedAfterPay(true);
+    if (autoPayIndex !== null) {
+      const currentShipment = shipmentTotals.enabled ? shipmentTotals.totalAmount : Number(shipmentDetails?.legacyAmount || 0);
+      const nextPayable = Math.max(0, round2(payable - currentShipment + next.totalAmount));
+      setPayments((current) => current.map((payment, i) => (
+        i === autoPayIndex ? { ...payment, amount: String(nextPayable) } : payment
+      )));
+    } else if (totalPaying > 0) {
+      setShipmentEditedAfterPay(true);
+    }
     onShipmentChange?.(next);
   }
 

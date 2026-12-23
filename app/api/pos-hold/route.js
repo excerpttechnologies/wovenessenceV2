@@ -13,6 +13,7 @@ import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess
 import { cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
 import { round2, roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
+import { posPayableWithShipment } from '@/lib/posShipping';
 import { handler } from '@/lib/apiError';
 
 /* A PARKED BILL IS PART OF MAKING A SALE, not a document of its own, so it
@@ -181,6 +182,9 @@ export const POST = handler(async (req) => {
   if (!shipResolved.ok) {
     return json({ error: shipResolved.error, code: shipResolved.code }, 422);
   }
+  const products = round2(pricedItems.reduce((sum, line) => (
+    sum + (line?.isReturn ? -1 : 1) * Number(line?.netAmount || 0)
+  ), 0));
 
   const doc = {
     businessId: holdBusinessId,
@@ -205,11 +209,9 @@ export const POST = handler(async (req) => {
     items: pricedItems,
     shipping: shipResolved.shipping,
     shippingDetails: shipResolved.shippingDetails,
-    totalAmount: roundRupee(
-      round2(pricedItems.reduce((sum, l) => sum + (l?.isReturn ? -1 : 1) * Number(l?.netAmount || 0), 0) + shipResolved.shipping)
-      || data.totalAmount
-      || 0,
-    ),
+    totalAmount: shipResolved.shippingDetails?.enabled
+      ? posPayableWithShipment(products, shipResolved.shipping, shipResolved.shippingDetails)
+      : roundRupee(products || data.totalAmount || 0),
     totalQty: Number(data.totalQty || 0),
     createdByUserId: cashierOwnerId(session),
     createdBy: session?.name || session?.email || '',

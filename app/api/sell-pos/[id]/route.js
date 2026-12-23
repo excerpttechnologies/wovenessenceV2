@@ -589,6 +589,7 @@ import { withTransaction, returnSoldUnits, loadUnits, sellUnits, BARCODE_STATUS,
 import { roleScreenDenial } from '@/lib/roles';
 import { roundRupee } from '@/lib/posRounding';
 import { resolveServerPosShipment } from '@/lib/posShippingServer';
+import { posPayableWithShipment } from '@/lib/posShipping';
 import { CASHIER_PRICE_EDIT_ERROR, matchCashierInvoiceLines, restoreSavedPriceFields } from '@/lib/posInvoiceEdit';
 import { posLinePricing, posOfferPrice } from '@/lib/posPricing';
 import { approvalRequired, authorizeCashierEdit, cashierEditApproval, cashierEditDenial, recordCashierEdit } from '@/lib/posEditAuthorization';
@@ -834,6 +835,7 @@ export async function PUT(req, { params }) {
         locationId: target.locationId,
         customerId: body.data?.customerId !== undefined ? body.data.customerId : target.customerId,
         customerSnapshot: body.data?.customerSnapshot !== undefined ? body.data.customerSnapshot : target.customerSnapshot,
+        savedDetails: target.shippingDetails,
         allowLegacyFallback: body.data?.shippingDetails === undefined && !target.shippingDetails?.enabled,
       });
       if (!shipResolved.ok) {
@@ -844,14 +846,21 @@ export async function PUT(req, { params }) {
     } else {
       doc.shipping = round2(target.shipping ?? 0);
     }
-    const rawNetTotal = doc.items?.length
+    const shipment = hasShippingPayload ? doc.shippingDetails : target.shippingDetails;
+    const useItemTotals = doc.items?.length || shipment?.enabled;
+    const rawNetTotal = useItemTotals
       ? round2(itemsSubTotal + doc.shipping)
       : round2(body.data?.totalAmount ?? target.totalAmount ?? 0);
-    doc.totalAmount = roundRupee(rawNetTotal);
+    doc.totalAmount = useItemTotals ? posPayableWithShipment(itemsSubTotal, doc.shipping, shipment, target)
+      : roundRupee(rawNetTotal);
     doc.roundOff = round2(doc.totalAmount - rawNetTotal);
     if (target.exchangeReplacementAmount != null) {
-      const gross = roundRupee(doc.items.filter(line => !line.isReturn)
-        .reduce((sum, line) => sum + Number(line.netAmount || 0), doc.shipping));
+      const products = doc.items.filter(line => !line.isReturn)
+        .reduce((sum, line) => sum + Number(line.netAmount || 0), 0);
+      const originalProducts = (target.items || []).filter(line => !line.isReturn)
+        .reduce((sum, line) => sum + Number(line.netAmount || 0), 0);
+      const gross = round2(doc.shipping) === round2(target.shipping) && round2(products) === round2(originalProducts)
+        ? target.exchangeReplacementAmount : posPayableWithShipment(products, doc.shipping, shipment);
       if (gross !== target.exchangeReplacementAmount || !doc.items.some(line => !line.isReturn)) {
         return json({ error: 'Use the return or exchange workflow to change a settled replacement amount.', code: 'EXCHANGE_TOTAL_LOCKED' }, 409);
       }

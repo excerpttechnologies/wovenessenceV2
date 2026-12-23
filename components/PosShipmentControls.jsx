@@ -24,7 +24,6 @@ export default function PosShipmentControls({
   const enabled = isShipmentEnabled(current.enabled);
   const provider = enabled && SHIPMENT_PROVIDERS.includes(current.provider) ? current.provider : (enabled ? 'Porter' : '');
   const gstRate = current.gstRate ?? 18;
-  const taxInclusive = enabled && Boolean(current.taxInclusive);
   const amountInput = !enabled
     ? ''
     : (current.amountInput !== undefined
@@ -52,7 +51,6 @@ export default function PosShipmentControls({
       enabled: true,
       provider: provider || 'Porter',
       gstRate,
-      taxInclusive,
       amountInput,
       ...patch,
     };
@@ -87,7 +85,6 @@ export default function PosShipmentControls({
               provider: SHIPMENT_PROVIDERS.includes(current.provider) ? current.provider : 'Porter',
               customProvider: current.customProvider || '',
               gstRate: current.gstRate ?? 18,
-              taxInclusive: Boolean(current.taxInclusive),
               amountInput,
             });
           }}
@@ -128,7 +125,7 @@ export default function PosShipmentControls({
             )}
 
             <label className="field-label">
-              Shipment Amount (₹) *
+              Shipment Amount (Incl. GST) *
               <input
                 className="f-input"
                 type="number"
@@ -157,31 +154,19 @@ export default function PosShipmentControls({
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-ink">
-              <input
-                type="checkbox"
-                className="h-3.5 w-3.5 accent-brand"
-                checked={taxInclusive}
-                onChange={(e) => updateField({ taxInclusive: e.target.checked })}
-              />
-              <span>Amount is GST-Inclusive</span>
-            </label>
-
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-inkmuted">
-              <span>Service: <b className="text-ink">{providerDisplayLabel(computed) || '-'}</b></span>
-              <span>Base: <b className="text-ink">₹{fmt2(computed.taxableAmount)}</b></span>
-              {computed.igst > 0 ? (
-                <span>IGST ({computed.gstRate}%): <b className="text-ink">₹{fmt2(computed.igst)}</b></span>
-              ) : (
-                <>
-                  <span>CGST ({computed.gstRate / 2}%): <b className="text-ink">₹{fmt2(computed.cgst)}</b></span>
-                  <span>SGST ({computed.gstRate / 2}%): <b className="text-ink">₹{fmt2(computed.sgst)}</b></span>
-                </>
-              )}
-              <span>Total GST: <b className="text-ink">₹{fmt2(computed.totalGst)}</b></span>
-              <span className="text-brand">Total Shipment: <b>₹{fmt2(computed.totalAmount)}</b></span>
-            </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-inkmuted">
+            <span>Service: <b className="text-ink">{providerDisplayLabel(computed) || '-'}</b></span>
+            <span>Taxable Amount: <b className="text-ink">₹{fmt2(computed.taxableAmount)}</b></span>
+            {isInterstate ? (
+              <span>IGST ({computed.gstRate}%): <b className="text-ink">₹{fmt2(computed.igst)}</b></span>
+            ) : (
+              <>
+                <span>CGST ({computed.gstRate / 2}%): <b className="text-ink">₹{fmt2(computed.cgst)}</b></span>
+                <span>SGST ({computed.gstRate / 2}%): <b className="text-ink">₹{fmt2(computed.sgst)}</b></span>
+              </>
+            )}
+            <span>Total GST: <b className="text-ink">₹{fmt2(computed.totalGst)}</b></span>
+            <span className="text-brand">Total Shipment: <b>₹{fmt2(computed.totalAmount)}</b></span>
           </div>
         </div>
       )}

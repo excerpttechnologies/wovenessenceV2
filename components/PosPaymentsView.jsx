@@ -83,8 +83,8 @@ export default function PosPaymentsView({ id, onBack, backLabel = 'Back', onSave
      on the printed invoice. It belongs to the bill, not to one method, so it
      is shown against the row it was handed back from - the Cash row when
      there is one, else the first row - and the other rows read 0. */
-  const netAmount = roundRupee(doc.totalAmount || 0);
   const ship = resolveInvoiceShipping(doc);
+  const netAmount = ship.enabled ? round2(doc.totalAmount) : roundRupee(doc.totalAmount || 0);
   const changeReturn = Math.max(0, round2(Number(doc.paid || 0) - netAmount));
   const cashRow = displayedPayments.findIndex((p) => String(p.method || '').trim().toLowerCase() === 'cash');
   const changeRow = cashRow === -1 ? 0 : cashRow;
