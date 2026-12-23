@@ -181,14 +181,21 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
       qty: qty.toFixed(2),
     };
   });
-  /* Each HSN row's halves are rounded ONCE, with the remainder carried, by the
-     same helper the money block uses. Halving and rounding each side alone
-     made the two panels of this band disagree: the Tax Summary printed
-     CGST 142.13 / SGST 142.13 while the Return Value beside it printed
-     142.13 / 142.12, for one and the same return. */
+  const { supplierCode } = printData;
+  const supplierName = dash(printData.supplierName || row.supplierName || items[0]?.supplierName);
+  const supplierAddress = postalLines(printData.parcel?.recipient, true);
+  const supplierGstNo = dash(row.vendorGstNo || printData.vendorGstNo);
+
+  /* Interstate (IGST) vs intrastate (CGST/SGST) determined dynamically from
+     the 2-digit GST state codes on the supplier GSTIN vs company GSTIN. */
+  const supStateCode = String(supplierGstNo || '').match(/^\d{2}/)?.[0] || '';
+  const coStateCode = String(b.gstin || '').match(/^\d{2}/)?.[0] || '';
+  const isIgst = Boolean(supStateCode && coStateCode && supStateCode !== coStateCode);
+
   const hsnRows = [...hsnMap.values()].map((r) => {
+    if (isIgst) return { ...r, igst: num(r.tax.toFixed(2)), cgst: 0, sgst: 0 };
     const [cgst, sgst] = halves(r.tax);
-    return { ...r, cgst, sgst };
+    return { ...r, igst: 0, cgst, sgst };
   });
   const hsnTotal = hsnRows.reduce((a, r) => ({
     taxable: a.taxable + r.taxable,
@@ -201,15 +208,12 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
      the header carries nothing. */
   const subTotal = row.taxable !== undefined && row.taxable !== null ? num(row.taxable) : totalTaxable;
   const gstTotal = row.gst !== undefined && row.gst !== null ? num(row.gst) : hsnTotal.tax;
+  const roundOff = num(row.roundOff);
   const netAmount = row.netAmount !== undefined && row.netAmount !== null
-    ? num(row.netAmount) : subTotal + gstTotal;
+    ? num(row.netAmount) : subTotal + gstTotal + roundOff;
 
-  const gstHalves = halves(gstTotal);
-
-  const { supplierCode } = printData;
-  const supplierName = dash(printData.supplierName || row.supplierName || items[0]?.supplierName);
-  const supplierAddress = postalLines(printData.parcel?.recipient, true);
-  const supplierGstNo = dash(row.vendorGstNo || printData.vendorGstNo);
+  const gstHalves = isIgst ? [0, 0] : halves(gstTotal);
+  const igstTotal = isIgst ? gstTotal : 0;
   const name = (b.name || '').trim();
   const isTempleFabrics = name.toUpperCase() === 'TEMPLE FABRICS';
   const companyName = isTempleFabrics ? 'TEMPLE FABRICS' : name;
@@ -346,11 +350,11 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
                   <tr key={r.hsn + r.pct}>
                     <td>{r.hsn}</td>
                     <td className="grt-n">{money(r.taxable)}</td>
-                    <td className="grt-n">0.00</td>
+                    <td className="grt-n">{isIgst ? money(r.pct) : '0.00'}</td>
                     <td className="grt-n">{money(r.igst)}</td>
-                    <td className="grt-n">{money(r.pct / 2)}</td>
+                    <td className="grt-n">{isIgst ? '0.00' : money(r.pct / 2)}</td>
                     <td className="grt-n">{money(r.cgst)}</td>
-                    <td className="grt-n">{money(r.pct / 2)}</td>
+                    <td className="grt-n">{isIgst ? '0.00' : money(r.pct / 2)}</td>
                     <td className="grt-n">{money(r.sgst)}</td>
                   </tr>
                 ))}
@@ -358,7 +362,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
                   <td>Total</td>
                   <td className="grt-n">{money(hsnTotal.taxable)}</td>
                   <td className="grt-n">-</td>
-                  <td className="grt-n">{money(hsnTotal.igst)}</td>
+                  <td className="grt-n">{money(igstTotal)}</td>
                   <td className="grt-n">-</td>
                   <td className="grt-n">{money(gstHalves[0])}</td>
                   <td className="grt-n">-</td>
@@ -372,10 +376,13 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
             {/* only the figures models/Grt.js actually stores */}
             <div className="grt-money">
               <F label="Before GST" value={money(subTotal)} />
-              <F label="IGST" value={money(hsnTotal.igst)} />
+              <F label="IGST" value={money(igstTotal)} />
               <F label="CGST" value={money(gstHalves[0])} />
               <F label="SGST" value={money(gstHalves[1])} />
               <F label="Total GST" value={money(gstTotal)} />
+              {roundOff !== 0 && (
+                <F label="Round Off" value={(roundOff > 0 ? '+' : '') + money(roundOff)} />
+              )}
               <div className="grt-f grt-net">
                 <span className="grt-f-l">Net Amount</span>
                 <span className="grt-f-v">{money(netAmount)}</span>
