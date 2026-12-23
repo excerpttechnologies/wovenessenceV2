@@ -40,6 +40,16 @@ export const GET = handler(async (req) => {
   const includeDrafts = sp.get('includeDrafts') === '1'
     && can(session, PERMISSIONS.ADMIN_ALL);
 
+  if (sp.get('history') === 'all' && !includeDrafts) {
+    const history = await Release.find({ status: 'published' })
+      .collation({ locale: 'en', numericOrdering: true })
+      .sort({ releaseDate: -1, version: -1 })
+      .lean();
+    const latest = history.find((row) => row.isLatest) || history[0];
+    const releases = history.map((row) => publicRelease({ ...row, isLatest: row === latest }));
+    return send({ latest: releases.find((row) => row.isLatest) || null, releases });
+  }
+
   const filter = includeDrafts ? {} : { status: 'published' };
   const releases = await Release.find(filter)
     .sort({ isLatest: -1, releaseDate: -1, createdAt: -1 })

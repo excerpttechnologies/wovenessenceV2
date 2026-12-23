@@ -55,7 +55,7 @@ export default function ReleaseAnnouncement() {
     setLoading(true);
     setError(false);
 
-    fetch('/api/releases?limit=50', { cache: 'no-store' })
+    fetch('/api/releases?history=all', { cache: 'no-store' })
       .then((response) => {
         if (!response.ok) throw new Error('Could not load release notes.');
         return response.json();
