@@ -2,13 +2,14 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { amountInWords } from '@/lib/amountWords';
+import { roundStepQty, uomBucketOf } from '@/lib/barcodeUnits';
 
 /* ==========================================================================
    GOODS RETURN NOTE - the printable document.
 
    The preview and print portal render the same document. The stored return
-   rates and totals drive the tax and return value sections. The barcode's
-   retail discount and net price are display-only.
+   rates and totals drive the tax and return value sections. The parcel label
+   follows the return note in the same print job.
 
    IGST is 0 and the tax is split CGST/SGST in halves. That is not an
    assumption made here - it is what the GRT screen has always shown, and it
@@ -51,6 +52,53 @@ function F({ label, value }) {
       <span className="grt-f-l">{label}</span>
       <span className="grt-f-v">{value}</span>
     </div>
+  );
+}
+
+function ParcelAddress({ label, address, recipient = false }) {
+  const locality = [address.city, address.state].filter(Boolean).join(', ');
+  const pin = address.zipCode && (recipient ? `PIN - ${address.zipCode}` : address.zipCode);
+  const lastLine = [locality, pin].filter(Boolean).join(recipient ? ', ' : ' - ');
+  return (
+    <div className="grt-parcel-section">
+      <div className="grt-parcel-heading">{label}</div>
+      <div className="grt-parcel-name">{dash(address.name)}</div>
+      {address.addressLines.map((line, index) => <div key={index}>{line}</div>)}
+      {lastLine && <div>{lastLine}</div>}
+      {address.phone && <div>Tel: {address.phone}</div>}
+      {address.gstin && <strong className="grt-parcel-gstin">GSTIN: {address.gstin}</strong>}
+    </div>
+  );
+}
+
+function ParcelLabel({ row, parcel, items, itemDetails }) {
+  const quantities = new Map();
+  items.forEach((item, index) => {
+    const unit = uomBucketOf(itemDetails[index] || item);
+    quantities.set(unit, (quantities.get(unit) || 0) + num(item.qty));
+  });
+  const showUnit = quantities.size > 1 || !quantities.has('PCS');
+  const docDate = new Date(row.grtDate);
+  const date = row.grtDate && !Number.isNaN(docDate.getTime())
+    ? docDate.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '-';
+
+  return (
+    <section className="grt-parcel" aria-label="Parcel address label">
+      <ParcelAddress label="To:" address={parcel.recipient} recipient />
+      <ParcelAddress label="From:" address={parcel.sender} />
+      <footer className="grt-parcel-footer">
+        <div>
+          <div><strong>Doc No.:</strong> {dash(row.grtNo)}</div>
+          <div><strong>Date:</strong> {date}</div>
+        </div>
+        <div>
+          <strong>Total Qty:</strong>
+          {quantities.size === 0 ? <div>{dash(row.qty)}</div> : [...quantities].map(([unit, qty]) => (
+            <div key={unit}>{roundStepQty(qty, 6)}{showUnit ? ` ${unit}` : ''}</div>
+          ))}
+        </div>
+      </footer>
+    </section>
   );
 }
 
@@ -228,8 +276,6 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
         {/* ------------------------------------------------ the items ----- */}
         <table className="prn-tbl grt-tbl">
           <colgroup>
-            {/* real millimetres, summing to exactly the 194mm printable
-                width of A4 portrait at 8mm margins - see globals.css */}
             <col className="c-sl" /><col className="c-qty" /><col className="c-bc" />
             <col className="c-reference" /><col className="c-description" />
             <col className="c-hsn" /><col className="c-amt" /><col className="c-amt" />
@@ -268,14 +314,11 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
           </tbody>
         </table>
 
-        {/* ------------------------------- tax summary | money totals ----- */}
-        <div className="grt-band grt-two grt-keep">
+        {/* ------------------------------- tax summary and money totals ----- */}
+        <div className="grt-summary">
           <div className="grt-col">
             <div className="grt-sec">Tax Summary</div>
             <table className="prn-tbl grt-tax">
-              {/* this table is table-layout:fixed too, so without stated
-                  widths its eight columns would divide the half-band equally
-                  and clip "5685.00" - see the budget in globals.css */}
               <colgroup>
                 <col className="x-hsn" /><col className="x-tax" />
                 <col className="x-pct" /><col className="x-amt" />
@@ -316,7 +359,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
               </tbody>
             </table>
           </div>
-          <div className="grt-col grt-col-r">
+          <div className="grt-col grt-keep">
             <div className="grt-sec">Return Value</div>
             {/* only the figures models/Grt.js actually stores */}
             <div className="grt-money">
@@ -346,7 +389,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
           </div>
         </div>
       </div>
-
+      <ParcelLabel row={row} parcel={printData.parcel} items={items} itemDetails={printData.lines} />
     </div>
   );
 

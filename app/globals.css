@@ -1115,57 +1115,9 @@ html {
 /* ==========================================================================
    GOODS RETURN NOTE - the printable document (components/GrtPrintDocument).
 
-   TWO REPRESENTATIONS, ONE RECORD. .grt-screen is the ERP preview the
-   operator has always used and is hidden on paper; .grt-print is the
-   document and is hidden on screen. They bind to the same row object, so
-   they cannot disagree about a figure, and the screen is left alone.
-
-   ---- WHY A NUMBER CAME OUT IN TWO PIECES ------------------------------
-   The block that used to sit here ended with
-
-       .preview-doc table th,
-       .preview-doc table td { padding: 2px 3px; word-break: break-word; }
-
-   and that second declaration was the whole of the reported defect: the
-   columns were laid out by `table-layout: auto` across whatever the paper
-   allowed, which left the money columns narrower than their contents, and
-   `word-break: break-word` permits a break INSIDE a word when a column is
-   too narrow. To CSS a number is one word - so 1895 wrapped as "18" over
-   "95". Both declarations are gone, and the rules below make the break
-   illegal (nowrap on every value) AND stop the column being too narrow
-   (fixed layout over a colgroup whose shares total 100%).
-
-   ---- WIDTH BUDGET ------------------------------------------------------
-   Nine columns rather than fifteen - the tax figures moved to their own
-   summary - so each gets far more room than before. A4 portrait at 12mm
-   margins leaves 186mm. At 8pt a digit advances about 1.4mm, so a .c-amt
-   column at 11% = 20.5mm holds "123456.00" (9 characters, 12.6mm) with room
-   to spare, and Item Name's 22% = 40.9mm carries a long style description.
-
-   There is deliberately NO application footer. The brief asks that the page
-   not print a second footer beneath the browser's own, and a page cannot
-   switch the browser's off - that is the "Headers and footers" checkbox in
-   the print dialog. So the document ends at the signatures.
-
-   ---- THE A4 BUDGET, IN MILLIMETRES -------------------------------------
-   @page is A4 portrait at 8mm, so the printable box is 194mm x 281mm and the
-   sheet is sized in mm to match rather than in percentages of an unknown
-   viewport. Every column below is a real width, and they are chosen so the
-   table can never be wider than the paper:
-
-     SL NO 10 + BARCODE 20 + REFERENCE 15 + DESCRIPTION 45 + HSN 16
-     + PUR RATE 18 + FINAL RATE 18 + DISCOUNT 15 + NET PRICE 22 + QTY 15 = 194mm
-
-   Vertically, at 8px/1.2 the fixed furniture costs roughly: letterhead 18mm,
-   title 6, supplier band 14, document band 17, table head + total 10, tax and
-   value band 18, words 5, signatures 22 - about 110mm. That leaves ~170mm of
-   the 281, and an item row is about 3.4mm, so roughly FIFTY lines fit on the
-   first sheet before a second is needed. The largest GRT in this database has
-   three.
-
-   Nothing here scales the page with transform or zoom. A scaled page prints
-   blurred and its margins stop meaning anything; the fit comes from the
-   widths, the type sizes and the three-column detail bands instead.
+   The preview and body-level print portal share a document. The return
+   uses the A4 printable width and flows across pages. The parcel label
+   starts on a fresh printed page after the last return page.
    ========================================================================== */
 /* the portal host never shows on screen; it exists only to be printed */
 #grt-print-root { display: none; }
@@ -1203,6 +1155,11 @@ html {
   /* the screen preview never reaches paper (its whole subtree is gone with
      the shell above); this is belt and braces */
   .grt-screen { display: none !important; }
+  .grt-parcel {
+    break-before: page;
+    page-break-before: always;
+    margin-top: 0 !important;
+  }
 }
 
 .grt-screen { overflow-x: auto; padding: 16px; }
@@ -1218,31 +1175,30 @@ html {
     padding: 0;
   }
   .grt-sheet {
-    width: 194mm;
-    max-width: 194mm;
+    width: 100%;
     border: 0.5pt solid #000;
     color: #000;
-    font-size: 8px;
+    font-size: 16px;
     line-height: 1.2;
-    overflow: hidden;
+    overflow-wrap: anywhere;
   }
 
   /* ---- bands ---------------------------------------------------------- */
   .grt-band { border-bottom: 0.5pt solid #000; padding: 1.5mm 2mm; }
-  .grt-head { text-align: center; padding: 2mm; }
-  .grt-co { font-size: 14px; font-weight: 700; line-height: 1.2; }
+  .grt-head { text-align: center; padding: 2mm; break-inside: avoid; }
+  .grt-co { font-size: 28px; font-weight: 700; line-height: 1.2; }
   .grt-head div { line-height: 1.2; }
   .grt-contact a { color: inherit; }
   .grt-title {
     text-align: center;
-    font-size: 14px;
+    font-size: 28px;
     font-weight: 700;
     letter-spacing: .1em;
     text-transform: uppercase;
     padding: 1mm 2mm;
   }
   .grt-sec {
-    font-size: 9px;
+    font-size: 18px;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: .03em;
@@ -1255,10 +1211,10 @@ html {
      Three columns turn eleven stacked lines into four rows, which is most of
      what buys the one-page fit. column-gap is generous, row-gap is not:
      vertical space is the scarce one. */
-  .grt-grid { display: grid; column-gap: 4mm; row-gap: 0.4mm; }
+  .grt-grid { display: grid; column-gap: 3mm; row-gap: 0.7mm; }
   .grt-g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grt-g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .grt-f { display: flex; gap: 1.5mm; min-width: 0; }
+  .grt-f { display: flex; gap: 1.5mm; min-width: 0; break-inside: avoid; }
   /* min-width: 0 is what makes the basis real - a flex item's default
      min-width is auto, so a label longer than its share would otherwise
      floor the item at its own min-content and knock the values out of line */
@@ -1266,10 +1222,8 @@ html {
   .grt-f-l::after { content: ':'; }
   .grt-f-v { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: break-word; }
 
-  /* two-column band, used by the tax + value summary */
-  .grt-two { display: grid; grid-template-columns: 1fr 1fr; padding: 0; }
-  .grt-two .grt-col { padding: 1.5mm 2mm; min-width: 0; }
-  .grt-two .grt-col-r { border-left: 0.5pt solid #000; }
+  .grt-summary .grt-col { padding: 1.5mm 2mm; min-width: 0; border-bottom: 0.5pt solid #000; }
+  .grt-summary .grt-sec { break-after: avoid; }
 
   /* ---- the item table -------------------------------------------------- */
   .grt-tbl, .grt-tax {
@@ -1278,35 +1232,18 @@ html {
     min-width: 0 !important;
     border: 0;
   }
-  /* !important because `.prn-tbl { font-size: 13px }` is declared LOWER DOWN
-     THIS FILE and is also a single class, so without it the later rule wins
-     and the sheet prints far larger than the column budget allows - and
-     since the cells are nowrap + overflow:hidden the surplus is silently
-     CLIPPED rather than wrapped. Scoped to @media print and to .grt-*, so
-     .prn-tbl still governs the GRC print, the tax invoice, the purchase
-     invoice and the challan unchanged. */
-  .grt-tbl { width: 194mm !important; font-size: 8px !important; }
-  .grt-tax { width: 100% !important; font-size: 7.5px !important; }
+  /* Override the later shared .prn-tbl rule for GRT only. */
+  .grt-tbl { width: 100% !important; font-size: 16px !important; }
+  .grt-tax { width: 100% !important; font-size: 15px !important; }
   .grt-tbl th, .grt-tbl td,
   .grt-tax th, .grt-tax td {
     border: 0.5pt solid #000;
-    padding: 0.5mm 0.8mm !important;
-    /* NO value may break mid-way: not a rate, a quantity, a barcode, an HSN
-       or an item code. word-break: normal undoes any inherited break-word;
-       white-space: nowrap keeps one number on one line. */
-    white-space: nowrap;
-    word-break: normal !important;
-    overflow-wrap: normal !important;
-    overflow: hidden;
-  }
-  .grt-tbl td.c-reference, .grt-tbl td.c-description {
+    padding: 0.8mm !important;
     white-space: normal;
+    word-break: normal !important;
     overflow-wrap: anywhere !important;
+    overflow: visible;
   }
-  /* A HEADING IS A PHRASE, NOT A VALUE. The nowrap above stops a NUMBER
-     splitting; left on the header row it would clip "NET RETAIL PRICE"
-     instead - and .prn-tbl centres header text, so it would clip at BOTH
-     ends. Headings wrap onto a second line; line-height keeps that cheap. */
   .grt-tbl thead th, .grt-tax thead th {
     white-space: normal;
     overflow: visible;
@@ -1325,32 +1262,28 @@ html {
      win on source order and this rule would never paint. */
   tr.grt-total td { border-top: 1pt solid #000 !important; font-weight: 700; }
 
-  /* real millimetres, summing to exactly the 194mm printable width */
-  .grt-tbl .c-sl { width: 10mm; }
-  .grt-tbl .c-qty { width: 15mm; }
-  .grt-tbl .c-bc { width: 20mm; }
-  .grt-tbl .c-reference { width: 15mm; }
-  .grt-tbl .c-description { width: 82mm; }
-  .grt-tbl .c-hsn { width: 16mm; }
-  .grt-tbl .c-amt { width: 18mm; }
+  .grt-tbl .c-sl { width: 7%; }
+  .grt-tbl .c-qty { width: 9%; }
+  .grt-tbl .c-bc { width: 12%; }
+  .grt-tbl .c-reference { width: 10%; }
+  .grt-tbl .c-description { width: 28%; }
+  .grt-tbl .c-hsn { width: 10%; }
+  .grt-tbl .c-amt { width: 12%; }
 
-  /* The Tax Summary shares a half-band with the money block, so it has about
-     93mm. Eight columns with no stated widths would divide that equally
-     under fixed layout - about 11mm each - and "8366.00" needs more than
-     that at 7.5px once padding is taken off, so it would be cut, not
-     wrapped. Percentages are narrow, money columns wide. Shares total 100. */
+  /* Give tax amounts more room than percentages. */
   .grt-tax .x-hsn { width: 15%; }
   .grt-tax .x-tax { width: 19%; }
   .grt-tax .x-pct { width: 10%; }
   .grt-tax .x-amt { width: 12%; }
 
   /* ---- money, words, signatures ---------------------------------------- */
-  .grt-money .grt-f { padding: 0.3mm 0; }
+  .grt-money { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 5mm; }
+  .grt-money .grt-f { padding: 0.4mm 0; }
   .grt-money .grt-f-l { flex: 0 0 55%; }
   .grt-money .grt-f-v { text-align: right; }
-  .grt-net { border-top: 0.5pt solid #000; margin-top: 0.8mm; padding-top: 0.8mm; font-weight: 700; }
-  .grt-net .grt-f-v { font-size: 10px; }
-  .grt-words { font-size: 8px; }
+  .grt-net { grid-column: 1 / -1; border-top: 0.5pt solid #000; margin-top: 0.8mm; padding-top: 0.8mm; font-weight: 700; }
+  .grt-net .grt-f-v { font-size: 20px; }
+  .grt-words { font-size: 16px; }
 
   /* enough room to actually sign, without the blank third of a page the
      earlier version left */
@@ -1367,12 +1300,30 @@ html {
     border-top: 0.5pt solid #000;
     padding-top: 0.6mm;
     margin-top: 9mm;
-    font-size: 8px;
+    font-size: 16px;
   }
-  .grt-for { font-size: 8px; }
+  .grt-for { font-size: 16px; }
   /* a summary block, the words line and the signatures are each meaningless
      split in half, so none of them may straddle a page boundary */
   .grt-keep { break-inside: avoid; page-break-inside: avoid; }
+
+  .grt-parcel {
+    margin-top: 8mm;
+    color: #000;
+    border: 1pt solid #000;
+    font-size: 18pt;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    text-align: left;
+    text-transform: none;
+  }
+  .grt-parcel-section { padding: 9mm 10mm; border-bottom: 1pt solid #000; }
+  .grt-parcel-heading { font-size: 18pt; font-weight: 700; margin-bottom: 2mm; }
+  .grt-parcel-name { font-size: 26pt; font-weight: 700; margin-bottom: 3mm; }
+  .grt-parcel-gstin { display: block; font-size: 20pt; margin-top: 2mm; }
+  .grt-parcel-footer { display: grid; grid-template-columns: 2fr 1fr; font-size: 16pt; break-inside: avoid; }
+  .grt-parcel-footer > div { padding: 5mm 10mm; min-width: 0; }
+  .grt-parcel-footer > div + div { border-left: 1pt solid #000; }
 }
 
 /* ==========================================================================
