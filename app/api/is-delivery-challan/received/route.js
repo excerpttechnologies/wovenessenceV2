@@ -122,6 +122,8 @@ export async function GET(req) {
         $or: [
           { dcNo: rx },
           { toLocationName: rx },
+          { originalDcNos: rx },
+          { 'items.barcodeNo': rx },
           ...(!cashier ? [{ remarks: rx }, { returnReason: rx }] : []),
           ...(matchedDcIds.length ? [{ _id: { $in: matchedDcIds } }] : []),
         ],
@@ -224,10 +226,21 @@ export async function GET(req) {
         ? 'Waiting for the sending business to generate the Sales Invoice.'
         : '',
       ...(!cashier ? {
+        returnDispatchMode: dc.returnDispatchMode || '',
+        financialStatus: dc.financialStatus || '',
+        originalDcNos: Array.isArray(dc.originalDcNos) && dc.originalDcNos.length
+          ? dc.originalDcNos
+          : [...new Set((dc.items || []).map((i) => i.originalDcNo).filter(Boolean))],
+        totalPcs: Number(dc.totalPcs) || 0,
+        totalMtr: Number(dc.totalMtr) || 0,
+        remarks: dc.remarks || '',
+        salesReturnId: dc.salesReturnId ? String(dc.salesReturnId) : '',
+        salesReturnNo: dc.salesReturnNo || '',
+        purchaseReturnId: dc.purchaseReturnId ? String(dc.purchaseReturnId) : '',
         purchaseInvoiceId: piDoc ? String(piDoc._id) : '',
         purchaseInvoiceNo: piDoc?.purchaseInvoiceNo || '',
         sourcePurchaseInvoiceNo: srcPiDoc?.purchaseInvoiceNo || '',
-        purchaseReturnNo: retDoc?.returnNo || '',
+        purchaseReturnNo: dc.purchaseReturnNo || retDoc?.returnNo || '',
         returnReason: dc.returnReason || '',
         rejectionReason: dc.rejectionReason || '',
       } : {}),

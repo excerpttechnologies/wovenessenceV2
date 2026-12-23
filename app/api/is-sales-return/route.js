@@ -11,6 +11,12 @@ import { returnStoreStock, StoreStockError } from '@/lib/storeStock';
 import { postStoreShareAdjustment } from '@/lib/storeProfitSharing';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { withTransaction } from '@/lib/inventory';
+import { createSalesReturnFromRdc, previewSalesReturnForRdc } from '@/lib/interStoreRdc';
+import { InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
+import StoreDeliveryChallan from '@/models/StoreDeliveryChallan';
+import Business from '@/models/Business';
+import CompanyLocation from '@/models/CompanyLocation';
 
 /* /api/is-sales-return - Inter Store Sell Sales Returns.
 
@@ -30,17 +36,105 @@ const SCREEN = { screen: SCREENS.IS_SALES_RETURN, label: 'inter store sales retu
 const json = (d, s = 200) => Response.json(d, { status: s });
 
 export async function GET(req) {
+  const sp = new URL(req.url).searchParams;
+  const mode = sp.get('mode');
+  const previewRdc = sp.get('previewRdc');
+
+  if (mode === 'acceptedRdcs' || previewRdc) {
+    const session = await requireSession();
+    if (!session) return json({ error: 'Unauthorized' }, 401);
+    await dbConnect();
+    const scope = await resolveAuthorizedScope(session, {
+      businessId: sp.get('business'),
+      locationId: sp.get('location'),
+    });
+    if (!scope.ok) return scopeErrorResponse(scope);
+    const denied = await screenDenial({
+      session, ...SCREEN, action: PERM.READ, businessId: scope.businessId || sp.get('business'),
+    });
+    if (denied) return json({ error: denied.message, code: denied.code }, 403);
+
+    if (previewRdc) {
+      try {
+        const preview = await previewSalesReturnForRdc({
+          rdcId: previewRdc,
+          businessId: scope.businessId,
+          locationId: scope.locationId,
+        });
+        return json(preview);
+      } catch (err) {
+        if (err instanceof InterStoreWorkflowError || err.status) {
+          return json({ error: err.message, code: err.code }, err.status || 422);
+        }
+        throw err;
+      }
+    }
+
+    // List accepted RDCs awaiting Warehouse Sales Return
+    const filter = {
+      module: MODULE,
+      dcType: 'return',
+      returnDispatchMode: 'rdc',
+      receivingStatus: 'accepted',
+      status: { $ne: 'cancelled' },
+    };
+    if (scope.locationFilter) filter.toLocationId = scope.locationFilter;
+    else if (scope.businessFilter) filter.toBusinessId = scope.businessFilter;
+
+    if (sp.get('includeCompleted') !== '1') {
+      filter.financialStatus = { $ne: 'completed' };
+    }
+
+    const rdcs = await StoreDeliveryChallan.find(filter)
+      .sort({ acceptedAt: -1, _id: -1 })
+      .limit(100)
+      .lean();
+    const bizIds = [...new Set(rdcs.map((d) => d.businessId).filter(Boolean).map(String))];
+    const locIds = [...new Set(rdcs.map((d) => d.locationId).filter(Boolean).map(String))];
+    const [bizs, locs] = await Promise.all([
+      bizIds.length ? Business.find({ _id: { $in: bizIds } }).select('name businessPrintName').lean() : [],
+      locIds.length ? CompanyLocation.find({ _id: { $in: locIds } }).select('name').lean() : [],
+    ]);
+    const bizMap = new Map(bizs.map((b) => [String(b._id), b.businessPrintName || b.name || '']));
+    const locMap = new Map(locs.map((l) => [String(l._id), l.name || '']));
+
+    return json({
+      rows: rdcs.map((d) => ({
+        _id: String(d._id),
+        dcNo: d.dcNo,
+        dcDate: d.dcDate,
+        acceptedAt: d.acceptedAt,
+        fromBusinessName: bizMap.get(String(d.businessId || '')) || '',
+        fromLocationName: locMap.get(String(d.locationId || '')) || '',
+        originalDcNos: d.originalDcNos || [],
+        totalPcs: Number(d.totalPcs) || 0,
+        totalMtr: Number(d.totalMtr) || 0,
+        totalQty: Number(d.totalQty) || 0,
+        returnReason: d.returnReason || '',
+        financialStatus: d.financialStatus || 'sales_return_pending',
+        salesReturnNo: d.salesReturnNo || '',
+        purchaseReturnNo: d.purchaseReturnNo || '',
+      })),
+    });
+  }
+
   return listStoreDocs(req, {
     Model: StoreSalesReturn,
     ...SCREEN,
     dateField: 'returnDate',
-    searchFields: ['returnNo', 'salesInvoiceNo', 'reason'],
+    searchFields: ['returnNo', 'salesInvoiceNo', 'returnDeliveryChallanNo', 'linkedPurchaseReturnNo', 'reason'],
     sortKeys: ['returnNo', 'returnDate', 'totalQty', 'netValue'],
     refs: ['locationId', 'fromLocationId'],
     /* raised BY the buying store (`locationId`), against the store that
        issued the invoice (`fromLocationId`) */
     fromField: 'fromLocationId',
     toField: 'locationId',
+    hooks: async ({ filter }) => ({
+      filter: {
+        ...filter,
+        $and: [...(filter.$and || []), { sourceType: { $ne: 'purchaseReturn' } }],
+      },
+    }),
   });
 }
 
@@ -63,6 +157,32 @@ export async function POST(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const data = body.data || {};
+  if (data.rdcId) {
+    if (!isValidObjectId(scope.businessId) || !isValidObjectId(scope.locationId)) {
+      return json({ error: 'Select the receiving Warehouse business and location in the top bar.' }, 422);
+    }
+    try {
+      const result = await withTransaction((dbSession) => createSalesReturnFromRdc({
+        rdcId: data.rdcId,
+        businessId: scope.businessId,
+        locationId: scope.locationId,
+        finYear: body.finYear || '',
+        returnDate: data.returnDate || new Date(),
+        user: session,
+        session: dbSession,
+      }));
+      return json({
+        ...result,
+        id: result.salesReturns[0]?.id,
+        returnNo: result.salesReturns[0]?.returnNo,
+      });
+    } catch (err) {
+      if (err instanceof InterStoreWorkflowError || err.status) {
+        return json({ error: err.message, code: err.code }, err.status || 422);
+      }
+      throw err;
+    }
+  }
   if (!isValidObjectId(body.business)) return json({ error: 'Select a business in the top bar first.' }, 422);
   if (!isValidObjectId(body.location)) return json({ error: 'Select the store returning the goods in the top bar.' }, 422);
   if (!isValidObjectId(data.salesInvoiceId)) return json({ error: 'Select the original Sales Invoice.' }, 422);

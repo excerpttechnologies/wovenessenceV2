@@ -3,6 +3,9 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
+import Business from '@/models/Business';
+import CompanyLocation from '@/models/CompanyLocation';
+import { effectiveGstinOf } from '@/lib/storeLocations';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 
 /* /api/is-sales-return/<id> - read one.
@@ -36,7 +39,33 @@ export async function GET(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  return json({ doc: { ...doc, _id: String(doc._id) } });
+  const [whBiz, whLoc, retLoc] = await Promise.all([
+    doc.businessId ? Business.findById(doc.businessId).select('name businessPrintName gstin addressLine1 addressLine2 city state zipCode mobile').lean() : null,
+    doc.locationId ? CompanyLocation.findById(doc.locationId).select('name gstin addressLine1 addressLine2 city state zipCode mobile').lean() : null,
+    (doc.returningLocationId || doc.fromLocationId)
+      ? CompanyLocation.findById(doc.returningLocationId || doc.fromLocationId).select('name businessId gstin addressLine1 addressLine2 city state zipCode mobile').lean()
+      : null,
+  ]);
+  const retBizId = doc.returningBusinessId || retLoc?.businessId;
+  const retBiz = retBizId
+    ? await Business.findById(retBizId).select('name businessPrintName gstin addressLine1 addressLine2 city state zipCode mobile').lean()
+    : null;
+
+  return json({
+    doc: {
+      ...doc,
+      _id: String(doc._id),
+      gstAmount: Number(((doc.igstTotal || 0) + (doc.cgstTotal || 0) + (doc.sgstTotal || 0)).toFixed(2)),
+    },
+    parties: {
+      warehouseBusiness: whBiz,
+      warehouseLocation: whLoc,
+      warehouseGstin: effectiveGstinOf(whLoc, whBiz),
+      returningBusiness: retBiz,
+      returningLocation: retLoc,
+      returningGstin: effectiveGstinOf(retLoc, retBiz),
+    },
+  });
 }
 
 export async function DELETE(req, { params }) {

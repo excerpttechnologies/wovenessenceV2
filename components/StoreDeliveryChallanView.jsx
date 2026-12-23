@@ -465,9 +465,9 @@ export default function StoreDeliveryChallanView() {
                 <button
                   type="button"
                   className="btn btn-outline"
-                  onClick={() => router.push(BASE + '/add?mode=return')}
+                  onClick={() => router.push('/admin/transaction/interstoresell/dcreturn/add')}
                 >
-                  <Icon name="plus" size={14} /> Return Delivery Challan to Warehouse
+                  <Icon name="plus" size={14} /> DC Return (RDC)
                 </button>
               </div>
             )}

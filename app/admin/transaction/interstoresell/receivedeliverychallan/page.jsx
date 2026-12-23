@@ -112,7 +112,9 @@ export default function DeliveryChallanReceivedPage() {
           ? `Accepted ${acceptTarget.dcNo}. Consolidated Purchase Invoice will finalize once ${data.pendingSiblingDcs.join(', ')} are accepted.`
           : data.purchaseReturn?.returnNo
             ? `Accepted return ${acceptTarget.dcNo}. Return ${data.purchaseReturn.returnNo} linked.`
-            : `Accepted ${acceptTarget.dcNo}.`;
+            : acceptTarget.returnDispatchMode === 'rdc'
+              ? `Accepted Return DC ${acceptTarget.dcNo}. Physical stock received into Warehouse. Click "Generate Sales Return" to finalize financial returns.`
+              : `Accepted ${acceptTarget.dcNo}.`;
       showToast('ok', msg);
       setAcceptTarget(null);
       setViewRow(null);
@@ -295,6 +297,38 @@ export default function DeliveryChallanReceivedPage() {
                             </button>
                           )}
 
+                          {row.dcType === 'return' && row.returnDispatchMode === 'rdc' && (
+                            <Link
+                              href={'/admin/transaction/interstoresell/dcreturn/' + row._id + '?print=1'}
+                              className="btn btn-sm"
+                              title="Print Return DC"
+                            >
+                              <Icon name="file" size={12} /> Print
+                            </Link>
+                          )}
+
+                          {row.dcType === 'return'
+                            && row.returnDispatchMode === 'rdc'
+                            && row.receivingStatus === 'accepted'
+                            && row.financialStatus !== 'completed'
+                            && !cashier && (
+                              <Link
+                                href={'/admin/transaction/interstoresell/salesreturn/add?rdcId=' + row._id}
+                                className="btn btn-sm btn-primary"
+                              >
+                                Generate Sales Return
+                              </Link>
+                            )}
+
+                          {row.salesReturnId && !cashier && (
+                            <Link
+                              href={'/admin/transaction/interstoresell/salesreturn/' + row.salesReturnId}
+                              className="text-xs font-semibold text-brand underline"
+                            >
+                              SR: {row.salesReturnNo}
+                            </Link>
+                          )}
+
                           {row.purchaseInvoiceId && (
                             <Link
                               href={'/admin/transaction/interstoresell/purchases/' + row.purchaseInvoiceId}
@@ -309,8 +343,24 @@ export default function DeliveryChallanReceivedPage() {
                         )}
                       </td>
                       <td className="font-semibold">
-                        {row.dcNo}
-                        {row.dcType === 'return' && <span className="ml-1.5 pill pill-grey text-[10px]">Return</span>}
+                        <div>{row.dcNo}</div>
+                        <div className="mt-0.5 flex flex-wrap gap-1">
+                          {row.dcType === 'return' ? (
+                            <span className="pill pill-yellow text-[10px]">Return DC (RDC)</span>
+                          ) : (
+                            <span className="pill pill-blue text-[10px]">Normal DC</span>
+                          )}
+                        </div>
+                        {row.dcType === 'return' && row.originalDcNos?.length > 0 && (
+                          <div className="mt-0.5 text-[10.5px] font-normal text-inkmuted">
+                            Orig DC: {row.originalDcNos.join(', ')}
+                          </div>
+                        )}
+                        {row.dcType === 'return' && row.returnReason && (
+                          <div className="mt-0.5 max-w-[200px] truncate text-[10.5px] font-normal text-inkmuted" title={row.returnReason}>
+                            Reason: {row.returnReason}
+                          </div>
+                        )}
                       </td>
                       <td>{fmt('date', row.dcDate)}</td>
                       <td>{row.fromBusinessName || '—'}</td>
@@ -366,6 +416,11 @@ export default function DeliveryChallanReceivedPage() {
                   {viewRow.waitingMessage || 'Review items and linked Sales Invoice before accepting or rejecting.'}
                 </div>
                 <div className="flex items-center gap-2">
+                  {viewRow.dcType === 'return' && viewRow.returnDispatchMode === 'rdc' && (
+                    <Link className="btn btn-outline" href={'/admin/transaction/interstoresell/dcreturn/' + viewRow._id + '?print=1'}>
+                      Print RDC
+                    </Link>
+                  )}
                   {mayReject && !viewRow.warehouseReturnReceipt && (
                     <button
                       type="button"

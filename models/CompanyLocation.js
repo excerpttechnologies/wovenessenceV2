@@ -74,6 +74,9 @@ const CompanyLocationSchema = new mongoose.Schema(
        lib/validate.js passes them through as text, the same way
        PaymentMethod.isActive and PosCounter.status already work. */
     isMediator: { type: String, default: 'No', index: true },
+    /* Optional short code (e.g. HSR, WH, JNR, RRN, SF) used for location-wise
+       document series such as RDCHSR/26/0001. */
+    shortCode: { type: String, default: '' },
   },
   { timestamps: true }
 );

@@ -614,6 +614,18 @@ export const NAV = [
         interStoreModes: ['warehouse_group'],
       },
       {
+        label: 'Sales Return',
+        icon: LuUndo2,
+        href: '/admin/transaction/interstoresell/salesreturn',
+        interStoreModes: ['warehouse_group'],
+      },
+      {
+        label: 'DC Return (RDC)',
+        icon: LuUndo2,
+        href: '/admin/transaction/interstoresell/dcreturn',
+        interStoreModes: ['different_gstin'],
+      },
+      {
         label: 'Purchase Return',
         icon: LuUndo2,
         href: '/admin/transaction/interstoresell/purchasereturn',
@@ -776,7 +788,7 @@ export const NAV = [
             href: '/admin/reports/stock-image'
           },
           {
-            label: 'Stock Gallery View', icon: LuWarehouse,
+            label: 'Library View', icon: LuWarehouse,
             href: '/admin/reports/stock-gallery-view'
           },
           {

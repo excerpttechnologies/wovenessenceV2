@@ -62,9 +62,16 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
           ].filter(Boolean).join(', ')}</div>
         </div>
         <div className={styles.reference}>
-          <div>DC Code. <strong>{doc.dcNo}</strong></div>
+          <div>{isReturn ? 'RDC No.' : 'DC Code.'} <strong>{doc.dcNo}</strong></div>
           <div>Date : {docDate(doc.dcDate)}</div>
-          <div>Reference No. : {doc.referenceNo || doc.refNo || ''}</div>
+          <div>
+            {isReturn ? 'Original DC No. : ' : 'Reference No. : '}
+            {isReturn
+              ? (Array.isArray(doc.originalDcNos) && doc.originalDcNos.length
+                ? doc.originalDcNos.join(', ')
+                : (doc.referenceNo || doc.refNo || [...new Set(items.map((l) => l.originalDcNo).filter(Boolean))].join(', ')))
+              : (doc.referenceNo || doc.refNo || '')}
+          </div>
         </div>
       </div>
       <div className={styles.tableInset}>
@@ -92,6 +99,9 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
         {quantities.map(({ uom, qty }) => (
           <div key={uom}>Total Qty{uom ? ' (' + displayUom(uom) + ')' : ''} : {formatQty.format(qty)}</div>
         ))}
+        {isReturn && (doc.narration || doc.remarks) && (
+          <div style={{ fontWeight: 400, marginTop: '4pt' }}><strong>Narration :</strong> {doc.narration || doc.remarks}</div>
+        )}
       </div>
     </div>
     {/* same dispatch location as the letterhead - "For TEMPLE FABRICS

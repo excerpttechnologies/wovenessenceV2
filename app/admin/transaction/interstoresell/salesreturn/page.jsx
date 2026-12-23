@@ -1,47 +1,201 @@
 'use client';
-import ListView from '@/components/ListView';
 
-/* Inter Store Sell > Sales Return - list.
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import Icon from '@/components/Icon';
+import NumberedPager from '@/components/NumberedPager';
+import { useScope } from '@/components/ScopeContext';
+import { fmt } from '@/lib/format';
 
-   The one document after the challan that moves stock: the returned quantity
-   leaves the buying store and goes back into the selling store, with a
-   movement row for each side. */
-
-const CONFIG = {
-  title: 'Inter Store Sales Returns',
-  addTitle: 'Inter Store Sales Return',
-  basePath: '/admin/transaction/interstoresell/',
-  slugPath: 'salesreturn',
-  endpoint: '/api/is-sales-return',
-  scope: ['business', 'location', 'finYear'],
-  pager: 'numbered',
-  sortable: true,
-  nowrapHead: true,
-  actionIcons: ['view', 'print'],
-  printHref: (r) => '/admin/transaction/interstoresell/salesreturn/print/' + r._id,
-  summaryCards: [
-    { k: 'count', label: 'Total Returns' },
-    { k: 'totalQty', label: 'Total Qty', f: 'amount' },
-    { k: 'netValue', label: 'Total Value', f: 'amount' },
-  ],
-  filters: [
-    { k: 'startDate', label: 'Start Date', type: 'date' },
-    { k: 'endDate', label: 'End Date', type: 'date' },
-  ],
-  columns: [
-    { k: 'returnNo', t: 'Return No' },
-    { k: 'returnDate', t: 'Date', f: 'date' },
-    { k: 'salesInvoiceNo', t: 'Sales Invoice' },
-    { k: 'locationId', t: 'Store', f: 'ref' },
-    { k: 'totalQty', t: 'Total Qty', f: 'amount' },
-    { k: 'taxableValue', t: 'Taxable Value', f: 'amount' },
-    { k: 'igstTotal', t: 'IGST', f: 'amount' },
-    { k: 'cgstTotal', t: 'CGST', f: 'amount' },
-    { k: 'sgstTotal', t: 'SGST', f: 'amount' },
-    { k: 'netValue', t: 'Return Total', f: 'amount' },
-  ],
-};
+const SCREEN = '/admin/transaction/interstoresell/salesreturn';
 
 export default function StoreSalesReturnListPage() {
-  return <ListView cfg={CONFIG} />;
+  const router = useRouter();
+  const { business, location, finYear, businessReady, locationReady, can } = useScope();
+  const scopePending = !businessReady || !locationReady;
+  const mayCreate = can(SCREEN, 'create');
+
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+  const [pages, setPages] = useState(1);
+
+  const [search, setSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  const load = useCallback(async () => {
+    if (scopePending || !business) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const qs = new URLSearchParams({
+        business: business || '',
+        location: location || '',
+        finYear: finYear || '',
+        page: String(page),
+        perPage: String(perPage),
+      });
+      if (search.trim()) qs.set('search', search.trim());
+      if (startDate) qs.set('startDate', startDate);
+      if (endDate) qs.set('endDate', endDate);
+
+      const res = await fetch('/api/is-sales-return?' + qs.toString(), { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not load Sales Returns.');
+      setRows(data.rows || []);
+      setTotal(Number(data.total || 0));
+      setPages(Number(data.totalPages || 1));
+    } catch (err) {
+      setError(err.message || 'Could not load Sales Returns.');
+    } finally {
+      setLoading(false);
+    }
+  }, [scopePending, business, location, finYear, page, perPage, search, startDate, endDate]);
+
+  useEffect(() => { load(); }, [load]);
+
+  return (
+    <div className="space-y-4">
+      {error && <div role="alert" className="flash flash-err">{error}</div>}
+
+      <div className="card">
+        <div className="card-head flex-wrap gap-2">
+          <span className="card-title">Inter Store Sales Returns</span>
+          <span className="flex-1" />
+          <button type="button" className="btn btn-ghost" onClick={load}>
+            <Icon name="refresh" size={14} /> Refresh
+          </button>
+          {mayCreate && (
+            <button type="button" className="btn btn-primary" onClick={() => router.push(SCREEN + '/add')}>
+              <Icon name="plus" size={14} /> Generate Sales Return
+            </button>
+          )}
+        </div>
+
+        <div className="card-body space-y-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+            <input
+              type="text"
+              className="inp"
+              placeholder="Search SR No, RDC No, Sales Invoice, PR No..."
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+            />
+            <input
+              type="date"
+              className="inp"
+              value={startDate}
+              onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
+            />
+            <input
+              type="date"
+              className="inp"
+              value={endDate}
+              onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
+            />
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => { setSearch(''); setStartDate(''); setEndDate(''); setPage(1); }}
+            >
+              Reset Filters
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="dt dt-nowrap-head w-full">
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th>Sales Return No.</th>
+                  <th>Return Date</th>
+                  <th>RDC No.</th>
+                  <th>Returning Branch</th>
+                  <th>Original Sales Invoice No.</th>
+                  <th>Taxable Amount</th>
+                  <th>GST Amount</th>
+                  <th>Net Return Amount</th>
+                  <th>Linked Purchase Return No.</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loading && (
+                  <tr><td colSpan={11} className="dt-empty"><span className="spin" /></td></tr>
+                )}
+                {!loading && rows.length === 0 && (
+                  <tr><td colSpan={11} className="dt-empty">NO INTER STORE SALES RETURNS FOUND.</td></tr>
+                )}
+                {!loading && rows.map((row) => {
+                  const gstAmt = Number(((row.igstTotal || 0) + (row.cgstTotal || 0) + (row.sgstTotal || 0)).toFixed(2));
+                  return (
+                    <tr key={row._id}>
+                      <td>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            className="act-btn act-blue"
+                            title="View Sales Return"
+                            onClick={() => router.push(`${SCREEN}/${row._id}`)}
+                          >
+                            <Icon name="eye" size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            title="Print Sales Return"
+                            onClick={() => router.push(`${SCREEN}/print/${row._id}`)}
+                          >
+                            <Icon name="file" size={13} /> Print
+                          </button>
+                        </div>
+                      </td>
+                      <td className="font-semibold">{row.returnNo}</td>
+                      <td>{fmt('date', row.returnDate)}</td>
+                      <td>
+                        {row.returnDeliveryChallanId
+                          ? <Link className="text-brand underline" href={`/admin/transaction/interstoresell/dcreturn/${row.returnDeliveryChallanId}`}>{row.returnDeliveryChallanNo}</Link>
+                          : (row.returnDeliveryChallanNo || '—')}
+                      </td>
+                      <td>{row.fromLocationId || '—'}</td>
+                      <td>{row.salesInvoiceNo || '—'}</td>
+                      <td className="text-right">{fmt('amount', row.taxableValue)}</td>
+                      <td className="text-right">{fmt('amount', gstAmt)}</td>
+                      <td className="text-right font-semibold">{fmt('amount', row.netValue)}</td>
+                      <td>
+                        {row.linkedPurchaseReturnId
+                          ? <Link className="text-brand underline" href={`/admin/transaction/interstoresell/purchasereturn/${row.linkedPurchaseReturnId}`}>{row.linkedPurchaseReturnNo}</Link>
+                          : (row.linkedPurchaseReturnNo || '—')}
+                      </td>
+                      <td>
+                        <span className="pill pill-green">{row.status || 'Confirmed'}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <NumberedPager
+            page={page}
+            pages={pages}
+            total={total}
+            shown={rows.length}
+            perPage={perPage}
+            onPage={setPage}
+            onPerPage={(n) => { setPerPage(n); setPage(1); }}
+          />
+        </div>
+      </div>
+    </div>
+  );
 }

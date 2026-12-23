@@ -122,6 +122,24 @@ const StoreDeliveryChallanSchema = new mongoose.Schema(
     rejectionReason: { type: String, default: '' },
     purchaseInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'purchaseInvoice', default: null, index: true },
     purchaseReturnId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesReturn', default: null, index: true },
+    purchaseReturnNo: { type: String, default: '' },
+    purchaseReturnIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    purchaseReturnNos: { type: [String], default: [] },
+    salesReturnId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesReturn', default: null, index: true },
+    salesReturnNo: { type: String, default: '' },
+    salesReturnIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    salesReturnNos: { type: [String], default: [] },
+    financialStatus: {
+      type: String,
+      enum: ['', 'sales_return_pending', 'sales_return_generated', 'purchase_return_generated', 'completed', 'cancelled'],
+      default: '',
+      index: true,
+    },
+    rdcPrefix: { type: String, default: '' },
+    originalDcNos: { type: [String], default: [] },
+    totalPcs: { type: Number, default: 0 },
+    totalMtr: { type: Number, default: 0 },
+    narration: { type: String, default: '' },
 
     /* lines are Mixed because a line carries both the trading fields and the
        stock allocation written by lib/storeStock.js (`stockMoves`). The shape
