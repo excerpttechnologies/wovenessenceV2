@@ -1232,7 +1232,7 @@ html {
   .grt-head { text-align: center; padding: 2mm; }
   .grt-co { font-size: 14px; font-weight: 700; line-height: 1.2; }
   .grt-head div { line-height: 1.2; }
-  .grt-contact { display: flex; justify-content: center; gap: 4mm; flex-wrap: wrap; }
+  .grt-contact a { color: inherit; }
   .grt-title {
     text-align: center;
     font-size: 14px;

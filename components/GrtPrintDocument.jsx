@@ -158,10 +158,18 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
   const { supplierCode } = printData;
   const supplierName = dash(printData.supplierName || row.supplierName || items[0]?.supplierName);
   const supplierGstNo = dash(row.vendorGstNo || printData.vendorGstNo);
-  const companyName = b.name || '';
-  const phone = companyName.trim().toUpperCase() === 'TEMPLE FABRICS' ? '9945158629' : b.mobile;
-  const cityLine = [b.city, b.state].filter(Boolean).join(', ')
-    + (b.zipCode ? ' - ' + b.zipCode : '');
+  const name = (b.name || '').trim();
+  const isTempleFabrics = name.toUpperCase() === 'TEMPLE FABRICS';
+  const companyName = isTempleFabrics ? 'TEMPLE FABRICS' : name;
+  const phone = isTempleFabrics ? '9945158629' : b.mobile;
+  const email = b.email?.trim();
+  const headerText = (value) => isTempleFabrics ? value.toUpperCase() : value;
+  const streetLine = [b.addressLine1, b.addressLine2]
+    .map((line) => (line || '').trim().replace(/,+$/, '').replace(/\s*,\s*/g, ', '))
+    .filter(Boolean)
+    .join(', ');
+  const cityLine = [[b.city, b.state].filter(Boolean).join(', '), b.zipCode]
+    .filter(Boolean).join(' - ');
 
   const doc = (
     <div className="grt-print">
@@ -169,14 +177,16 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
         {/* ------------------------------------------------- letterhead --- */}
         <div className="grt-band grt-head">
           {companyName && <div className="grt-co">{companyName}</div>}
-          {b.addressLine1 && <div>{b.addressLine1}</div>}
-          {b.addressLine2 && <div>{b.addressLine2}</div>}
-          {cityLine.trim() && cityLine.trim() !== '-' && <div>{cityLine}</div>}
-          <div className="grt-contact">
-            {phone && <span>TEL: {phone}</span>}
-            {b.email && <span>Email: {b.email}</span>}
-            {b.gstin && <span className="font-bold">GSTIN: {b.gstin}</span>}
-          </div>
+          {streetLine && <div>{headerText(streetLine)}</div>}
+          {cityLine && <div>{headerText(cityLine)}</div>}
+          {(phone || email) && (
+            <div className="grt-contact">
+              {phone && `TEL: ${phone}`}
+              {phone && email && ' | '}
+              {email && <>EMAIL: <a href={`mailto:${email}`}>{headerText(email)}</a></>}
+            </div>
+          )}
+          {b.gstin && <div className="font-bold">GSTIN: {b.gstin}</div>}
         </div>
         <div className="grt-band grt-title">Goods Return Note</div>
 
