@@ -274,14 +274,8 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
             <F label="GRT No." value={dash(row.grtNo)} />
             <F label="GRT Date" value={dash(d(row.grtDate))} />
             <F label="GRC No." value={dash(row.grcNumber)} />
-            <F label="Purchase Group" value={lbl(row.purchaseGroupId)} />
-            <F label="Purchase Term" value={lbl(row.purchaseTermId)} />
             <F label="Total Qty" value={num(row.qty ?? totalQty).toFixed(2)} />
-            <F label="Old Stock" value={dash(row.oldStock)} />
-            <F label="Occasion" value={dash(row.occasion)} />
             <F label="No. of Items" value={String(row.itemCount ?? items.length)} />
-            <F label="Agent" value={lbl(row.agentId)} />
-            <F label="Logistics" value={lbl(row.logisticId)} />
           </div>
         </div>
 
