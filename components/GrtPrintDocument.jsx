@@ -239,16 +239,17 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
         <div className="grt-band grt-title">Goods Return Note</div>
 
         {/* ------------------------------------------ supplier details --- */}
-        {/* two columns: a vendor's registered name is long and is the one
-            value here allowed to take a second line, so it gets a whole
-            column rather than being squeezed into a third of the sheet */}
         <div className="grt-band">
           <div className="grt-sec">Supplier Details</div>
-          <div className="grt-grid grt-g2">
-            <F label="Supplier Name" value={supplierCode ? `${supplierName} [${supplierCode}]` : supplierName} />
-            <F label="Supplier GST No." value={supplierGstNo} />
-            <F label="Supplier Document No." value={dash(row.vendorDocNo)} />
-            <F label="Supplier Document Date" value={dash(d(row.vendorDocDate))} />
+          <div className="grt-grid grt-g2 grt-supplier">
+            <div className="grt-grid">
+              <F label="Supplier Name" value={supplierCode ? `${supplierName} [${supplierCode}]` : supplierName} />
+              <F label="Supplier Document No." value={dash(row.vendorDocNo)} />
+            </div>
+            <div className="grt-grid">
+              <F label="Supplier GST No." value={supplierGstNo} />
+              <F label="Supplier Document Date" value={dash(d(row.vendorDocDate))} />
+            </div>
           </div>
         </div>
 
@@ -283,7 +284,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
           <thead>
             <tr>
               <th>Sl No.</th><th>Qty</th><th>Barcode</th>
-              <th>Supplier Reference No.</th><th>Supplier Description</th>
+              <th>Supplier<br />Reference No.</th><th>Supplier Description</th>
               <th>HSN</th><th>Pur Rate</th><th>Final Rate</th>
             </tr>
           </thead>

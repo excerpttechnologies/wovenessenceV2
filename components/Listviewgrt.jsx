@@ -3236,6 +3236,9 @@ export default function ListView({ cfg, slug }) {
   const [printAttempt, setPrintAttempt] = useState(0);
   const printId = viewRow?._id;
   const currentPrint = printResult?.id === printId ? printResult : null;
+  const restorePrint = useRef(null);
+
+  useEffect(() => () => restorePrint.current?.(), []);
 
   useEffect(() => {
     if (!printId) {
@@ -3259,27 +3262,30 @@ export default function ListView({ cfg, slug }) {
     return () => controller.abort();
   }, [cfg.endpoint, printId, printAttempt]);
 
-  /* PRINT THE PREVIEW THAT IS ON SCREEN.
-     The browser's print-to-PDF is this application's existing download
-     mechanism - the preview's own "Download / Print" button has always used
-     window.print() - so Download and Print are the same call; they differ
-     only in what the operator does in the browser's dialog.
-     document.title is what every browser offers as the default PDF filename,
-     so it becomes the record's own number for the duration of the print and
-     is put back afterwards. afterprint restores it, with a timer behind that
-     for the browsers that never fire the event. */
-  const printAs = useCallback((name) => {
+  /* Set the print-only selector before the browser captures the portal.
+     The title supplies the default PDF filename in the same print dialog. */
+  const printAs = useCallback((name, mode = "both") => {
+    const root = document.getElementById("grt-print-root");
+    if (!root?.firstElementChild) return;
+    restorePrint.current?.();
     const previous = document.title;
+    root.dataset.grtMode = mode;
     if (name) document.title = name;
-    let done = false;
+    let timer;
     const restore = () => {
-      if (done) return;
-      done = true;
+      delete root.dataset.grtMode;
       document.title = previous;
       window.removeEventListener("afterprint", restore);
+      window.clearTimeout(timer);
+      restorePrint.current = null;
     };
+    restorePrint.current = restore;
     window.addEventListener("afterprint", restore);
-    try { window.print(); } finally { setTimeout(restore, 1500); }
+    try {
+      window.print();
+    } finally {
+      if (restorePrint.current === restore) timer = window.setTimeout(restore, 60000);
+    }
   }, []);
 
   /* Fires only once the previewed row is the row that was asked for, so the
@@ -3290,7 +3296,7 @@ export default function ListView({ cfg, slug }) {
        rather than let it fire against some later, unrelated preview */
     if (!viewRow) { setPendingPrint(null); return undefined; }
     if (String(viewRow._id) !== String(pendingPrint.id) || !currentPrint?.data) return undefined;
-    const { name, openedPreview } = pendingPrint;
+    const { name, mode, openedPreview } = pendingPrint;
     /* Two animation frames before printing, as the barcode print run does
        (app/admin/transaction/purchase/barcode-print): window.print()
        photographs the DOM synchronously, and a commit is not a paint. */
@@ -3298,7 +3304,7 @@ export default function ListView({ cfg, slug }) {
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
         setPendingPrint(null);
-        printAs(name);
+        printAs(name, mode);
         /* a preview this print opened is put away again afterwards, so the
            operator is left on the list they started from */
         if (openedPreview) setViewRow(null);
@@ -4085,12 +4091,8 @@ export default function ListView({ cfg, slug }) {
       </div>
       {viewRow && cfg.viewModal && (
         <div className="preview-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onMouseDown={() => setViewRow(null)}>
-          {/* print-doc: globals.css hides `body *` at print time and shows
-              only .print-doc, so without it this modal's own Download / Print
-              button sent a blank page to the printer. no-print keeps the two
-              buttons themselves off the paper. */}
           <div className="print-doc preview-doc max-h-[90vh] w-full max-w-6xl overflow-auto rounded-lg bg-white shadow-xl" onMouseDown={(event) => event.stopPropagation()}>
-            <div className="no-print flex items-center border-b border-line px-5 py-3">
+            <div className="no-print flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
               <span className="card-title">Preview {cfg.title}</span>
               <span className="flex-1" />
               {currentPrint?.error ? (
@@ -4101,11 +4103,24 @@ export default function ListView({ cfg, slug }) {
                     setPrintAttempt((attempt) => attempt + 1);
                   }}>Retry</button>
                 </>
+              ) : currentPrint?.data ? (
+                [
+                  { mode: "grt", label: "Print GRT" },
+                  { mode: "parcel", label: "Print Debit Note", title: "Print the parcel address label only" },
+                  { mode: "both", label: "Print Both" },
+                ].map(({ mode, label, title }) => (
+                  <button key={mode} type="button" className="btn btn-primary" title={title}
+                    aria-description={title} disabled={Boolean(pendingPrint)}
+                    onClick={() => setPendingPrint({
+                      id: String(viewRow._id),
+                      name: docFileName(viewRow) + (mode === "parcel" ? "-Parcel-Label" : ""),
+                      mode,
+                    })}>
+                    {label}
+                  </button>
+                ))
               ) : (
-                <button type="button" className="btn btn-primary mr-2" disabled={!currentPrint?.data || Boolean(pendingPrint)}
-                  onClick={() => printAs(docFileName(viewRow))}>
-                  {currentPrint?.data ? "Download / Print" : "Preparing print…"}
-                </button>
+                <span role="status">Preparing print…</span>
               )}
               <button type="button" className="btn" onClick={() => setViewRow(null)}>Close</button>
             </div>
