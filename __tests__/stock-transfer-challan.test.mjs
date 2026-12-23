@@ -68,7 +68,7 @@ test('challan reads the exact historical transfer, checks both ends and exposes 
   t.mock.method(RolePermission, 'findOne', () => query({ permissions: { [STOCK_TRANSFER_SCREEN]: granted ? ['read'] : [] } }));
   t.mock.method(StockTransfer, 'findById', transferKey => query(String(transferKey) === String(transferId) ? transfer : null));
   t.mock.method(StockTransfer, 'updateOne', () => assert.fail('Printing must never update the transfer.'));
-  t.mock.method(BarcodeLabel, 'find', () => query([{ _id: id(), barcodeNo: 'PC-1', retailPrice: 675 }]));
+  t.mock.method(BarcodeLabel, 'find', () => query([{ _id: id(), barcodeNo: 'PC-1', retailPrice: 675, hsn: '5407' }]));
   t.mock.method(BarcodeLabel, 'updateOne', () => assert.fail('Printing must never update stock.'));
   const path = '/api/stock-transfer/' + transferId + '/challan';
   assert.ok(cashierApiAllowed(path, 'GET'));
@@ -85,10 +85,16 @@ test('challan reads the exact historical transfer, checks both ends and exposes 
   const { doc } = await first.json();
   assert.equal(doc.transferNo, 'ST/26/0044');
   assert.equal(doc.from.address, 'Saved warehouse address');
+  assert.equal(doc.from.addressLine1, 'New address');
   assert.equal(doc.from.businessName, 'Temple Fabrics');
   assert.equal(doc.receivedBy, 'Receiver');
   assert.equal(doc.waybill, 'WB-44');
+  assert.equal(doc.referenceNo, 'WB-44');
   assert.deepEqual(doc.lines.map(line => line.rsp), [250, 675]);
+  assert.deepEqual(doc.lines.map(line => line.hsn), ['-', '5407']);
+  assert.equal(doc.lines[0].description, 'Silk');
+  assert.equal(doc.lines[1].description, 'Saree');
+  assert.equal(doc.lines[0].remarks, '');
   assert.ok(doc.lines.every(line => line.received));
   assert.equal(summarise(doc.lines).totalMtr, 24.8);
   assert.equal(summarise(doc.lines).totalPc, 2);

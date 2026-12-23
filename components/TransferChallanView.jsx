@@ -1,32 +1,31 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
-import ChallanDocument, { transferDateText } from './ChallanDocument';
-import { qtyText, summarise } from '@/lib/challan';
+import Icon from './Icon';
+import StockTransferChallanSheet from './StockTransferChallanSheet';
 
 /* Delivery Challan for a stock transfer.
 
-   This file used to carry its own copy of the printed layout and its own
-   quantity arithmetic. Both now come from ChallanDocument and lib/challan, so
-   the transfer challan and the sell delivery challan cannot drift apart on
-   what a consignment contains - which is the number that gets checked when
-   the goods arrive.
-
-   The transfer-specific work is loading the document and switching between
-   the dispatched and received quantities. */
+   The printed document is StockTransferChallanSheet, which reuses the
+   Interstore Delivery Challan theme (StoreChallanPrintSheet.module.css).
+   Screen preview, browser print and PDF download all render that same sheet,
+   and the body-level portal is the only copy that reaches paper so the
+   application shell, buttons and headers never print. */
 
 const transferPath = '/admin/transaction/stocktransfers/transfer';
-const quantity = ({ totalPc, totalMtr }) => [
-  totalPc ? qtyText(totalPc) + ' PC' : '', totalMtr ? qtyText(totalMtr) + ' MTR' : '',
-].filter(Boolean).join(' / ') || '0';
 
 export default function TransferChallanView({ id }) {
   const router = useRouter();
   const [result, setResult] = useState(null);
-  /* A challan normally lists what was despatched. Once part of it has come
-     back, the receiving branch wants the accepted position instead - so the
-     view can be switched, and the summary says which it is showing. */
-  const [scope, setScope] = useState('sent');
+  const [mounted, setMounted] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfError, setPdfError] = useState('');
+  const previewRef = useRef(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (!/^[a-f0-9]{24}$/i.test(id || '')) return;
@@ -48,54 +47,78 @@ export default function TransferChallanView({ id }) {
   const doc = result?.id === id ? result.doc : null;
   const error = !valid ? 'Invalid stock transfer ID. Open the challan from the transfer details.'
     : result?.id === id ? result.error : '';
+
+  async function downloadPdf() {
+    if (!doc || !previewRef.current) return;
+    setPdfBusy(true);
+    setPdfError('');
+    try {
+      const { default: html2pdf } = await import('html2pdf.js');
+      await html2pdf().set({
+        margin: 0,
+        filename: 'Delivery_Challan_' + String(doc.transferNo || id).replace(/[^\w.-]+/g, '_') + '.pdf',
+        html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
+        pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+      }).from(previewRef.current).save();
+    } catch {
+      setPdfError('Could not download the Delivery Challan PDF. Please try again.');
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
   if (error) return <div className="card"><div className="card-body">
     <p role="alert" className="text-danger">{error}</p>
     <button type="button" className="btn mt-2" onClick={close}>Close</button>
   </div></div>;
   if (!doc) return <div className="card"><div role="status" className="card-body text-inkmuted">Loading Delivery Challan…</div></div>;
 
-  const received = doc.lines.filter(line => line.received && !line.returned);
-  const returned = doc.lines.filter(line => line.returned);
-  const lines = scope === 'accepted' ? received : doc.lines;
-  const party = (side, label) => ({
-    label, name: side.locationName, businessName: side.businessName, address: side.address, gstn: side.gstin,
-  });
-  const event = (name, date) => [name, transferDateText(date)].filter(Boolean).join(' · ');
-
   return (
-    <ChallanDocument
-      title="Delivery Challan"
-      docNo={doc.transferNo}
-      docDate={doc.transferDate}
-      transferCopy
-      from={party(doc.from, 'Dispatched From')}
-      to={party(doc.to, 'Delivered To')}
-      meta={[
-        ...(doc.waybill ? [{ label: 'Waybill / LR', value: doc.waybill }] : []),
-        { label: 'Status', value: String(doc.status || '').replace(/_/g, ' ') },
-        { label: 'Dispatched', value: event(doc.submittedBy, doc.submittedAt) },
-        { label: 'Received', value: event(doc.receivedBy, doc.receivedAt) },
-      ]}
-      lines={lines}
-      remarks={doc.remarks}
-      extraSummary={[
-        { label: 'Dispatched', value: quantity(summarise(doc.lines)) },
-        { label: 'Received', value: quantity(summarise(received)) },
-        ...(returned.length ? [{ label: 'Returned', value: quantity(summarise(returned)) }] : []),
-      ]}
-      signatures={[
-        { label: 'Authorized Signature', value: doc.submittedBy },
-        { label: 'Driver / Transporter' },
-        { label: 'Receiver Signature', value: doc.receivedBy },
-      ]}
-      scopeOptions={[
-        { value: 'sent', label: 'Everything despatched' },
-        { value: 'accepted', label: 'Received items only' },
-      ]}
-      scopeValue={scope}
-      onScopeChange={setScope}
-      /* Close (21-10-2026): back to the transfer this challan belongs to */
-      onClose={close}
-    />
+    <>
+      <div className="card no-print mb-3">
+        <div className="card-body flex flex-wrap items-center gap-3">
+          <span className="text-[13px] font-semibold">Delivery Challan · {doc.transferNo}</span>
+          <span className="flex-1" />
+          <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+            <Icon name="printer" size={14} /> Print
+          </button>
+          <button type="button" className="btn" disabled={pdfBusy} onClick={downloadPdf}>
+            {pdfBusy ? 'Preparing PDF…' : 'Download PDF'}
+          </button>
+          <button
+            type="button"
+            className="btn border-danger bg-danger text-white hover:border-[#9f1d17] hover:bg-[#9f1d17]"
+            title="Close"
+            aria-label="Close"
+            onClick={close}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+      </div>
+
+      {pdfError && <p role="alert" className="no-print mb-3 text-danger">{pdfError}</p>}
+
+      <div className="overflow-x-auto bg-white">
+        <div ref={previewRef} className="mx-auto" style={{ width: '210mm' }}>
+          <StockTransferChallanSheet doc={doc} preview />
+        </div>
+      </div>
+
+      {mounted && createPortal(
+        <div className="print-doc stock-transfer-challan-copy">
+          <StockTransferChallanSheet doc={doc} />
+        </div>,
+        document.body,
+      )}
+
+      <style jsx global>{`
+        .stock-transfer-challan-copy { display: none; }
+        @media print {
+          .stock-transfer-challan-copy { display: block !important; }
+        }
+      `}</style>
+    </>
   );
 }
