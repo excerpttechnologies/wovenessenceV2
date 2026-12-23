@@ -1225,6 +1225,7 @@ html {
   .grt-f-l { flex: 0 0 42%; min-width: 0; overflow-wrap: break-word; }
   .grt-f-l::after { content: ':'; }
   .grt-f-v { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: break-word; }
+  .grt-supplier .grt-f-l { flex: 0 0 auto; white-space: nowrap; min-width: 44mm; padding-right: 2mm; }
 
   .grt-summary .grt-col { padding: 1.5mm 2mm; min-width: 0; border-bottom: 0.5pt solid #000; }
   .grt-summary .grt-sec { break-after: avoid; }
