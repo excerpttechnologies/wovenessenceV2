@@ -3174,22 +3174,6 @@ function ActionMenu({ items, open, onToggle, onGo, onAction }) {
   );
 }
  
-/* Readable names for the record's own keys, so the preview stops printing
-   'vendorGstNo:' and 'purchaseGroupId:' at the operator. The KEYS are the
-   record's; only the wording is spelt out here, and an unmapped key still
-   falls back to its own name rather than disappearing. */
-const GRT_VIEW_LABELS = {
-  oldStock: "Old Stock",
-  vendorGstNo: "Supplier GST No.",
-  grcNumber: "GRC No.",
-  vendorDocNo: "Supplier Document No.",
-  vendorDocDate: "Supplier Document Date",
-  purchaseGroupId: "Purchase Group",
-  occasion: "Occasion",
-  purchaseTermId: "Purchase Term",
-  agentId: "Agent",
-  logisticId: "Logistics",
-};
 
 export default function ListView({ cfg, slug }) {
   const router = useRouter();
@@ -4125,16 +4109,9 @@ export default function ListView({ cfg, slug }) {
               )}
               <button type="button" className="btn" onClick={() => setViewRow(null)}>Close</button>
             </div>
-              <div className="grt-screen">
-            <div className="grid grid-cols-1 gap-2 border-b border-line p-5 text-sm md:grid-cols-4"><div><b>Vendor:</b> {state.labels[String(viewRow.supplierId)] || viewRow.supplierName || '-'}</div><div><b>GRT No:</b> {viewRow.grtNo || '-'}</div><div><b>GRT Date:</b> {fmt('date', viewRow.grtDate)}</div><div><b>Total Qty:</b> {viewRow.qty || 0}</div>{['oldStock', 'vendorGstNo', 'grcNumber', 'vendorDocNo', 'vendorDocDate', 'purchaseGroupId', 'occasion', 'purchaseTermId', 'agentId', 'logisticId'].map((key) => <div key={key}><b>{GRT_VIEW_LABELS[key] || key}:</b> {key.endsWith('Date') ? fmt('date', viewRow[key]) : key.endsWith('Id') ? (state.labels[String(viewRow[key])] || viewRow[key] || '-') : (viewRow[key] || '-')}</div>)}</div>
-            <div className="overflow-x-auto p-5"><table className="dt min-w-[1450px]"><thead><tr><th>SL.No</th><th>Barcode</th><th>Item Code</th><th>Item Name</th><th>HSN</th><th>Pur Rate</th><th>Final NET</th><th>Retail Price</th><th>Qty</th><th>GST %</th><th>Before GST</th><th>IGST Amount</th><th>CGST Amount</th><th>SGST Amount</th><th>Net Amount</th></tr></thead><tbody>{(() => { const items = Array.isArray(viewRow.items) ? viewRow.items : []; const totals = { qty: 0, taxable: 0, igst: 0, cgst: 0, sgst: 0, net: 0 }; const rows = items.map((item, index) => { const qty = Number(item.qty) || 0; const finalNet = Number(item.finalNet || item.purRate) || 0; const taxable = finalNet * qty; const gstAmount = taxable * ((Number(item.gst) || 0) / 100); const amounts = { qty, taxable, igst: 0, cgst: gstAmount / 2, sgst: gstAmount / 2, net: taxable + gstAmount }; Object.keys(totals).forEach((key) => { totals[key] += amounts[key]; }); return <tr key={item._id || index}><td>{index + 1}</td><td>{/* the returned unit's OWN number (barcodeNo, "9A1165"), never the composed barcodeGenerated ("G513 * 05184 * 1 * 2") - two different things, and this column is the physical sticker's number */}{item.barcodeNo || '-'}</td><td>{item.itemCode || '-'}</td><td>{item.supplierDescription || item.itemName || item.printDescription || '-'}</td><td>{item.hsn || '-'}</td><td>{item.purRate || '-'}</td><td>{item.finalNet || '-'}</td><td>{item.retailPrice || item.offerPrice || '-'}</td><td>{qty.toFixed(2)}</td><td>{item.gst || 0}%</td><td>{taxable.toFixed(2)}</td><td>{amounts.igst.toFixed(2)}</td><td>{amounts.cgst.toFixed(2)}</td><td>{amounts.sgst.toFixed(2)}</td><td>{amounts.net.toFixed(2)}</td></tr>; }); if (!items.length) return <tr><td colSpan={15} className="dt-empty">No items selected.</td></tr>; return <>{rows}<tr className="font-semibold"><td colSpan={8}>Total</td><td>{totals.qty.toFixed(2)}</td><td>-</td><td>{totals.taxable.toFixed(2)}</td><td>{totals.igst.toFixed(2)}</td><td>{totals.cgst.toFixed(2)}</td><td>{totals.sgst.toFixed(2)}</td><td>{totals.net.toFixed(2)}</td></tr></>; })()}</tbody></table></div>
-              </div>
-              {/* the printable document - hidden on screen, revealed by
-                  @media print. Binds to the SAME row object as the preview
-                  above, so the two cannot disagree about a figure. */}
-              {currentPrint?.data && (
-                <GrtPrintDocument row={currentPrint.data.doc} printData={currentPrint.data.printData} labels={state.labels} />
-              )}
+            {currentPrint?.data && (
+              <GrtPrintDocument row={currentPrint.data.doc} printData={currentPrint.data.printData} labels={state.labels} />
+            )}
           </div>
         </div>
       )}

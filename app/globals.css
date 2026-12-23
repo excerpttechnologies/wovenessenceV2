@@ -1153,8 +1153,8 @@ html {
    viewport. Every column below is a real width, and they are chosen so the
    table can never be wider than the paper:
 
-     SL NO 10 + BARCODE 20 + ITEM CODE 20 + ITEM NAME 50 + HSN 20
-     + PUR RATE 18 + FINAL RATE 18 + NET RETAIL 23 + QTY 15  =  194mm
+     SL NO 10 + BARCODE 20 + REFERENCE 15 + DESCRIPTION 45 + HSN 16
+     + PUR RATE 18 + FINAL RATE 18 + DISCOUNT 15 + NET PRICE 22 + QTY 15 = 194mm
 
    Vertically, at 8px/1.2 the fixed furniture costs roughly: letterhead 18mm,
    title 6, supplier band 14, document band 17, table head + total 10, tax and
@@ -1203,7 +1203,11 @@ html {
   /* the screen preview never reaches paper (its whole subtree is gone with
      the shell above); this is belt and braces */
   .grt-screen { display: none !important; }
+}
 
+.grt-screen { overflow-x: auto; padding: 16px; }
+
+@media screen, print {
   /* A4 portrait, 8mm all round -> a 194mm x 281mm printable box */
   .grt-print, .grt-print * { box-sizing: border-box; }
   .grt-print {
@@ -1324,11 +1328,12 @@ html {
   /* real millimetres, summing to exactly the 194mm printable width */
   .grt-tbl .c-sl { width: 10mm; }
   .grt-tbl .c-bc { width: 20mm; }
-  .grt-tbl .c-reference { width: 29mm; }
+  .grt-tbl .c-reference { width: 15mm; }
   .grt-tbl .c-description { width: 45mm; }
   .grt-tbl .c-hsn { width: 16mm; }
   .grt-tbl .c-amt { width: 18mm; }
-  .grt-tbl .c-net { width: 23mm; }
+  .grt-tbl .c-discount { width: 15mm; }
+  .grt-tbl .c-net { width: 22mm; }
   .grt-tbl .c-qty { width: 15mm; }
 
   /* The Tax Summary shares a half-band with the money block, so it has about

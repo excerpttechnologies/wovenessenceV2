@@ -6,21 +6,9 @@ import { amountInWords } from '@/lib/amountWords';
 /* ==========================================================================
    GOODS RETURN NOTE - the printable document.
 
-   A DEDICATED PRINT REPRESENTATION. The list's preview keeps the ERP screen
-   it always had; this renders beside it, hidden on screen and revealed by
-   @media print (.grt-print in globals.css). So the operator's screen is
-   unchanged and the paper is a document.
-
-   IT READS, IT DOES NOT COMPUTE ANYTHING NEW. Every figure comes off the GRT
-   record the list already fetched - the same object the screen preview
-   binds to - and the only arithmetic here is the same per-line multiply the
-   preview has always done. Nothing is fetched, nothing is written, no
-   business rule lives here.
-
-   WHAT IS DELIBERATELY ABSENT: Discount, Freight and Round Off. models/Grt.js
-   carries qty, itemCount, taxable, gst and netAmount and nothing else
-   financial, so there is no honest value to print for them. A money document
-   that invents a line is worse than one that omits it.
+   The preview and print portal render the same document. The stored return
+   rates and totals drive the tax and return value sections. The barcode's
+   retail discount and net price are display-only.
 
    IGST is 0 and the tax is split CGST/SGST in halves. That is not an
    assumption made here - it is what the GRT screen has always shown, and it
@@ -139,7 +127,8 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
       hsn: dash(item.hsn),
       purRate: money(item.purRate),
       finalRate: money(item.finalNet || item.purRate),
-      retail: money(item.retailPrice || item.offerPrice),
+      discount: money(printData.lines[i]?.discount),
+      netPrice: money(printData.lines[i]?.netPrice),
       qty: qty.toFixed(2),
     };
   });
@@ -234,18 +223,18 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
                 width of A4 portrait at 8mm margins - see globals.css */}
             <col className="c-sl" /><col className="c-bc" /><col className="c-reference" />
             <col className="c-description" /><col className="c-hsn" /><col className="c-amt" />
-            <col className="c-amt" /><col className="c-net" /><col className="c-qty" />
+            <col className="c-amt" /><col className="c-discount" /><col className="c-net" /><col className="c-qty" />
           </colgroup>
           <thead>
             <tr>
               <th>Sl No.</th><th>Barcode</th><th>Generated Reference No.</th>
               <th>Supplier Description</th><th>HSN</th>
-              <th>Pur Rate</th><th>Final Rate</th><th>Net Retail Price</th><th>Qty</th>
+              <th>Pur Rate</th><th>Final Rate</th><th>Discount</th><th>Net Price</th><th>Qty</th>
             </tr>
           </thead>
           <tbody>
             {lines.length === 0 && (
-              <tr><td colSpan={9} className="grt-none">No items on this return.</td></tr>
+              <tr><td colSpan={10} className="grt-none">No items on this return.</td></tr>
             )}
             {lines.map((r) => (
               <tr key={r.sl}>
@@ -256,7 +245,8 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
                 <td>{r.hsn}</td>
                 <td className="grt-n">{r.purRate}</td>
                 <td className="grt-n">{r.finalRate}</td>
-                <td className="grt-n">{r.retail}</td>
+                <td className="grt-n">{r.discount}</td>
+                <td className="grt-n">{r.netPrice}</td>
                 <td className="grt-n">{r.qty}</td>
               </tr>
             ))}
@@ -264,7 +254,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
                 in paged media and would reprint at the bottom of every sheet.
                 This belongs once, under the last line. */}
             <tr className="grt-total">
-              <td colSpan={8}>Total Qty</td>
+              <td colSpan={9}>Total Qty</td>
               <td className="grt-n">{num(row.qty ?? totalQty).toFixed(2)}</td>
             </tr>
           </tbody>
@@ -349,22 +339,18 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
         </div>
       </div>
 
-      {/* The page geometry is mounted WITH this document rather than written
-          into globals.css, and that is deliberate: an @page rule in the
-          global sheet applies to every print in the application, and the
-          barcode label run computes its own @page from the stock it is
-          printing (lib/barcodeLabelGeometry.js, labelPageRule). Living here,
-          it exists only while a Goods Return Note is on screen. */}
+    </div>
+  );
+
+  return (
+    <>
+      <div className="grt-screen">{doc}</div>
+      {host && createPortal(doc, host)}
       <style jsx global>{`
         @media print {
           @page { size: A4 portrait; margin: 8mm; }
         }
       `}</style>
-    </div>
+    </>
   );
-
-  /* Nothing renders until the host div exists. It is created in an effect, so
-     the server renders nothing and the client's first pass renders nothing -
-     which is also what keeps this free of hydration mismatch. */
-  return host ? createPortal(doc, host) : null;
 }
