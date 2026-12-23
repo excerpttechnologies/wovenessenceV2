@@ -3338,6 +3338,7 @@ export default function ListView({ cfg, slug }) {
     if (a === "view" || a === "print" || a === "share") return true;
     if (a === "edit") return mayUpdate;
     if (a === "upload") return mayCreate || mayUpdate;
+    if (a === "ewaybill") return mayUpdate;
     return mayDelete;
   };
   const menuAllowed = (m) => !m.need
@@ -3996,6 +3997,17 @@ export default function ListView({ cfg, slug }) {
                                     <Icon name="share" size={12} />
                                   </button>
                                 ) : null;
+                              if (a === "ewaybill")
+                                return cfg.onEwayBill ? (
+                                  <button
+                                    key={a}
+                                    className="act-btn act-teal"
+                                    title={cfg.ewayBillTitle || "E-Way Bill"}
+                                    onClick={() => cfg.onEwayBill(row)}
+                                  >
+                                    <Icon name="truck" size={12} />
+                                  </button>
+                                ) : null;
                               if (a === "upload")
                                 /* gated on the SAME condition as the dialog
                                    below: a list that asks for the icon but
@@ -4122,6 +4134,7 @@ export default function ListView({ cfg, slug }) {
               ) : (
                 <span role="status">Preparing print…</span>
               )}
+              {cfg.renderViewActions?.(viewRow, () => setViewRow(null))}
               <button type="button" className="btn" onClick={() => setViewRow(null)}>Close</button>
             </div>
             {currentPrint?.data && (

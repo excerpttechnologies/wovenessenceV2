@@ -30,7 +30,7 @@ function PartyBlock({ title, name, gstin, lines }) {
 /* Compact statutory E-Way Bill summary. This is a presentation of the saved
    GSTZen record - it never regenerates anything and never replaces the
    official detailed PDF, which stays available via the pdf endpoint. */
-export default function EWayBillSheet({ doc, parties, itemRows = [], ewayBill, transport = {}, generatedBy = '', qrSrc = '', environment = '' }) {
+export default function EWayBillSheet({ doc, parties, itemRows = [], ewayBill, transport = {}, generatedBy = '', qrSrc = '', environment = '', docTypeLabel = 'Tax Invoice', itemSummaryTitle = 'Invoice Item Summary' }) {
   const sellerGstin = parties?.source?.gstin || parties?.seller?.gstin || '';
   const buyerGstin = doc?.customerGstn || parties?.destination?.gstin || parties?.buyer?.gstin || '';
   const distance = ewayBill?.distance ?? transport?.distance;
@@ -58,7 +58,7 @@ export default function EWayBillSheet({ doc, parties, itemRows = [], ewayBill, t
         </Field>
         <Field label="Document No">{doc?.invoiceNo}</Field>
         <Field label="Document Date">{fmtDate(doc?.invoiceDate)}</Field>
-        <Field label="Document Type">Tax Invoice</Field>
+        <Field label="Document Type">{docTypeLabel}</Field>
         <Field label="Total Invoice Value">{doc?.netValue != null ? moneyFmt.format(finalPayableRounding(num(doc.netValue)).payableAmount) : '—'}</Field>
       </dl>
     </div>
@@ -91,7 +91,7 @@ export default function EWayBillSheet({ doc, parties, itemRows = [], ewayBill, t
     </div>
 
     {itemRows.length > 0 && <section className="mt-3">
-      <h3 className="mb-1 font-semibold">Invoice Item Summary</h3>
+      <h3 className="mb-1 font-semibold">{itemSummaryTitle}</h3>
       <table className={styles.table} aria-label="E-Way Bill invoice item summary">
         <thead><tr>{['Sl No', 'Item', 'HSN', 'Qty', 'UOM', 'Avg. Rate', 'Taxable Amount'].map(label =>
           <th key={label} scope="col">{label}</th>)}</tr></thead>

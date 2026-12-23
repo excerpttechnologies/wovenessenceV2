@@ -36,6 +36,11 @@ const GrtSchema = new mongoose.Schema(
 
     /* line items are free-form per document type */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
+    /* Standalone GSTZen E-Way Bill (purchase return movement). Same sub-document
+       shape the sales invoices use so statutorySummary-style readers work
+       unchanged; e-invoice fields are never set for a GRT. */
+    ewayBill: { type: mongoose.Schema.Types.Mixed, default: null },
+    gstzen: { type: mongoose.Schema.Types.Mixed, default: null },
     /* Documents and photos attached to this record from the Action column's
        Upload button (components/AttachmentsDialog.jsx via /api/attachments).
        An ARRAY, appended to - a second upload never replaces the first. The
