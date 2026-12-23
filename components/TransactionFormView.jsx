@@ -1729,7 +1729,7 @@ const isEligibleVendorRow = (row) => {
 
 function applyGrtPurchaseReturn(row, source) {
   const maximumQuantity = source?.remaining ?? returnableQtyOf(row);
-  const metadata = source && source.metadata.purchaseInvoiceId !== row.purchaseInvoiceId
+  const metadata = source && !source.warehouseReturnReceipt && source.metadata.purchaseInvoiceId !== row.purchaseInvoiceId
     ? { ...source.metadata, supplierDescription: source.metadata.supplierDescription || row.supplierDescription,
       finalNet: source.metadata.originalNetRate == null ? row.finalNet : String(source.metadata.originalNetRate) }
     : {};

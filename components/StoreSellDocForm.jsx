@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Icon from './Icon';
 import ProductImage from './ProductImage';
 import StoreChallanImport, { multiDcCompatibilityError } from './StoreChallanImport';
+import StoreBarcodeEntry from './StoreBarcodeEntry';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
 import { applyStoreTotals, computeStoreLine, computeStoreTotals, finalPayableRounding, GST_MODE, num, quotedStoreInvoiceLines, r2 } from '@/lib/storeSell';
@@ -906,21 +907,7 @@ export default function StoreSellDocForm({ kind }) {
 
         {/* -------------------------------------------------- barcode -- */}
         {kind === 'challan' && (
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex min-w-[260px] flex-1 flex-col gap-1">
-              <span className="field-label">Barcode</span>
-              <input
-                className="f-input"
-                placeholder="Enter a barcode or item code"
-                value={barcode}
-                onChange={(e) => setBarcode(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scan(); } }}
-              />
-            </label>
-            <button type="button" className="btn btn-dark" onClick={scan}>
-              <Icon name="barcode" size={14} /> Add Item
-            </button>
-          </div>
+          <StoreBarcodeEntry barcode={barcode} onChange={setBarcode} onScan={scan} />
         )}
 
         {/* ----------------------------------------------------- lines -- */}

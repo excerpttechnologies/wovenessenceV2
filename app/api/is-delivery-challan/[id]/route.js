@@ -67,6 +67,7 @@ export async function GET(req, { params }) {
       doc: {
         dcNo: doc.dcNo,
         dcDate: doc.dcDate,
+        ...(doc.dcType === 'return' ? { dcType: doc.dcType, returnReason: doc.returnReason } : {}),
         fromBusinessName: parties.seller?.businessPrintName || parties.seller?.name || '',
         toBusinessName: parties.buyer?.businessPrintName || parties.buyer?.name || '',
         fromLocationName: parties.source?.name || '',
@@ -143,7 +144,7 @@ export async function GET(req, { params }) {
       })
         .select('invoiceNo invoiceDate taxableValue igstTotal cgstTotal sgstTotal netValue status receivingStatus gstzen.provider gstzen.environment einvoice.required einvoice.status ewayBill.required ewayBill.status ewayBill.validTill')
         .sort({ invoiceDate: 1, _id: 1 }).lean(),
-      doc.postingStage === 'invoice' && process.env.GSTZEN_ENABLED === 'true'
+      doc.postingStage === 'invoice' && doc.returnDispatchMode !== 'purchaseReturn' && process.env.GSTZEN_ENABLED === 'true'
         ? loadInvoiceParties(doc).then(parties => parties.registration) : null,
       doc.purchaseInvoiceId
         ? PurchaseInvoice.findById(doc.purchaseInvoiceId).select('purchaseInvoiceNo purchaseDate netPurchaseAmt status').lean()
@@ -211,7 +212,7 @@ export async function PUT(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  if (existing.unacceptedReturnInvoiceIds?.length) {
+  if (existing.unacceptedReturnInvoiceIds?.length || existing.returnDispatchMode === 'purchaseReturn') {
     return json({ error: 'This return challan records dispatched stock and cannot be edited.' }, 409);
   }
   if (existing.receivedAt || existing.salesInvoiceId) {
@@ -316,6 +317,10 @@ export async function DELETE(req, { params }) {
     session, ...SCREEN, action: PERM.DELETE, businessId: existing.businessId,
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
+
+  if (existing.returnDispatchMode === 'purchaseReturn') {
+    return json({ error: 'Use Delivery Challan Received to accept or reject this dispatched Purchase Return.' }, 409);
+  }
 
   if (existing.salesInvoiceId) {
     return json(

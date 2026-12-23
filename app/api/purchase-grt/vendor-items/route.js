@@ -52,12 +52,15 @@ export async function GET(req) {
   const rows = [];
   for (const label of eligible) {
     const meta = metadata.get(String(label._id));
-    const sourceReturns = grtPurchaseReturnCandidates(label, meta, returns).map((source) => ({
+    const directQty = grtStockOwned(label, criteria) ? computeReturnableBreakdown(label, returnedMaps).returnableQty : 0;
+    const sourceReturns = grtPurchaseReturnCandidates(label, meta, returns)
+      .filter((source) => !source.warehouseReturnReceipt || directQty > 0).map((source) => ({
       id: source.id, lineId: source.lineId, returnNo: source.returnNo, remaining: source.remaining,
       returnReason: source.returnReason, otherReturnReason: source.otherReturnReason, remarks: source.remarks,
-      metadata: source.metadata,
+      warehouseReturnReceipt: Boolean(source.warehouseReturnReceipt),
+      metadata: source.warehouseReturnReceipt ? meta : source.metadata,
+      ...(source.warehouseReturnReceipt ? { remaining: Math.min(source.remaining, directQty) } : {}),
     }));
-    const directQty = grtStockOwned(label, criteria) ? computeReturnableBreakdown(label, returnedMaps).returnableQty : 0;
     const returnableQty = sourceReturns.length ? Math.max(...sourceReturns.map((entry) => entry.remaining)) : directQty;
     if (returnableQty <= 0) continue;
     const { _id, barcodeNo, barcodeGenerated, itemCode, itemName, printDescription, hsn, gst, uom, uomType, purRate,

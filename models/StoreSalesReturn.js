@@ -40,6 +40,8 @@ const StoreSalesReturnSchema = new mongoose.Schema(
     deliveryChallanIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     sourceType: { type: String, default: '', index: true },
     stockMoved: { type: Boolean, default: true },
+    dispatchRequestId: { type: String },
+    dispatchRequestHash: { type: String },
 
     reason: { type: String, default: '' },
     gstMode: { type: String, enum: ['cgst_sgst', 'igst'], default: 'cgst_sgst' },

@@ -104,6 +104,7 @@ const StoreDeliveryChallanSchema = new mongoose.Schema(
     returnReason: { type: String, default: '' },
     returnStockMoved: { type: Boolean, default: false },
     returnStockMovedAt: { type: Date, default: null },
+    returnDispatchMode: { type: String },
 
     /* Receiving store workflow (Pending -> Accepted / Rejected) */
     receivingStatus: {

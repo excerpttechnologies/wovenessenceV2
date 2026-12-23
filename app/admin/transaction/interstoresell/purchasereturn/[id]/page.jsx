@@ -40,6 +40,8 @@ function PurchaseReturnSheet({ doc, parties }) {
           <div className="grid grid-cols-[150px_1fr] gap-x-2"><dt className="font-semibold">Purchase Invoice</dt><dd>{doc.purchaseInvoiceNo || '—'}</dd></div>
           <div className="grid grid-cols-[150px_1fr] gap-x-2"><dt className="font-semibold">Supplier Invoice</dt><dd>{doc.supplierInvoiceNo || '—'}</dd></div>
           <div className="grid grid-cols-[150px_1fr] gap-x-2"><dt className="font-semibold">Return DC Ref</dt><dd>{doc.returnDeliveryChallanNo || '—'}</dd></div>
+          {doc.status === 'pending_receipt' && <div>Awaiting receipt at the supplying location</div>}
+          {doc.status === 'cancelled' && <div>Cancelled</div>}
           <div className="grid grid-cols-[150px_1fr] gap-x-2"><dt className="font-semibold">Reason</dt><dd>{doc.reason || '—'}</dd></div>
         </dl>
       </div>
@@ -151,6 +153,7 @@ function InterStorePurchaseReturnDetailInner({ id }) {
         {data && (
           <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print</button>
         )}
+        {data?.doc.returnDeliveryChallanId && <Link className="btn btn-ghost" href={'/admin/transaction/interstoresell/deliverychallan/' + data.doc.returnDeliveryChallanId}>View Return DC</Link>}
         <Link className="btn btn-ghost" href="/admin/transaction/interstoresell/purchasereturn">Back</Link>
       </div>
       <div className="card-body">

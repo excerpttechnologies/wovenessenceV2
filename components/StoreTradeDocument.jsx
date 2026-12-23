@@ -6,6 +6,7 @@ import Link from 'next/link';
 import StoreChallanPrintSheet from './StoreChallanPrintSheet';
 import ProductImage from './ProductImage';
 import { amountInWords } from '@/lib/amountWords';
+import { returnReasonLabel, savedReturnReason } from '@/lib/purchaseReturnReasons';
 import { isConsolidatedCompatibleWithSigned, storeInvoicePresentation } from '@/lib/storeInvoiceDisplay';
 import { finalPayableRounding, GST_MODE, num, r2 } from '@/lib/storeSell';
 import GstzenInvoiceStatus from './GstzenInvoiceStatus';
@@ -190,6 +191,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
 
 function InwardSummary({ doc, preview = false }) {
   const status = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected' }[doc.receivingStatus];
+  const isReturn = doc.dcType === 'return';
   return <article className={styles.sheet}>
     <h2 className="mb-2 text-center text-lg font-bold">Delivery Challan Inward Summary</h2>
     <div className="mb-3 grid grid-cols-2 gap-x-4 text-sm">
@@ -203,7 +205,8 @@ function InwardSummary({ doc, preview = false }) {
     <div className={preview ? 'overflow-x-auto' : undefined}>
       <table className={styles.table}>
         <Heads labels={['SL NO', 'BARCODE', 'ITEM CODE', 'ITEM NAME',
-          ...(preview ? ['PRINT DESCRIPTION', 'IMAGE'] : []), 'HSN', 'UOM', 'QTY', 'RSP',
+          ...(preview ? ['PRINT DESCRIPTION', 'IMAGE'] : []), 'HSN', 'UOM', 'QTY',
+          ...(isReturn ? ['REASON FOR RETURN', 'REMARKS'] : ['RSP']),
           ...(preview ? ['RECEIVING STATUS'] : [])]} />
         <tbody>{doc.items.map((item, index) => <tr key={index}>
           <td>{index + 1}</td>
@@ -215,7 +218,8 @@ function InwardSummary({ doc, preview = false }) {
           <td>{item.hsn}</td>
           <td>{item.uom}</td>
           <td className={styles.number}>{quantity.format(item.qty ?? 0)}</td>
-          <td className={styles.number}>{item.rsp == null ? '?' : inr(item.rsp)}</td>
+          {isReturn ? <><td>{returnReasonLabel(savedReturnReason(item, doc.returnReason))}</td><td>{item.remarks}</td></>
+            : <td className={styles.number}>{item.rsp == null ? '?' : inr(item.rsp)}</td>}
           {preview && <td>{status}</td>}
         </tr>)}</tbody>
       </table>
@@ -381,7 +385,8 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
               <summary className="cursor-pointer text-sm font-bold">Item &amp; Image Details ({data.doc.items.length})</summary>
               <div className="mt-2 overflow-x-auto">
                 <table className="dt w-full">
-                  <Heads labels={['Image', 'Barcode', 'Item Code', 'Description', 'HSN', 'Qty', 'UOM', 'Remarks']} />
+                  <Heads labels={['Image', 'Barcode', 'Item Code', 'Description', 'HSN', 'Qty', 'UOM',
+                    ...(data.doc.dcType === 'return' ? ['Reason for Return'] : []), 'Remarks']} />
                   <tbody>{data.doc.items.map((item, idx) => (
                     <tr key={item.lineId || idx}>
                       <td><ProductImage src={item.image} name={item.itemName || item.itemCode} size={34} /></td>
@@ -391,6 +396,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
                       <td>{item.hsn || item.hsnCode || '—'}</td>
                       <td>{quantity.format(item.qty || 0)}</td>
                       <td>{item.uom || '—'}</td>
+                      {data.doc.dcType === 'return' && <td>{returnReasonLabel(savedReturnReason(item, data.doc.returnReason)) || '—'}</td>}
                       <td>{item.remarks || '—'}</td>
                     </tr>
                   ))}</tbody>

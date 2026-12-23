@@ -104,6 +104,7 @@ const PurchaseInvoiceSchema = new mongoose.Schema(
     acceptedAt: { type: Date, default: null },
     acceptedBy: { type: String, default: '' },
     status: { type: String, default: 'accepted' },
+    returnReservationVersion: { type: Number },
 
     /* line items are free-form per document type */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },

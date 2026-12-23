@@ -4,6 +4,7 @@ import Grc from '../models/Grc.js';
 import Grt from '../models/Grt.js';
 import PurchaseInvoice from '../models/PurchaseInvoice.js';
 import StoreSalesReturn from '../models/StoreSalesReturn.js';
+import StoreDeliveryChallan from '../models/StoreDeliveryChallan.js';
 import { BarcodeLabel } from '../lib/barcodeLabel.js';
 import { validateGrtReturnItems } from '../lib/grtReturnable.js';
 
@@ -29,6 +30,7 @@ const source = (n, lineFields = {}) => ({
 const query = (rows) => ({ select() { return this; }, lean: async () => rows });
 
 function mockPurchaseData(t, { labels = [unit], returns = [], notes = [] } = {}) {
+  t.mock.method(StoreDeliveryChallan, 'find', () => query([]));
   t.mock.method(BarcodeLabel, 'find', () => query(labels));
   t.mock.method(Grc, 'find', () => query([receipt]));
   t.mock.method(PurchaseInvoice, 'find', (filter) => {
@@ -106,4 +108,31 @@ test('linked quantity excludes the portion already documented by another GRT', a
   mockPurchaseData(t, { returns: [source(7)], notes: [{ items: [{ ...picked, ...sourceFields, qty: 0.995 }] }] });
   const result = await validateGrtReturnItems({ ...scope, items: [{ ...picked, ...sourceFields, qty: 0.01 }] });
   assert.match(result.error, /available quantity \(0.005\)/);
+});
+
+test('warehouse GRT keeps the external supplier invoice and inherits the accepted reverse DC reason by stock ID', async (t) => {
+  mockPurchaseData(t);
+  const returnId = id(7);
+  const dcId = id(8);
+  StoreDeliveryChallan.find.mock.mockImplementation((filter) => {
+    assert.equal(filter.toLocationId, scope.locationId);
+    assert.equal(filter.receivingStatus, 'accepted');
+    return query([{ _id: dcId, purchaseReturnId: returnId, items: [{
+      barcodeNo: unit.barcodeNo, purchaseInvoiceLineId: 'interstore-line', returnReason: 'Weaving defect',
+      remarks: 'Loose weave at the border', returnStockMoves: [{ receivedBarcodeId: unit._id, qty: 1 }],
+    }] }]);
+  });
+  StoreSalesReturn.find.mock.mockImplementation((filter) => query(filter._id
+    ? [{ _id: returnId, returnDeliveryChallanId: dcId, returnNo: 'ISPR/41' }]
+    : []));
+  const result = await validateGrtReturnItems({ ...scope, items: [picked] });
+  assert.equal(result.ok, true);
+  assert.equal(result.items[0].purchaseInvoiceId, invoice._id);
+  assert.equal(result.items[0].supplierInvoiceNo, invoice.vendorDocNo);
+  assert.equal(result.items[0].purchaseReturnId, returnId);
+  assert.equal(result.items[0].returnReason, 'Weaving defect');
+  assert.equal(result.items[0].remarks, 'Loose weave at the border');
+  assert.match((await validateGrtReturnItems({ ...scope, items: [{ ...picked, qty: 1.5 }] })).error, /available quantity \(1\)/);
+  BarcodeLabel.find.mock.mockImplementation(() => query([{ ...unit, qtyNum: 0 }]));
+  assert.match((await validateGrtReturnItems({ ...scope, items: [picked] })).error, /available quantity \(0\)/);
 });

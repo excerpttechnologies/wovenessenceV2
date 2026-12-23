@@ -129,6 +129,7 @@ export default function InterStorePurchaseReturnListPage() {
                   <th>Purchase Invoice No</th>
                   <th>Supplier Invoice No</th>
                   <th>Return DC No</th>
+                  <th>Status</th>
                   <th>Supplier Business</th>
                   <th>Total Qty</th>
                   <th>Taxable Amount</th>
@@ -139,10 +140,10 @@ export default function InterStorePurchaseReturnListPage() {
               </thead>
               <tbody>
                 {loading && (
-                  <tr><td colSpan={12} className="dt-empty"><span className="spin" /></td></tr>
+                  <tr><td colSpan={13} className="dt-empty"><span className="spin" /></td></tr>
                 )}
                 {!loading && rows.length === 0 && (
-                  <tr><td colSpan={12} className="dt-empty">NO INTERSTORE PURCHASE RETURNS FOUND.</td></tr>
+                  <tr><td colSpan={13} className="dt-empty">NO INTERSTORE PURCHASE RETURNS FOUND.</td></tr>
                 )}
                 {!loading && rows.map((row) => (
                   <tr key={row._id}>
@@ -171,6 +172,7 @@ export default function InterStorePurchaseReturnListPage() {
                     <td>{row.purchaseInvoiceNo || '—'}</td>
                     <td>{row.supplierInvoiceNo || '—'}</td>
                     <td>{row.returnDeliveryChallanNo || '—'}</td>
+                    <td>{({ pending_receipt: 'Awaiting Receipt', confirmed: 'Confirmed', cancelled: 'Cancelled' })[row.status] || row.status}</td>
                     <td>{row.fromBusinessName || '—'}</td>
                     <td>{row.totalQty}</td>
                     <td>{fmt('amount', row.taxableValue)}</td>

@@ -1,4 +1,5 @@
 import { quantityByUom } from '@/lib/storeInvoiceDisplay';
+import { returnReasonLabel, savedReturnReason } from '@/lib/purchaseReturnReasons';
 import styles from './StoreChallanPrintSheet.module.css';
 
 const companyName = (business) => business?.businessPrintName || business?.name || '';
@@ -6,6 +7,7 @@ const formatQty = new Intl.NumberFormat('en-IN', { useGrouping: false, maximumFr
 const displayUom = (uom) => /^pc(?:s|\(s\))?$/i.test(uom || '') ? 'Pc(s)' : uom;
 const docDate = (date) => date ? new Date(date).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '';
 const widths = [5.5, 13.5, 8, 8, 13, 34, 18];
+const returnWidths = [5.5, 13.5, 8, 8, 11, 23, 15, 15.5];
 
 function addressParts(location, business) {
   const place = location || business;
@@ -22,6 +24,7 @@ function addressParts(location, business) {
 
 export default function StoreChallanPrintSheet({ doc, parties, preview = false }) {
   const items = doc.items || [];
+  const isReturn = doc.dcType === 'return';
   const seller = companyName(parties.seller) || parties.source?.name || '';
   const sourceLocation = parties.source?.name;
   /* The letterhead names the DISPATCH location, not the registered business:
@@ -34,11 +37,12 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
   const quantities = quantityByUom(items.map(line => ({ ...line, uom: displayUom(line.uom) })));
 
   return <article className={styles.document + (preview ? ' ' + styles.preview : '')}>
-    <h1 className={styles.title}>Delivery Challan</h1>
+    <h1 className={styles.title}>{isReturn ? 'Return Delivery Challan' : 'Delivery Challan'}</h1>
     <div className={styles.frame}>
       <div className={styles.letterhead}>
         <div className={styles.companyLine}>
           <strong>{letterhead}</strong>
+          {isReturn && seller && seller !== letterhead && <div>{seller}</div>}
         </div>
         {source.street && <div>{source.street}</div>}
         {(source.state || source.pin || source.phone) && (
@@ -49,6 +53,7 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
       <div className={styles.parties}>
         <div>
           <strong>{destinationName}</strong>
+          {isReturn && companyName(parties.buyer) && companyName(parties.buyer) !== destinationName && <div>{companyName(parties.buyer)}</div>}
           {(destination.street || doc.customerAddress) && <div>{destination.street || doc.customerAddress}</div>}
           <div>{[
             destination.pin && 'PIN - ' + destination.pin,
@@ -64,11 +69,12 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
       </div>
       <div className={styles.tableInset}>
         <table className={styles.items} aria-label="Printable Delivery Challan items">
-          <colgroup>{widths.map(width => <col key={width} style={{ width: width + '%' }} />)}</colgroup>
+          <colgroup>{(isReturn ? returnWidths : widths).map((width, index) => <col key={index} style={{ width: width + '%' }} />)}</colgroup>
           <thead><tr>
             <th scope="col">Sl<br />No.</th>
             <th scope="col">Barcode</th><th scope="col">Qty</th><th scope="col">UOM</th>
             <th scope="col">HSN</th><th scope="col">Item Name / Description</th>
+            {isReturn && <th scope="col">Reason for Return</th>}
             <th scope="col">Remarks</th>
           </tr></thead>
           <tbody>{items.map((line, index) => (
@@ -76,6 +82,7 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
               <td>{index + 1}.</td><td>{line.barcodeNo}</td><td>{formatQty.format(line.qty)}</td>
               <td>{displayUom(line.uom)}</td><td>{line.hsn || line.hsnCode}</td>
               <td>{line.printDescription || line.itemName || line.itemCode}</td>
+              {isReturn && <td>{returnReasonLabel(savedReturnReason(line, doc.returnReason))}</td>}
               <td className={styles.narration}>{line.remarks || ''}</td>
             </tr>
           ))}</tbody>
@@ -89,6 +96,6 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
     </div>
     {/* same dispatch location as the letterhead - "For TEMPLE FABRICS
         WAREHOUSE", not the registered business name */}
-    {letterhead && <div className={styles.signature}>For {letterhead}</div>}
+    {letterhead && <div className={styles.signature}>For {letterhead}{isReturn && <div>Authorized Signatory</div>}</div>}
   </article>;
 }

@@ -10,9 +10,10 @@ import PurchaseInvoice from '@/models/PurchaseInvoice';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
 import { escapeRegex } from '@/lib/validate';
+import { dispatchInterStoreBarcodeReturns } from '@/lib/interStoreBarcodeReturns';
+import { loadReturnAllocations } from '@/lib/interStoreReturnAllocations';
 import {
   eligibleReturnableItems,
-  executeInterStorePurchaseReturn,
   InterStoreWorkflowError,
 } from '@/lib/interStoreWorkflow';
 
@@ -31,6 +32,36 @@ export async function GET(req) {
     locationId: sp.get('location'),
   });
   if (!scope.ok) return scopeErrorResponse(scope);
+
+  if (sp.get('mode') === 'barcodes') {
+    if (!scope.businessId || !scope.locationId) return json({ error: 'Select the returning business and location.' }, 422);
+    const denied = await screenDenial({
+      session, screen: SCREENS.IS_PURCHASE_RETURN, action: PERM.CREATE,
+      businessId: scope.businessId, locationId: scope.locationId, label: 'inter store purchase returns',
+    });
+    if (denied) return json({ error: denied.message, code: denied.code }, 403);
+    const stockPointId = sp.get('stockPoint') || '';
+    const returnDcId = sp.get('returnDcId') || '';
+    if ((stockPointId && !isValidObjectId(stockPointId)) || (returnDcId && !isValidObjectId(returnDcId))) {
+      return json({ error: 'Select a valid stock point and Return DC.' }, 422);
+    }
+    const barcode = (sp.get('barcode') || '').trim().slice(0, 150);
+    const search = (sp.get('search') || '').trim().slice(0, 150);
+    const result = await loadReturnAllocations({
+      businessId: scope.businessId, locationId: scope.locationId, stockPointId, barcode, search, returnDcId, includeDisplay: true,
+      metadataOnly: sp.get('metadataOnly') === '1',
+    });
+    const linked = returnDcId && result.returnChallans.find((doc) => doc.id === returnDcId);
+    if (returnDcId && !linked) return json({ error: 'Return DC is unavailable at this stock point.' }, 404);
+    const page = Math.max(1, parseInt(sp.get('page'), 10) || 1);
+    const perPage = 50;
+    const rows = barcode || linked ? result.rows : result.rows.slice((page - 1) * perPage, page * perPage);
+    return Response.json({
+      stockPoints: result.stockPoints, stockPointId: result.pointId || '', linkedDc: linked || null,
+      returnChallans: result.returnChallans.map(({ id, dcNo }) => ({ id, dcNo })),
+      rows: rows.map(({ allocations, ...row }) => row), page, totalPages: Math.max(1, Math.ceil(result.rows.length / perPage)),
+    }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
 
   const eligibleFor = sp.get('eligibleFor');
   if (eligibleFor) {
@@ -183,6 +214,7 @@ export async function POST(req) {
     screen: SCREENS.IS_PURCHASE_RETURN,
     action: PERM.CREATE,
     businessId: scope.businessId || body.business,
+    locationId: scope.locationId,
     label: 'inter store purchase returns',
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
@@ -191,33 +223,23 @@ export async function POST(req) {
   if (!isValidObjectId(scope.businessId) || !isValidObjectId(scope.locationId)) {
     return json({ error: 'Select the returning business and location in the top bar.' }, 422);
   }
-  if (!isValidObjectId(data.purchaseInvoiceId)) {
-    return json({ error: 'Purchase Invoice is required.' }, 422);
-  }
-  if (!Array.isArray(data.items) || !data.items.length) {
-    return json({ error: 'Select at least one item and its return reason.' }, 422);
-  }
+  const dispatchDenied = await screenDenial({
+    session, screen: SCREENS.IS_DELIVERY_CHALLAN, action: PERM.CREATE,
+    businessId: scope.businessId, locationId: scope.locationId, label: 'inter store delivery challans',
+  });
+  if (dispatchDenied) return json({ error: dispatchDenied.message, code: dispatchDenied.code }, 403);
 
   try {
-    const result = await withTransaction((dbSession) => executeInterStorePurchaseReturn({
+    const returns = await withTransaction((dbSession) => dispatchInterStoreBarcodeReturns({
       businessId: scope.businessId,
       locationId: scope.locationId,
       finYear: body.finYear || '',
-      purchaseInvoiceId: data.purchaseInvoiceId,
-      returnDeliveryChallanId: data.returnDeliveryChallanId || null,
-      returnDate: data.returnDate || new Date(),
-      items: data.items,
-      requireItemReasons: true,
+      data,
       user: session,
       session: dbSession,
     }));
 
-    return json({
-      ok: true,
-      id: String(result.salesReturn._id),
-      returnNo: result.salesReturn.returnNo,
-      alreadyCreated: result.alreadyCreated,
-    });
+    return json({ ok: true, ...returns[0], returns });
   } catch (err) {
     if (err instanceof InterStoreWorkflowError || err.status) {
       return json({ error: err.message, code: err.code || 'RETURN_ERROR' }, err.status || 422);
