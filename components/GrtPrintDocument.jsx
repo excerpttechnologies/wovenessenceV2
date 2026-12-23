@@ -55,16 +55,19 @@ function F({ label, value }) {
   );
 }
 
-function ParcelAddress({ label, address, recipient = false }) {
-  const locality = [address.city, address.state].filter(Boolean).join(', ');
-  const pin = address.zipCode && (recipient ? `PIN - ${address.zipCode}` : address.zipCode);
+function postalLines(address, recipient = false) {
+  const locality = [address?.city, address?.state].filter(Boolean).join(', ');
+  const pin = address?.zipCode && (recipient ? `PIN - ${address.zipCode}` : address.zipCode);
   const lastLine = [locality, pin].filter(Boolean).join(recipient ? ', ' : ' - ');
+  return [...(address?.addressLines || []), lastLine].filter(Boolean);
+}
+
+function ParcelAddress({ label, address, recipient = false }) {
   return (
     <div className="grt-parcel-section">
       <div className="grt-parcel-heading">{label}</div>
       <div className="grt-parcel-name">{dash(address.name)}</div>
-      {address.addressLines.map((line, index) => <div key={index}>{line}</div>)}
-      {lastLine && <div>{lastLine}</div>}
+      {postalLines(address, recipient).map((line, index) => <div key={index}>{line}</div>)}
       {address.phone && <div>Tel: {address.phone}</div>}
       {address.gstin && <strong className="grt-parcel-gstin">GSTIN: {address.gstin}</strong>}
     </div>
@@ -205,6 +208,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
 
   const { supplierCode } = printData;
   const supplierName = dash(printData.supplierName || row.supplierName || items[0]?.supplierName);
+  const supplierAddress = postalLines(printData.parcel?.recipient, true);
   const supplierGstNo = dash(row.vendorGstNo || printData.vendorGstNo);
   const name = (b.name || '').trim();
   const isTempleFabrics = name.toUpperCase() === 'TEMPLE FABRICS';
@@ -244,6 +248,9 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
           <div className="grt-grid grt-g2 grt-supplier">
             <div className="grt-grid">
               <F label="Supplier Name" value={supplierCode ? `${supplierName} [${supplierCode}]` : supplierName} />
+              <F label="Supplier Address" value={supplierAddress.length ? supplierAddress.map((line, index) => (
+                <span key={index} className="block">{line}</span>
+              )) : '-'} />
               <F label="Supplier Document No." value={dash(row.vendorDocNo)} />
             </div>
             <div className="grt-grid">
