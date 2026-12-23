@@ -1327,14 +1327,12 @@ html {
 
   /* real millimetres, summing to exactly the 194mm printable width */
   .grt-tbl .c-sl { width: 10mm; }
+  .grt-tbl .c-qty { width: 15mm; }
   .grt-tbl .c-bc { width: 20mm; }
   .grt-tbl .c-reference { width: 15mm; }
-  .grt-tbl .c-description { width: 45mm; }
+  .grt-tbl .c-description { width: 82mm; }
   .grt-tbl .c-hsn { width: 16mm; }
   .grt-tbl .c-amt { width: 18mm; }
-  .grt-tbl .c-discount { width: 15mm; }
-  .grt-tbl .c-net { width: 22mm; }
-  .grt-tbl .c-qty { width: 15mm; }
 
   /* The Tax Summary shares a half-band with the money block, so it has about
      93mm. Eight columns with no stated widths would divide that equally

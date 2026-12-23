@@ -127,8 +127,6 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
       hsn: dash(item.hsn),
       purRate: money(item.purRate),
       finalRate: money(item.finalNet || item.purRate),
-      discount: money(printData.lines[i]?.discount),
-      netPrice: money(printData.lines[i]?.netPrice),
       qty: qty.toFixed(2),
     };
   });
@@ -159,6 +157,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
 
   const { supplierCode } = printData;
   const supplierName = dash(printData.supplierName || row.supplierName || items[0]?.supplierName);
+  const supplierGstNo = dash(row.vendorGstNo || printData.vendorGstNo);
   const companyName = b.name || '';
   const phone = companyName.trim().toUpperCase() === 'TEMPLE FABRICS' ? '9945158629' : b.mobile;
   const cityLine = [b.city, b.state].filter(Boolean).join(', ')
@@ -189,7 +188,7 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
           <div className="grt-sec">Supplier Details</div>
           <div className="grt-grid grt-g2">
             <F label="Supplier Name" value={supplierCode ? `${supplierName} [${supplierCode}]` : supplierName} />
-            <F label="Supplier GST No." value={dash(row.vendorGstNo)} />
+            <F label="Supplier GST No." value={supplierGstNo} />
             <F label="Supplier Document No." value={dash(row.vendorDocNo)} />
             <F label="Supplier Document Date" value={dash(d(row.vendorDocDate))} />
           </div>
@@ -221,41 +220,40 @@ export default function GrtPrintDocument({ row, printData, labels = {} }) {
           <colgroup>
             {/* real millimetres, summing to exactly the 194mm printable
                 width of A4 portrait at 8mm margins - see globals.css */}
-            <col className="c-sl" /><col className="c-bc" /><col className="c-reference" />
-            <col className="c-description" /><col className="c-hsn" /><col className="c-amt" />
-            <col className="c-amt" /><col className="c-discount" /><col className="c-net" /><col className="c-qty" />
+            <col className="c-sl" /><col className="c-qty" /><col className="c-bc" />
+            <col className="c-reference" /><col className="c-description" />
+            <col className="c-hsn" /><col className="c-amt" /><col className="c-amt" />
           </colgroup>
           <thead>
             <tr>
-              <th>Sl No.</th><th>Barcode</th><th>Generated Reference No.</th>
-              <th>Supplier Description</th><th>HSN</th>
-              <th>Pur Rate</th><th>Final Rate</th><th>Discount</th><th>Net Price</th><th>Qty</th>
+              <th>Sl No.</th><th>Qty</th><th>Barcode</th>
+              <th>Supplier Reference No.</th><th>Supplier Description</th>
+              <th>HSN</th><th>Pur Rate</th><th>Final Rate</th>
             </tr>
           </thead>
           <tbody>
             {lines.length === 0 && (
-              <tr><td colSpan={10} className="grt-none">No items on this return.</td></tr>
+              <tr><td colSpan={8} className="grt-none">No items on this return.</td></tr>
             )}
             {lines.map((r) => (
               <tr key={r.sl}>
                 <td className="grt-c">{r.sl}</td>
+                <td className="grt-n">{r.qty}</td>
                 <td>{r.barcode}</td>
                 <td className="c-reference">{r.reference}</td>
                 <td className="c-description">{r.supplierDescription}</td>
                 <td>{r.hsn}</td>
                 <td className="grt-n">{r.purRate}</td>
                 <td className="grt-n">{r.finalRate}</td>
-                <td className="grt-n">{r.discount}</td>
-                <td className="grt-n">{r.netPrice}</td>
-                <td className="grt-n">{r.qty}</td>
               </tr>
             ))}
             {/* TOTAL sits in tbody on purpose: a tfoot is a table-footer-group
                 in paged media and would reprint at the bottom of every sheet.
                 This belongs once, under the last line. */}
             <tr className="grt-total">
-              <td colSpan={9}>Total Qty</td>
+              <td className="grt-c">Total</td>
               <td className="grt-n">{num(row.qty ?? totalQty).toFixed(2)}</td>
+              <td colSpan={6} />
             </tr>
           </tbody>
         </table>
