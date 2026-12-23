@@ -1295,12 +1295,9 @@ html {
     overflow-wrap: normal !important;
     overflow: hidden;
   }
-  /* Item Name is the one free-text column, so it is the one that may wrap -
-     and it may break inside a word, because a style code has no spaces to
-     break at and must not be clipped */
-  .grt-tbl td.c-name, .grt-tbl th.c-name {
+  .grt-tbl td.c-reference, .grt-tbl td.c-description {
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: anywhere !important;
   }
   /* A HEADING IS A PHRASE, NOT A VALUE. The nowrap above stops a NUMBER
      splitting; left on the header row it would clip "NET RETAIL PRICE"
@@ -1327,9 +1324,9 @@ html {
   /* real millimetres, summing to exactly the 194mm printable width */
   .grt-tbl .c-sl { width: 10mm; }
   .grt-tbl .c-bc { width: 20mm; }
-  .grt-tbl .c-ic { width: 20mm; }
-  .grt-tbl .c-nm { width: 50mm; }
-  .grt-tbl .c-hsn { width: 20mm; }
+  .grt-tbl .c-reference { width: 29mm; }
+  .grt-tbl .c-description { width: 45mm; }
+  .grt-tbl .c-hsn { width: 16mm; }
   .grt-tbl .c-amt { width: 18mm; }
   .grt-tbl .c-net { width: 23mm; }
   .grt-tbl .c-qty { width: 15mm; }

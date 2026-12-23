@@ -66,7 +66,7 @@ function F({ label, value }) {
   );
 }
 
-export default function GrtPrintDocument({ row, business, labels = {} }) {
+export default function GrtPrintDocument({ row, printData, labels = {} }) {
   /* ---- ITS OWN PRINT SURFACE, AT BODY LEVEL ----------------------------
      The document is rendered through a portal into a div that is a direct
      child of <body>, and globals.css then display:none's everything else at
@@ -101,7 +101,7 @@ export default function GrtPrintDocument({ row, business, labels = {} }) {
   }, []);
 
   if (!row) return null;
-  const b = business || {};
+  const b = printData.business || {};
   const lbl = (v) => dash(labels[String(v)] || v);
 
   const items = Array.isArray(row.items) ? row.items : [];
@@ -134,8 +134,8 @@ export default function GrtPrintDocument({ row, business, labels = {} }) {
       /* the unit's OWN sticker number. barcodeGenerated is the composed
          reference ("G513 * 05182 * 1 * 2") and is a different thing. */
       barcode: dash(item.barcodeNo),
-      itemCode: dash(item.itemCode),
-      itemName: dash(item.supplierDescription || item.itemName || item.printDescription),
+      reference: dash(printData.lines[i]?.reference),
+      supplierDescription: dash(printData.lines[i]?.supplierDescription),
       hsn: dash(item.hsn),
       purRate: money(item.purRate),
       finalRate: money(item.finalNet || item.purRate),
@@ -168,13 +168,10 @@ export default function GrtPrintDocument({ row, business, labels = {} }) {
 
   const gstHalves = halves(gstTotal);
 
-  const supplierName = dash(labels[String(row.supplierId)] || row.supplierName
-    || (items[0] && items[0].supplierName));
-  /* the vendor code as the ERP writes it: "NAME (G1319)" from the options
-     list, so the code is taken from the label rather than invented */
-  const codeMatch = String(supplierName).match(/[([]([^)\]]+)[)\]]\s*$/);
-  const supplierCode = codeMatch ? codeMatch[1] : '-';
-  const companyName = b.businessPrintName || b.printName || b.name || '';
+  const { supplierCode } = printData;
+  const supplierName = dash(printData.supplierName || row.supplierName || items[0]?.supplierName);
+  const companyName = b.name || '';
+  const phone = companyName.trim().toUpperCase() === 'TEMPLE FABRICS' ? '9945158629' : b.mobile;
   const cityLine = [b.city, b.state].filter(Boolean).join(', ')
     + (b.zipCode ? ' - ' + b.zipCode : '');
 
@@ -188,7 +185,7 @@ export default function GrtPrintDocument({ row, business, labels = {} }) {
           {b.addressLine2 && <div>{b.addressLine2}</div>}
           {cityLine.trim() && cityLine.trim() !== '-' && <div>{cityLine}</div>}
           <div className="grt-contact">
-            {b.mobile && <span>Tel: {b.mobile}</span>}
+            {phone && <span>TEL: {phone}</span>}
             {b.email && <span>Email: {b.email}</span>}
             {b.gstin && <span className="font-bold">GSTIN: {b.gstin}</span>}
           </div>
@@ -202,8 +199,7 @@ export default function GrtPrintDocument({ row, business, labels = {} }) {
         <div className="grt-band">
           <div className="grt-sec">Supplier Details</div>
           <div className="grt-grid grt-g2">
-            <F label="Supplier Name" value={supplierName} />
-            <F label="Supplier Code" value={supplierCode} />
+            <F label="Supplier Name" value={supplierCode ? `${supplierName} [${supplierCode}]` : supplierName} />
             <F label="Supplier GST No." value={dash(row.vendorGstNo)} />
             <F label="Supplier Document No." value={dash(row.vendorDocNo)} />
             <F label="Supplier Document Date" value={dash(d(row.vendorDocDate))} />
@@ -236,14 +232,14 @@ export default function GrtPrintDocument({ row, business, labels = {} }) {
           <colgroup>
             {/* real millimetres, summing to exactly the 194mm printable
                 width of A4 portrait at 8mm margins - see globals.css */}
-            <col className="c-sl" /><col className="c-bc" /><col className="c-ic" />
-            <col className="c-nm" /><col className="c-hsn" /><col className="c-amt" />
+            <col className="c-sl" /><col className="c-bc" /><col className="c-reference" />
+            <col className="c-description" /><col className="c-hsn" /><col className="c-amt" />
             <col className="c-amt" /><col className="c-net" /><col className="c-qty" />
           </colgroup>
           <thead>
             <tr>
-              <th>Sl No.</th><th>Barcode</th><th>Item Code</th>
-              <th className="c-name">Item Name</th><th>HSN</th>
+              <th>Sl No.</th><th>Barcode</th><th>Generated Reference No.</th>
+              <th>Supplier Description</th><th>HSN</th>
               <th>Pur Rate</th><th>Final Rate</th><th>Net Retail Price</th><th>Qty</th>
             </tr>
           </thead>
@@ -255,8 +251,8 @@ export default function GrtPrintDocument({ row, business, labels = {} }) {
               <tr key={r.sl}>
                 <td className="grt-c">{r.sl}</td>
                 <td>{r.barcode}</td>
-                <td>{r.itemCode}</td>
-                <td className="c-name">{r.itemName}</td>
+                <td className="c-reference">{r.reference}</td>
+                <td className="c-description">{r.supplierDescription}</td>
                 <td>{r.hsn}</td>
                 <td className="grt-n">{r.purRate}</td>
                 <td className="grt-n">{r.finalRate}</td>
@@ -347,7 +343,7 @@ export default function GrtPrintDocument({ row, business, labels = {} }) {
           <div><span>Prepared By</span></div>
           <div><span>Checked By</span></div>
           <div>
-            {companyName && <div className="grt-for">For {companyName}</div>}
+            {companyName && <div className="grt-for">FOR {companyName}</div>}
             <span>Authorised Signatory</span>
           </div>
         </div>

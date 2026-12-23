@@ -9,6 +9,7 @@ import { FORM } from '@/app/admin/transaction/purchase/grt/form';
 import { screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { validateGrtReturnItems } from '@/lib/grtReturnable';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { loadGrtPrintData } from '@/lib/grtPrintData';
 
 /* header fields AND the totals rows - the totals card holds real stored
    numbers (taxable value, round off, net value, the editable discounts).
@@ -52,6 +53,11 @@ export async function GET(req, { params }) {
   /* read while viewing or editing the GRT */
   const no = await grtDenied(session, id, [PERM.READ, PERM.UPDATE]);
   if (no) return no;
+  if (new URL(req.url).searchParams.get('print') === '1') {
+    return Response.json({ doc, printData: await loadGrtPrintData(doc) }, {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
+  }
   return json({ doc: { ...doc, _id: String(doc._id) } });
 }
 
