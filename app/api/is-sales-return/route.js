@@ -4,7 +4,7 @@ import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import StoreSalesReturn, { MODULE } from '@/models/StoreSalesReturn';
 import StoreSalesInvoice from '@/models/StoreSalesInvoice';
-import { groupBusinessIds, businessOfLocation } from '@/lib/storeLocations';
+import { groupBusinessIds, businessOfLocation, storeMenuProfile } from '@/lib/storeLocations';
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { returnStoreStock, StoreStockError } from '@/lib/storeStock';
@@ -12,7 +12,7 @@ import { postStoreShareAdjustment } from '@/lib/storeProfitSharing';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { withTransaction } from '@/lib/inventory';
-import { createSalesReturnFromRdc, previewSalesReturnForRdc } from '@/lib/interStoreRdc';
+import { createSalesReturnsFromRdcs, previewSalesReturnForRdcs } from '@/lib/interStoreRdc';
 import { InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
 import StoreDeliveryChallan from '@/models/StoreDeliveryChallan';
 import Business from '@/models/Business';
@@ -39,8 +39,9 @@ export async function GET(req) {
   const sp = new URL(req.url).searchParams;
   const mode = sp.get('mode');
   const previewRdc = sp.get('previewRdc');
+  const previewRdcs = sp.get('previewRdcs');
 
-  if (mode === 'acceptedRdcs' || previewRdc) {
+  if (mode === 'acceptedRdcs' || previewRdc || previewRdcs) {
     const session = await requireSession();
     if (!session) return json({ error: 'Unauthorized' }, 401);
     await dbConnect();
@@ -54,10 +55,13 @@ export async function GET(req) {
     });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-    if (previewRdc) {
+    if (previewRdc || previewRdcs) {
       try {
-        const preview = await previewSalesReturnForRdc({
-          rdcId: previewRdc,
+        const ids = previewRdcs
+          ? previewRdcs.split(',').map((s) => s.trim()).filter(Boolean)
+          : [previewRdc];
+        const preview = await previewSalesReturnForRdcs({
+          rdcIds: ids,
           businessId: scope.businessId,
           locationId: scope.locationId,
         });
@@ -70,7 +74,7 @@ export async function GET(req) {
       }
     }
 
-    // List accepted RDCs awaiting Warehouse Sales Return
+    // List accepted RDCs awaiting Warehouse Sales Return (never normal forward DCs, cancelled, rejected, or completed)
     const filter = {
       module: MODULE,
       dcType: 'return',
@@ -82,15 +86,15 @@ export async function GET(req) {
     else if (scope.businessFilter) filter.toBusinessId = scope.businessFilter;
 
     if (sp.get('includeCompleted') !== '1') {
-      filter.financialStatus = { $ne: 'completed' };
+      filter.financialStatus = { $nin: ['completed', 'cancelled'] };
     }
 
     const rdcs = await StoreDeliveryChallan.find(filter)
       .sort({ acceptedAt: -1, _id: -1 })
-      .limit(100)
+      .limit(500)
       .lean();
-    const bizIds = [...new Set(rdcs.map((d) => d.businessId).filter(Boolean).map(String))];
-    const locIds = [...new Set(rdcs.map((d) => d.locationId).filter(Boolean).map(String))];
+    const bizIds = [...new Set(rdcs.flatMap((d) => [d.businessId, d.toBusinessId]).filter(Boolean).map(String))];
+    const locIds = [...new Set(rdcs.flatMap((d) => [d.locationId, d.toLocationId]).filter(Boolean).map(String))];
     const [bizs, locs] = await Promise.all([
       bizIds.length ? Business.find({ _id: { $in: bizIds } }).select('name businessPrintName').lean() : [],
       locIds.length ? CompanyLocation.find({ _id: { $in: locIds } }).select('name').lean() : [],
@@ -99,22 +103,43 @@ export async function GET(req) {
     const locMap = new Map(locs.map((l) => [String(l._id), l.name || '']));
 
     return json({
-      rows: rdcs.map((d) => ({
-        _id: String(d._id),
-        dcNo: d.dcNo,
-        dcDate: d.dcDate,
-        acceptedAt: d.acceptedAt,
-        fromBusinessName: bizMap.get(String(d.businessId || '')) || '',
-        fromLocationName: locMap.get(String(d.locationId || '')) || '',
-        originalDcNos: d.originalDcNos || [],
-        totalPcs: Number(d.totalPcs) || 0,
-        totalMtr: Number(d.totalMtr) || 0,
-        totalQty: Number(d.totalQty) || 0,
-        returnReason: d.returnReason || '',
-        financialStatus: d.financialStatus || 'sales_return_pending',
-        salesReturnNo: d.salesReturnNo || '',
-        purchaseReturnNo: d.purchaseReturnNo || '',
-      })),
+      rows: rdcs.map((d) => {
+        const items = Array.isArray(d.items) ? d.items : [];
+        return {
+          _id: String(d._id),
+          dcNo: d.dcNo,
+          dcDate: d.dcDate,
+          acceptedAt: d.acceptedAt,
+          finYear: d.finYear || '',
+          gstMode: d.gstMode || 'cgst_sgst',
+          businessId: d.businessId ? String(d.businessId) : '',
+          locationId: d.locationId ? String(d.locationId) : '',
+          toBusinessId: d.toBusinessId ? String(d.toBusinessId) : '',
+          toLocationId: d.toLocationId ? String(d.toLocationId) : '',
+          fromBusinessName: bizMap.get(String(d.businessId || '')) || '',
+          fromLocationName: locMap.get(String(d.locationId || '')) || '',
+          toLocationName: d.toLocationName || locMap.get(String(d.toLocationId || '')) || '',
+          originalDcNos: d.originalDcNos || [],
+          itemCount: items.length,
+          totalPcs: Number(d.totalPcs) || 0,
+          totalMtr: Number(d.totalMtr) || 0,
+          totalQty: Number(d.totalQty) || 0,
+          returnReason: d.returnReason || '',
+          financialStatus: d.financialStatus || 'sales_return_pending',
+          salesReturnNo: d.salesReturnNo || '',
+          purchaseReturnNo: d.purchaseReturnNo || '',
+          items: items.map((l) => ({
+            barcodeNo: l.barcodeNo || '',
+            itemCode: l.itemCode || '',
+            uom: l.uom || '',
+            uomType: l.uomType || '',
+            qty: Number(l.qty) || 0,
+            originalDcNo: l.originalDcNo || '',
+            salesInvoiceId: l.salesInvoiceId ? String(l.salesInvoiceId) : '',
+            purchaseInvoiceId: l.purchaseInvoiceId ? String(l.purchaseInvoiceId) : '',
+          })),
+        };
+      }),
     });
   }
 
@@ -157,13 +182,20 @@ export async function POST(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const data = body.data || {};
-  if (data.rdcId) {
+  const requestedRdcIds = Array.isArray(data.rdcIds) && data.rdcIds.length
+    ? data.rdcIds
+    : (data.rdcId ? [data.rdcId] : []);
+  if (requestedRdcIds.length) {
     if (!isValidObjectId(scope.businessId) || !isValidObjectId(scope.locationId)) {
       return json({ error: 'Select the receiving Warehouse business and location in the top bar.' }, 422);
     }
+    const profile = await storeMenuProfile({ businessId: scope.businessId, locationId: scope.locationId });
+    if (profile.interStoreMenuMode !== 'warehouse_group') {
+      return json({ error: 'Warehouse Sales Return creation is available only for authorized Warehouse locations.' }, 403);
+    }
     try {
-      const result = await withTransaction((dbSession) => createSalesReturnFromRdc({
-        rdcId: data.rdcId,
+      const result = await withTransaction((dbSession) => createSalesReturnsFromRdcs({
+        rdcIds: requestedRdcIds,
         businessId: scope.businessId,
         locationId: scope.locationId,
         finYear: body.finYear || '',

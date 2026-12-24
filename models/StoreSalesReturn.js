@@ -37,6 +37,8 @@ const StoreSalesReturnSchema = new mongoose.Schema(
     purchaseInvoiceNo: { type: String, default: '' },
     returnDeliveryChallanId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeDeliveryChallan', default: null, index: true },
     returnDeliveryChallanNo: { type: String, default: '' },
+    returnDeliveryChallanIds: { type: [mongoose.Schema.Types.ObjectId], default: [], index: true },
+    returnDeliveryChallanNos: { type: [String], default: [] },
     deliveryChallanIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
     deliveryChallanNos: { type: [String], default: [] },
     sourceType: { type: String, default: '', index: true },
