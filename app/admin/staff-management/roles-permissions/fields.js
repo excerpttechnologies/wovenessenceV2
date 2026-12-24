@@ -111,7 +111,15 @@ export const ACTIONS = [
 ];
 
 const STANDARD_ACTIONS = ACTIONS.filter((a) => a.k !== 'accept' && a.k !== 'reject');
-const RECEIVE_ACTIONS = ACTIONS.filter((a) => ['read', 'accept', 'reject', 'download'].includes(a.k));
+const INTERSTORE_ACTION_KEYS = {
+  '/admin/transaction/interstoresell/deliverychallan': ['create', 'read', 'update', 'download', 'delete'],
+  '/admin/transaction/interstoresell/dcreturn': ['create', 'read', 'download', 'delete'],
+  '/admin/transaction/interstoresell/purchasereturn': ['create', 'read', 'download'],
+  '/admin/transaction/interstoresell/purchases': ['read', 'download'],
+  '/admin/transaction/interstoresell/receivedeliverychallan': ['read', 'accept', 'reject', 'download'],
+  '/admin/transaction/interstoresell/salesinvoice': ['create', 'read', 'download'],
+  '/admin/transaction/interstoresell/salesreturn': ['create', 'read', 'download'],
+};
 
 /* Barcode Report granular grants (lib/barcodePermissions.js). Offered only on
    that resource; legacy matrices that hold just `read`/`update` keep working
@@ -131,8 +139,9 @@ export const BARCODE_REPORT_ACTIONS = [
 
 export function actionsForResource(resourceOrHref) {
   const href = typeof resourceOrHref === 'string' ? resourceOrHref : (resourceOrHref?.k || resourceOrHref?.href || '');
-  if (href === '/admin/transaction/interstoresell/receivedeliverychallan') {
-    return RECEIVE_ACTIONS;
+  if (Object.hasOwn(INTERSTORE_ACTION_KEYS, href)) {
+    const allowed = INTERSTORE_ACTION_KEYS[href];
+    return ACTIONS.filter((a) => allowed.includes(a.k));
   }
   if (href === '/admin/reports/barcode-report') {
     return [...STANDARD_ACTIONS, ...BARCODE_REPORT_ACTIONS];
