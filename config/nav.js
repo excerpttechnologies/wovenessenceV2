@@ -67,7 +67,7 @@ import {
   LuPackageMinus,
   LuArchive,
   LuSparkles,
-  LuMegaphone,
+  LuMegaphone
 } from 'react-icons/lu';
 
 /* Archive menu on/off - see the Archive entry near the end (23-10-2026) */
@@ -192,6 +192,11 @@ export const NAV = [
         label: 'Payment Method Master',
         icon: LuCreditCard,
         href: '/admin/setting/paymentmethod',
+      },
+       {
+        label: 'GST Report Email Schedule',
+        icon: LuMail,
+        href: '/admin/setting/gst-report-schedule',
       },
       {
         label: 'Tax Master',
@@ -954,10 +959,14 @@ export const NAV = [
         href: '/admin/staff-management/barcode-scan-user',
       },
       /* E-com Register (19-12-2026) - logins for the mobile app's E-com Login */
-      {
+    {
         label: 'E-com Register',
         icon: LuScanBarcode,
         href: '/admin/staff-management/ecom-register',
+        /* Hidden from the sidebar (22-12-2026): it is now a tab on the
+           Barcode Scan User page. Kept here so Roles & Permissions and the
+           access checks still know the screen. */
+        hideInSidebar: true,
       },
       // {
       //   label: 'Ecom Register',
