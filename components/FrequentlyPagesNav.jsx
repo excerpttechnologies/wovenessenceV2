@@ -6,6 +6,12 @@ import {
   LuChevronDown, LuChevronRight, LuHistory, LuStar,
 } from 'react-icons/lu';
 import { useScope } from './ScopeContext';
+import { useToast } from './ToastContext';
+import {
+  isPurchaseModulePath,
+  isRestrictedPurchaseLocationName,
+  PURCHASE_BRANCH_DENIED_MESSAGE,
+} from '@/lib/purchaseBranchRestriction';
 import { isCashierRole } from '@/lib/roles';
 import {
   isAdminOnlyHref, isFrequentHref, isScreenVisibleInNavbar, navEntry,
@@ -91,8 +97,11 @@ export default function FrequentlyPagesNav(props) {
 
 function FrequentlyPages({ collapsed, onExpandRail }) {
   const {
-    user, userReady, business, perms, permsReady,
+    user, userReady, business, location, locations, perms, permsReady,
   } = useScope();
+  const { showToast } = useToast();
+  const activeLocationLabel = (locations || []).find((o) => String(o.value) === String(location))?.label || '';
+  const purchaseBranchBlocked = isRestrictedPurchaseLocationName(activeLocationLabel);
 
   const [open, setOpen] = useState(true);
   const [items, setItems] = useState([]);
@@ -197,7 +206,13 @@ function FrequentlyPages({ collapsed, onExpandRail }) {
 
   /* Optimistically reorder the list when the user clicks a shortcut, without
      waiting for the NavTracker's server round-trip to complete. */
-  const onLinkClick = (href) => {
+  const onLinkClick = (event, href) => {
+    if (purchaseBranchBlocked && isPurchaseModulePath(href)) {
+      event.preventDefault();
+      event.stopPropagation();
+      showToast(PURCHASE_BRANCH_DENIED_MESSAGE, 'error', 4500);
+      return;
+    }
     setItems((prev) => mergeActivity(prev, href));
   };
 
@@ -247,7 +262,7 @@ function FrequentlyPages({ collapsed, onExpandRail }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 tabIndex={open ? undefined : -1}
-                onClick={() => onLinkClick(item.href)}
+                onClick={(event) => onLinkClick(event, item.href)}
                 title={[
                   item.group,
                   item.label,

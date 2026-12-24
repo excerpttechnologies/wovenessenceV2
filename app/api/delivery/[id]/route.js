@@ -24,7 +24,7 @@ export async function GET(req, { params }) {
   const locDenied = await assertDocumentLocationAccess(session, doc);
   if (locDenied) return locDenied;
   /* Roles & Permissions (17-10-2026): Goods Received -> Read */
-  const denied = await screenDenial({ session, ...GR, action: PERM.READ, businessId: doc.businessId });
+  const denied = await screenDenial({ session, ...GR, action: PERM.READ, businessId: doc.businessId, locationId: doc.locationId });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
   return json({ doc: { ...doc, _id: String(doc._id) } });
 }
@@ -43,7 +43,7 @@ export async function PUT(req, { params }) {
   if (existing) {
     const locDenied = await assertDocumentLocationAccess(session, existing);
     if (locDenied) return locDenied;
-    const denied = await screenDenial({ session, ...GR, action: PERM.UPDATE, businessId: existing.businessId });
+    const denied = await screenDenial({ session, ...GR, action: PERM.UPDATE, businessId: existing.businessId, locationId: existing.locationId });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
@@ -97,7 +97,7 @@ export async function DELETE(req, { params }) {
   if (existing) {
     const locDenied = await assertDocumentLocationAccess(session, existing);
     if (locDenied) return locDenied;
-    const denied = await screenDenial({ session, ...GR, action: PERM.DELETE, businessId: existing.businessId });
+    const denied = await screenDenial({ session, ...GR, action: PERM.DELETE, businessId: existing.businessId, locationId: existing.locationId });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 

@@ -4,6 +4,7 @@ import Grc from '@/models/Grc';
 import Contact from '@/models/Contact';
 import { requireSession } from '@/lib/session';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 
 /**
  * GET /api/delivery/grc-details
@@ -33,6 +34,16 @@ export async function GET(req) {
 
     const scope = await resolveAuthorizedScope(session, { businessId, locationId });
     if (!scope.ok) return scopeErrorResponse(scope);
+
+    const denied = await screenDenial({
+      session,
+      screen: SCREENS.GRC,
+      action: PERM.READ,
+      businessId: scope.businessId || businessId,
+      locationId: scope.locationId || locationId,
+      label: 'GRC',
+    });
+    if (denied) return NextResponse.json({ error: denied.message, code: denied.code }, { status: 403 });
 
     // Build query
     const query = {};

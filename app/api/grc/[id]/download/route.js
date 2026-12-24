@@ -33,6 +33,7 @@ export async function GET(_req, { params }) {
     screens: [SCREENS.GRC],
     actions: [PERM.READ, PERM.CREATE, PERM.UPDATE],
     businessId: payload.branch.businessId || null,
+    locationId: payload.grc?.locationId || payload.branch?.locationId || null,
     label: 'GRC',
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);

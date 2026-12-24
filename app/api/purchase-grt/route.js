@@ -84,7 +84,7 @@ export async function GET(req) {
 
   /* Roles & Permissions (17-10-2026): GRT -> Read */
   {
-    const denied = await screenDenial({ session, screen: SCREENS.GRT, label: 'GRT', action: PERM.READ, businessId: scope.businessId || sp.get('business') });
+    const denied = await screenDenial({ session, screen: SCREENS.GRT, label: 'GRT', action: PERM.READ, businessId: scope.businessId || sp.get('business'), locationId: scope.locationId || sp.get('location') });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
@@ -181,7 +181,7 @@ export async function POST(req) {
 
   /* Roles & Permissions (17-10-2026): GRT -> Create */
   {
-    const denied = await screenDenial({ session, screen: SCREENS.GRT, label: 'GRT', action: PERM.CREATE, businessId: scope.businessId || body.business });
+    const denied = await screenDenial({ session, screen: SCREENS.GRT, label: 'GRT', action: PERM.CREATE, businessId: scope.businessId || body.business, locationId: scope.locationId || body.location });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 

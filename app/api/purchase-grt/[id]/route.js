@@ -33,9 +33,9 @@ const json = (d, s = 200) => Response.json(d, { status: s });
    record's own business. A missing record answers exactly as before
    (404 / ok), so no check runs for it. Returns a 403 Response or null. */
 async function grtDenied(session, id, actions) {
-  const rec = isValidObjectId(id) ? await Grt.findById(id).select('businessId').lean() : null;
+  const rec = isValidObjectId(id) ? await Grt.findById(id).select('businessId locationId').lean() : null;
   if (!rec) return null;
-  const denied = await screenDenialAnyAction({ session, screens: [SCREENS.GRT], actions, businessId: rec.businessId, label: 'GRT' });
+  const denied = await screenDenialAnyAction({ session, screens: [SCREENS.GRT], actions, businessId: rec.businessId, locationId: rec.locationId, label: 'GRT' });
   return denied ? json({ error: denied.message, code: denied.code }, 403) : null;
 }
 

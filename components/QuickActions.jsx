@@ -6,6 +6,12 @@ import {
   LuChevronDown, LuFileCheck, LuMonitor, LuPackageCheck, LuPlus,
 } from 'react-icons/lu';
 import { useScope } from './ScopeContext';
+import { useToast } from './ToastContext';
+import {
+  isPurchaseModulePath,
+  isRestrictedPurchaseLocationName,
+  PURCHASE_BRANCH_DENIED_MESSAGE,
+} from '@/lib/purchaseBranchRestriction';
 
 /* ==========================================================================
    Header quick actions.
@@ -61,8 +67,25 @@ const ACTIONS = [
 
 export default function QuickActions() {
   const {
-    business, location, finYear, can, permsReady,
+    business, location, locations, finYear, can, permsReady,
   } = useScope();
+  const { showToast } = useToast();
+  const activeLocationLabel = useMemo(
+    () => (locations || []).find((o) => String(o.value) === String(location))?.label || '',
+    [locations, location]
+  );
+  const purchaseBranchBlocked = isRestrictedPurchaseLocationName(activeLocationLabel);
+
+  const guardActionClick = (event, href, closeMenu = false) => {
+    if (purchaseBranchBlocked && isPurchaseModulePath(href)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (closeMenu) setOpen(false);
+      showToast(PURCHASE_BRANCH_DENIED_MESSAGE, 'error', 4500);
+      return;
+    }
+    if (closeMenu) setOpen(false);
+  };
   const [open, setOpen] = useState(false);
   const boxRef = useRef(null);
 
@@ -121,6 +144,7 @@ export default function QuickActions() {
             <Link
               key={action.key}
               href={action.href}
+              onClick={(event) => guardActionClick(event, action.href)}
               className={'qa-btn qa-btn-' + action.tone}
               title={action.label}
             >
@@ -137,6 +161,7 @@ export default function QuickActions() {
         {one ? (
           <Link
             href={one.href}
+            onClick={(event) => guardActionClick(event, one.href)}
             className={'qa-compact-btn qa-btn-' + one.tone}
             title={one.label}
           >
@@ -167,7 +192,7 @@ export default function QuickActions() {
                       key={action.key}
                       href={action.href}
                       role="menuitem"
-                      onClick={() => setOpen(false)}
+                      onClick={(event) => guardActionClick(event, action.href, true)}
                       className="qa-menu-item"
                     >
                       <span className={'qa-menu-ico qa-menu-ico-' + action.tone}>

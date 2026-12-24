@@ -25,6 +25,7 @@ async function grcDenied(session, id, actions) {
     screens: [SCREENS.GRC], 
     actions, 
     businessId: rec.businessId, 
+    locationId: rec.locationId,
     label: 'GRC' 
   });
   return denied ? json({ error: denied.message, code: denied.code }, 403) : null;

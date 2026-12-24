@@ -112,8 +112,8 @@ export async function GET(req) {
      Create / Update through */
   {
     const denied = sp.get('availableLr') === '1'
-      ? await screenDenialAnyAction({ session, screens: [SCREENS.GRC], actions: [PERM.READ, PERM.CREATE, PERM.UPDATE], businessId: scope.businessId || sp.get('business'), label: 'GRC' })
-      : await screenDenial({ session, ...GRC_SCREEN, action: PERM.READ, businessId: scope.businessId || sp.get('business') });
+      ? await screenDenialAnyAction({ session, screens: [SCREENS.GRC], actions: [PERM.READ, PERM.CREATE, PERM.UPDATE], businessId: scope.businessId || sp.get('business'), locationId: scope.locationId || sp.get('location'), label: 'GRC' })
+      : await screenDenial({ session, ...GRC_SCREEN, action: PERM.READ, businessId: scope.businessId || sp.get('business'), locationId: scope.locationId || sp.get('location') });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
@@ -324,7 +324,7 @@ export async function POST(req) {
   }
 
   /* Roles & Permissions (17-10-2026): GRC -> Create */
-  const denied = await screenDenial({ session, ...GRC_SCREEN, action: PERM.CREATE, businessId: scope.businessId || body.business });
+  const denied = await screenDenial({ session, ...GRC_SCREEN, action: PERM.CREATE, businessId: scope.businessId || body.business, locationId: scope.locationId || body.location });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const { errors, doc, ok } = validate(FIELDS, body.data || {});

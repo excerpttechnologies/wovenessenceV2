@@ -272,11 +272,12 @@ export async function GET(req) {
        otherwise       the list                         -> Read */
   {
     const business = scope.businessId || sp.get('business');
+    const location = scope.locationId || sp.get('location');
     const denied = sp.get('nextNumber') === '1'
-      ? await screenDenialAnyAction({ session, screens: [SCREENS.DELIVERY], actions: [PERM.CREATE, PERM.UPDATE], businessId: business, label: 'goods received' })
+      ? await screenDenialAnyAction({ session, screens: [SCREENS.DELIVERY], actions: [PERM.CREATE, PERM.UPDATE], businessId: business, locationId: location, label: 'goods received' })
       : sp.get('availableLr') === '1'
-        ? await screenDenialAnyAction({ session, screens: [SCREENS.DELIVERY, SCREENS.GRC], actions: [PERM.READ, PERM.CREATE, PERM.UPDATE], businessId: business, label: 'goods received' })
-        : await screenDenial({ session, screen: SCREENS.DELIVERY, label: 'goods received', action: PERM.READ, businessId: business });
+        ? await screenDenialAnyAction({ session, screens: [SCREENS.DELIVERY, SCREENS.GRC], actions: [PERM.READ, PERM.CREATE, PERM.UPDATE], businessId: business, locationId: location, label: 'goods received' })
+        : await screenDenial({ session, screen: SCREENS.DELIVERY, label: 'goods received', action: PERM.READ, businessId: business, locationId: location });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
@@ -473,7 +474,7 @@ export async function POST(req) {
   }
 
   /* Roles & Permissions (17-10-2026): Goods Received -> Create */
-  const denied = await screenDenial({ session, screen: SCREENS.DELIVERY, label: 'goods received', action: PERM.CREATE, businessId: scope.businessId || body.business });
+  const denied = await screenDenial({ session, screen: SCREENS.DELIVERY, label: 'goods received', action: PERM.CREATE, businessId: scope.businessId || body.business, locationId: scope.locationId || body.location });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const { errors, doc, ok } = validate(FIELDS, body.data || {});

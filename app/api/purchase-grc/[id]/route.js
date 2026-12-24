@@ -48,7 +48,7 @@ async function grcDenied(session, id, actions) {
   if (!rec) return null;
   const locDenied = await assertDocumentLocationAccess(session, rec);
   if (locDenied) return locDenied;
-  const denied = await screenDenialAnyAction({ session, screens: [SCREENS.GRC], actions, businessId: rec.businessId, label: 'GRC' });
+  const denied = await screenDenialAnyAction({ session, screens: [SCREENS.GRC], actions, businessId: rec.businessId, locationId: rec.locationId, label: 'GRC' });
   return denied ? json({ error: denied.message, code: denied.code }, 403) : null;
 }
 

@@ -28,12 +28,12 @@ async function authorize(params, write) {
   const denied = await screenDenialAnyAction({
     session, screens: [SCREENS.GRT],
     actions: write ? [PERM.UPDATE] : [PERM.READ, PERM.UPDATE],
-    businessId: doc.businessId, label: 'GRT',
+    businessId: doc.businessId, locationId: doc.locationId, label: 'GRT',
   });
   if (denied) return { error: json({ error: denied.message, code: denied.code }, 403) };
   const canManage = !await screenDenialAnyAction({
     session, screens: [SCREENS.GRT], actions: [PERM.UPDATE],
-    businessId: doc.businessId, label: 'GRT',
+    businessId: doc.businessId, locationId: doc.locationId, label: 'GRT',
   });
   return { doc, id, session, canManage };
 }

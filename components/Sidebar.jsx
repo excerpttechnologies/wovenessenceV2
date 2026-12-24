@@ -302,6 +302,12 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { NAV } from '@/config/nav';
 import { LuChevronRight, LuChevronDown, LuChevronLeft, LuX, LuSearch } from 'react-icons/lu';
 import { useScope } from './ScopeContext';
+import { useToast } from './ToastContext';
+import {
+  isPurchaseModulePath,
+  isRestrictedPurchaseLocationName,
+  PURCHASE_BRANCH_DENIED_MESSAGE,
+} from '@/lib/purchaseBranchRestriction';
 import BrandMark from './BrandMark';
 import FrequentlyPagesNav from './FrequentlyPagesNav';
 import { filterNavItems } from '@/lib/navRegistry';
@@ -337,7 +343,23 @@ function labelForHref(items, href) {
 
 export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile }) {
   const pathname = usePathname();
-  const { user, userReady, perms, permsReady, can, canNavbar, business } = useScope();
+  const { user, userReady, perms, permsReady, can, canNavbar, business, location, locations } = useScope();
+  const { showToast } = useToast();
+  const activeLocationLabel = useMemo(
+    () => (locations || []).find((o) => String(o.value) === String(location))?.label || '',
+    [locations, location]
+  );
+  const purchaseBranchBlocked = isRestrictedPurchaseLocationName(activeLocationLabel);
+  const guardPurchaseClick = useCallback((event, href, afterAllowed) => {
+    if (purchaseBranchBlocked && isPurchaseModulePath(href)) {
+      event?.preventDefault();
+      event?.stopPropagation();
+      showToast(PURCHASE_BRANCH_DENIED_MESSAGE, 'error', 4500);
+      return true;
+    }
+    afterAllowed?.();
+    return false;
+  }, [purchaseBranchBlocked, showToast]);
   const isSuperAdmin = user?.role === 'Super Admin';
   const isAdminUser = isSuperAdmin || user?.role === 'Admin';
   const navReady = userReady && (isSuperAdmin || permsReady);
@@ -435,6 +457,10 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
     [searching, search, visibleNav]
   );
   const goResult = (href) => {
+    if (purchaseBranchBlocked && isPurchaseModulePath(href)) {
+      showToast(PURCHASE_BRANCH_DENIED_MESSAGE, 'error', 4500);
+      return;
+    }
     setSearch('');
     router.push(href);
     onCloseMobile?.();
@@ -842,6 +868,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         tabIndex={isOpen ? undefined : -1}
+                                        onClick={(event) => guardPurchaseClick(event, nested.href)}
                                         className={'sb-sub-link ' + (nestedActive ? 'sb-sub-link-active' : '')}
                                       >
                                         {NestedIcon && <NestedIcon size={14} strokeWidth={1.8} />}
@@ -862,6 +889,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                             target="_blank"
                             rel="noopener noreferrer"
                             tabIndex={isOpen ? undefined : -1}
+                            onClick={(event) => guardPurchaseClick(event, c.href)}
                             className={
                               'sb-sub-link ' +
                               (childActive ? 'sb-sub-link-active' : '')
@@ -914,7 +942,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                                   href={nested.href}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  onClick={hideFlyout}
+                                  onClick={(event) => guardPurchaseClick(event, nested.href, hideFlyout)}
                                   className={'sb-fly-link ' + (nestedActive ? 'sb-fly-link-active' : '')}
                                 >
                                   {NestedIcon && <NestedIcon size={16} strokeWidth={1.8} />}
@@ -932,7 +960,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                           href={c.href}
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={hideFlyout}
+                          onClick={(event) => guardPurchaseClick(event, c.href, hideFlyout)}
                           className={
                             'sb-fly-link ' +
                             (childActive ? 'sb-fly-link-active' : '')

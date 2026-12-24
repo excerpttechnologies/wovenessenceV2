@@ -87,8 +87,9 @@ export async function GET(req, { params }) {
      Update; barcode generation follows straight after creating) and by
      Inventory > Print Label (its Read) */
   {
-    const viaGrc = await screenDenialAnyAction({ session, screens: [SCREENS.GRC], actions: [PERM.READ, PERM.CREATE, PERM.UPDATE], businessId: grc.businessId, label: 'GRC' });
-    const denied = viaGrc && await screenDenial({ session, screen: SCREENS.PRINT_LABEL, label: 'GRC', action: PERM.READ, businessId: grc.businessId });
+    const viaGrc = await screenDenialAnyAction({ session, screens: [SCREENS.GRC], actions: [PERM.READ, PERM.CREATE, PERM.UPDATE], businessId: grc.businessId, locationId: grc.locationId, label: 'GRC' });
+    if (viaGrc?.code === 'PURCHASE_BRANCH_RESTRICTED') return json({ error: viaGrc.message, code: viaGrc.code }, 403);
+    const denied = viaGrc && await screenDenial({ session, screen: SCREENS.PRINT_LABEL, label: 'GRC', action: PERM.READ, businessId: grc.businessId, locationId: grc.locationId });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
   }
 
@@ -203,7 +204,7 @@ export async function DELETE(_req, { params }) {
   if (existing) {
     const locDenied = await assertDocumentLocationAccess(session, existing);
     if (locDenied) return locDenied;
-    const denied = await screenDenial({ session, screen: SCREENS.GRC, label: 'GRC', action: PERM.DELETE, businessId: existing.businessId });
+    const denied = await screenDenial({ session, screen: SCREENS.GRC, label: 'GRC', action: PERM.DELETE, businessId: existing.businessId, locationId: existing.locationId });
     if (denied) return json({ error: denied.message, code: denied.code }, 403);
     /* GRC with Purchase Invoice cannot be deleted to preserve referential integrity */
     if (existing.purchaseInvoiceId) {
@@ -240,7 +241,7 @@ export async function PUT(req, { params }) {
     if (existing) {
       const locDenied = await assertDocumentLocationAccess(session, existing);
       if (locDenied) return locDenied;
-      const denied = await screenDenial({ session, screen: SCREENS.GRC, label: 'GRC', action: PERM.UPDATE, businessId: existing.businessId });
+      const denied = await screenDenial({ session, screen: SCREENS.GRC, label: 'GRC', action: PERM.UPDATE, businessId: existing.businessId, locationId: existing.locationId });
       if (denied) return json({ error: denied.message, code: denied.code }, 403);
       const lock = await evaluateGrcLock(id, { grc: existing });
       if (lock.locked && (lock.reasons || []).some((reason) => HARD_LOCK_REASONS.has(reason))) {

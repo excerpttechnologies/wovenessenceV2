@@ -7,6 +7,12 @@ import { LuShieldAlert } from 'react-icons/lu';
 import { NAV } from '@/config/nav';
 import { filterNavItems, screenEntryForPath } from '@/lib/navRegistry';
 import { useScope } from './ScopeContext';
+import { useToast } from './ToastContext';
+import {
+  isPurchaseModulePath,
+  isRestrictedPurchaseLocationName,
+  PURCHASE_BRANCH_DENIED_MESSAGE,
+} from '@/lib/purchaseBranchRestriction';
 
 const NAV_MAIN = NAV.filter((n) => n.href !== '/logout');
 
@@ -30,13 +36,28 @@ function firstAccessibleLink(items) {
 export default function AdminAccessGuard({ children }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, userReady, perms, permsReady, can } = useScope();
+  const { user, userReady, perms, permsReady, can, location, locations, locationReady } = useScope();
+  const { showToast } = useToast();
 
   const isSuperAdmin = user?.role === 'Super Admin';
   const isAdminUser = isSuperAdmin || user?.role === 'Admin';
-  const ready = userReady && (isSuperAdmin || permsReady);
+  const onRestrictedPurchaseRoute = isPurchaseModulePath(pathname);
+  const activeLocationLabel = useMemo(
+    () => (locations || []).find((o) => String(o.value) === String(location))?.label || '',
+    [locations, location]
+  );
+  const purchaseBranchBlocked = onRestrictedPurchaseRoute
+    && locationReady
+    && isRestrictedPurchaseLocationName(activeLocationLabel);
+  const ready = userReady && (isSuperAdmin || permsReady) && (!onRestrictedPurchaseRoute || locationReady);
   const needsAssignment = !isSuperAdmin && Boolean(user?.needsAssignment);
   const isAdminRoot = pathname === '/admin' || pathname === '/admin/';
+
+  useEffect(() => {
+    if (purchaseBranchBlocked) {
+      showToast(PURCHASE_BRANCH_DENIED_MESSAGE, 'error', 4500);
+    }
+  }, [purchaseBranchBlocked, pathname, showToast]);
 
   const entry = useMemo(() => screenEntryForPath(pathname), [pathname]);
 
@@ -96,6 +117,27 @@ export default function AdminAccessGuard({ children }) {
             <div className="mt-4">
               <Link href="/logout" className="btn btn-primary">
                 Logout
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (purchaseBranchBlocked) {
+    return (
+      <div className="mx-auto mt-10 max-w-lg rounded-xl border border-danger/30 bg-white p-6 shadow-sm">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#fdf1f1] text-danger">
+            <LuShieldAlert size={20} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-bold text-ink">Access Denied</h2>
+            <p className="mt-1 text-sm text-inkmuted">{PURCHASE_BRANCH_DENIED_MESSAGE}</p>
+            <div className="mt-4">
+              <Link href="/admin" className="btn btn-primary">
+                Go to Dashboard
               </Link>
             </div>
           </div>
