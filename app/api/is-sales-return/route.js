@@ -154,6 +154,18 @@ export async function GET(req) {
        issued the invoice (`fromLocationId`) */
     fromField: 'fromLocationId',
     toField: 'locationId',
+    mapRow: (row) => ({
+      ...row,
+      einvoiceSummary: {
+        status: row.einvoice?.status || '',
+        irn: row.einvoice?.irn || '',
+        ackNo: row.einvoice?.ackNo || '',
+        ackDate: row.einvoice?.ackDate || null,
+        errorMessage: row.einvoice?.errorMessage || '',
+        environment: row.gstzen?.environment || '',
+        processing: Boolean(row.gstzen?.lock),
+      },
+    }),
     hooks: async ({ filter }) => ({
       filter: {
         ...filter,

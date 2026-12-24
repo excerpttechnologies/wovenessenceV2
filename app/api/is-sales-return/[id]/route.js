@@ -7,6 +7,7 @@ import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
 import { effectiveGstinOf } from '@/lib/storeLocations';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
 
 /* /api/is-sales-return/<id> - read one.
 
@@ -51,6 +52,8 @@ export async function GET(req, { params }) {
     ? await Business.findById(retBizId).select('name businessPrintName gstin addressLine1 addressLine2 city state zipCode mobile').lean()
     : null;
 
+  const acknowledgement = await storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment);
+
   return json({
     doc: {
       ...doc,
@@ -65,6 +68,9 @@ export async function GET(req, { params }) {
       returningLocation: retLoc,
       returningGstin: effectiveGstinOf(retLoc, retBiz),
     },
+    acknowledgement,
+    einvoiceStatus: doc.einvoice?.status || '',
+    einvoiceEnvironment: doc.gstzen?.environment || '',
   });
 }
 

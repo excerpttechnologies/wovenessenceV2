@@ -108,9 +108,10 @@ export const ACTIONS = [
   { k: 'adjustStock', label: 'Adjust Stock' },
   { k: 'accept', label: 'Accept' },
   { k: 'reject', label: 'Reject' },
+  { k: 'generateEinvoice', label: 'Generate E-Invoice' },
 ];
 
-const STANDARD_ACTIONS = ACTIONS.filter((a) => a.k !== 'accept' && a.k !== 'reject');
+const STANDARD_ACTIONS = ACTIONS.filter((a) => a.k !== 'accept' && a.k !== 'reject' && a.k !== 'generateEinvoice');
 const INTERSTORE_ACTION_KEYS = {
   '/admin/transaction/interstoresell/deliverychallan': ['create', 'read', 'update', 'download', 'delete'],
   '/admin/transaction/interstoresell/dcreturn': ['create', 'read', 'download', 'delete'],
@@ -118,7 +119,7 @@ const INTERSTORE_ACTION_KEYS = {
   '/admin/transaction/interstoresell/purchases': ['read', 'download'],
   '/admin/transaction/interstoresell/receivedeliverychallan': ['read', 'accept', 'reject', 'download'],
   '/admin/transaction/interstoresell/salesinvoice': ['create', 'read', 'download'],
-  '/admin/transaction/interstoresell/salesreturn': ['create', 'read', 'download'],
+  '/admin/transaction/interstoresell/salesreturn': ['create', 'read', 'download', 'generateEinvoice'],
 };
 
 /* Barcode Report granular grants (lib/barcodePermissions.js). Offered only on

@@ -42,11 +42,23 @@ export default function StoreSalesReturnPrintPage({ params }) {
         <Link className="btn btn-ghost" href="/admin/transaction/interstoresell/salesreturn">Back</Link>
       </div>
       <div className="card-body">
-        {data ? <StoreSalesReturnSheet doc={data.doc} parties={data.parties} /> : <p>{error || 'Loading…'}</p>}
+        {data ? (
+          <StoreSalesReturnSheet
+            doc={data.doc}
+            parties={data.parties}
+            acknowledgement={data.acknowledgement}
+            einvoiceEnvironment={data.einvoiceEnvironment}
+          />
+        ) : <p>{error || 'Loading…'}</p>}
       </div>
       {mounted && data && createPortal(
         <div className={'print-doc ' + styles.printCopy}>
-          <StoreSalesReturnSheet doc={data.doc} parties={data.parties} />
+          <StoreSalesReturnSheet
+            doc={data.doc}
+            parties={data.parties}
+            acknowledgement={data.acknowledgement}
+            einvoiceEnvironment={data.einvoiceEnvironment}
+          />
         </div>,
         document.body
       )}

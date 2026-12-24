@@ -1,10 +1,11 @@
 'use client';
 
-import { use, useEffect, useState } from 'react';
+import { use, useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import Icon from '@/components/Icon';
 import StoreSalesReturnSheet from '@/components/StoreSalesReturnSheet';
+import SalesReturnEinvoiceStatus from '@/components/SalesReturnEinvoiceStatus';
 import styles from '@/components/StoreTradeDocument.module.css';
 
 export default function StoreSalesReturnDetailPage({ params }) {
@@ -15,17 +16,19 @@ export default function StoreSalesReturnDetailPage({ params }) {
 
   useEffect(() => { setMounted(true); }, []);
 
-  useEffect(() => {
-    let off = false;
-    fetch('/api/is-sales-return/' + id, { cache: 'no-store' })
-      .then(async (r) => {
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.error || 'Could not load Sales Return.');
-        if (!off) setData(d);
-      })
-      .catch((e) => { if (!off) setError(e.message); });
-    return () => { off = true; };
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch('/api/is-sales-return/' + id, { cache: 'no-store' });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Could not load Sales Return.');
+      setData(d);
+      setError('');
+    } catch (e) {
+      setError(e.message);
+    }
   }, [id]);
+
+  useEffect(() => { load(); }, [load]);
 
   return (
     <section className="card">
@@ -52,11 +55,24 @@ export default function StoreSalesReturnDetailPage({ params }) {
         </Link>
       </div>
       <div className="card-body">
-        {data ? <StoreSalesReturnSheet doc={data.doc} parties={data.parties} /> : <p>{error || 'Loading Sales Return…'}</p>}
+        {data && <SalesReturnEinvoiceStatus id={id} onChange={load} />}
+        {data ? (
+          <StoreSalesReturnSheet
+            doc={data.doc}
+            parties={data.parties}
+            acknowledgement={data.acknowledgement}
+            einvoiceEnvironment={data.einvoiceEnvironment}
+          />
+        ) : <p>{error || 'Loading Sales Return…'}</p>}
       </div>
       {mounted && data && createPortal(
         <div className={'print-doc ' + styles.printCopy}>
-          <StoreSalesReturnSheet doc={data.doc} parties={data.parties} />
+          <StoreSalesReturnSheet
+            doc={data.doc}
+            parties={data.parties}
+            acknowledgement={data.acknowledgement}
+            einvoiceEnvironment={data.einvoiceEnvironment}
+          />
         </div>,
         document.body
       )}

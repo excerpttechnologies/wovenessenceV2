@@ -5,20 +5,36 @@ import styles from '@/components/StoreTradeDocument.module.css';
 const inr = (v) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(v || 0));
 const dateStr = (v) => (v ? new Date(v).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—');
 
-export default function StoreSalesReturnSheet({ doc, parties }) {
+export default function StoreSalesReturnSheet({ doc, parties, acknowledgement = null, einvoiceEnvironment = '' }) {
   const items = doc.items || [];
   const showIgst = Number(doc.igstTotal || 0) > 0 || doc.gstMode === 'igst';
   const showLocal = !showIgst;
   const whBiz = parties?.warehouseBusiness?.businessPrintName || parties?.warehouseBusiness?.name || '';
   const retBiz = parties?.returningBusiness?.businessPrintName || parties?.returningBusiness?.name || '';
+  const qrCode = acknowledgement?.qrCode || '';
+  const isSandbox = Boolean(acknowledgement?.sandbox || einvoiceEnvironment === 'sandbox');
+  const ackDateStr = (v) => (v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—');
 
   return (
     <article className={styles.sheet}>
-      <header className="border border-line p-3 text-center">
-        <h2 className="text-base font-bold uppercase">Inter Store Sales Return / Credit Note</h2>
-        <div className="mt-1 font-bold">{whBiz}</div>
-        <div>{parties?.warehouseLocation?.name}</div>
-        {parties?.warehouseGstin && <div>GSTIN {parties.warehouseGstin}</div>}
+      <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
+        <div>
+          <h2 className="text-base font-bold uppercase">Inter Store Sales Return / Credit Note</h2>
+          {isSandbox && acknowledgement?.irn ? <p className="text-xs font-bold uppercase">SANDBOX TEST DOCUMENT</p> : null}
+          <div className="mt-1 font-bold">{whBiz}</div>
+          <div>{parties?.warehouseLocation?.name}</div>
+          {parties?.warehouseGstin && <div>GSTIN {parties.warehouseGstin}</div>}
+        </div>
+        {qrCode && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={qrCode}
+            width="148"
+            height="148"
+            alt="Signed e-invoice QR code"
+            className="size-[148px] [image-rendering:pixelated]"
+          />
+        )}
       </header>
 
       <div className={styles.details + ' border-x border-b border-line p-3'}>
@@ -35,6 +51,15 @@ export default function StoreSalesReturnSheet({ doc, parties }) {
           <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Original Sales Invoice</dt><dd>{doc.salesInvoiceNo || '—'}</dd></div>
           <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Linked Purchase Return</dt><dd>{doc.linkedPurchaseReturnNo || '—'}</dd></div>
           <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Reason</dt><dd>{doc.reason || '—'}</dd></div>
+          {acknowledgement?.ackNo && (
+            <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Acknowledgement No</dt><dd>{acknowledgement.ackNo}</dd></div>
+          )}
+          {acknowledgement?.ackDate && (
+            <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Acknowledgement Date</dt><dd>{ackDateStr(acknowledgement.ackDate)}</dd></div>
+          )}
+          {acknowledgement?.irn && (
+            <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">IRN</dt><dd className="break-all font-mono text-[10.5px] leading-snug">{acknowledgement.irn}</dd></div>
+          )}
         </dl>
       </div>
 

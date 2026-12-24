@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { addGstzenInvoiceFields } from '../lib/gstzen/invoiceFields.js';
 
 /* Inter Store Sell - Sales Return.
 
@@ -79,6 +80,7 @@ const StoreSalesReturnSchema = new mongoose.Schema(
 );
 
 StoreSalesReturnSchema.index({ businessId: 1, returnDate: 1 });
+addGstzenInvoiceFields(StoreSalesReturnSchema);
 StoreSalesReturnSchema.index(
   { returnDeliveryChallanId: 1, salesInvoiceId: 1, sourceType: 1 },
   {
