@@ -270,21 +270,21 @@ function SalesReturnAddInner() {
               <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
                 <div><strong>Returning Branch:</strong> {preview.parties?.returningLocation?.name || '—'}</div>
                 <div><strong>Selected RDCs:</strong> {preview.rdcs.length}</div>
-                <div><strong>Financial Documents to Generate:</strong> {preview.groups.length} Sales Return{preview.groups.length === 1 ? '' : 's'}</div>
+                <div><strong>Sales Returns to Generate:</strong> 1 Consolidated Document</div>
               </div>
               <div className="mt-1 text-xs text-inkmuted">
-                Rates, discounts, HSN, and GST are fetched automatically from each original Warehouse Sales Invoice.
-                Separate original invoices are automatically grouped into separate Sales Return documents.
-                Posting automatically generates the matching Purchase Return(s) at the returning branch with zero duplicate stock movements.
+                All compatible selected RDCs are consolidated into <strong>ONE Sales Return</strong> (and <strong>ONE auto-generated Branch Purchase Return</strong>),
+                even when items reference multiple original Sales Invoices. Rates, discounts, HSN, and GST are fetched automatically from each original Sales Invoice
+                with document-level round off applied once and zero duplicate stock movements.
               </div>
             </div>
 
-            {preview.groups.map((g) => (
-              <div key={g.salesInvoiceId + g.purchaseInvoiceId} className="rounded border border-line">
+            {preview.groups.map((g, gIdx) => (
+              <div key={g.salesInvoiceId || gIdx} className="rounded border border-line">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2/30 px-3 py-2 text-xs">
                   <div>
-                    <strong>Original Sales Invoice:</strong> {g.salesInvoiceNo}
-                    {' · '}<strong>Branch Purchase Invoice:</strong> {g.purchaseInvoiceNo}
+                    <strong>Original Sales Invoice(s):</strong> {(g.salesInvoiceNos || [g.salesInvoiceNo]).filter(Boolean).join(', ') || '—'}
+                    {' · '}<strong>Branch Purchase Invoice(s):</strong> {(g.purchaseInvoiceNos || [g.purchaseInvoiceNo]).filter(Boolean).join(', ') || '—'}
                     {' · '}<strong>RDC(s):</strong> {(g.rdcNos || []).join(', ')}
                     {' · '}<strong>GST Mode:</strong> {g.gstMode === 'igst' ? 'IGST' : 'CGST + SGST'}
                   </div>
@@ -295,6 +295,11 @@ function SalesReturnAddInner() {
                     </div>
                   )}
                 </div>
+                {Array.isArray(g.warnings) && g.warnings.length > 0 && (
+                  <div role="alert" className="border-b border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+                    {g.warnings.map((w, wi) => <div key={wi}>{w}</div>)}
+                  </div>
+                )}
 
                 <div className="overflow-x-auto">
                   <table className="dt dt-nowrap-head w-full">
@@ -378,7 +383,7 @@ function SalesReturnAddInner() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={saving || allCompleted || Boolean(result)}
+                disabled={saving || allCompleted || Boolean(result) || preview.groups.some((g) => g.warnings?.length)}
                 onClick={postSalesReturn}
               >
                 {saving

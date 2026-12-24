@@ -19,7 +19,24 @@ const CONFIG = {
   pager: 'numbered',
   sortable: true,
   nowrapHead: true,
-  actionIcons: ['view', 'print'],
+  actionIcons: (row) => {
+    const einvStatus = row?.statutory?.einvoice?.status || '';
+    const ewbStatus = row?.statutory?.ewayBill?.status || '';
+    const blocked = ['accepted', 'partially_accepted'].includes(row?.receivingStatus)
+      || Boolean(row?.statutory?.einvoice?.irn)
+      || Boolean(row?.statutory?.ewayBill?.ewbNo)
+      || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(einvStatus)
+      || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(ewbStatus);
+    return blocked ? ['view', 'print'] : ['view', 'print', 'delete'];
+  },
+  deleteDialog: {
+    title: 'Delete Inter Store Sales Invoice?',
+    confirmLabel: 'Delete Invoice',
+    message: (row) => (
+      `Delete ${row?.invoiceNo || 'this Sales Invoice'}? This releases the linked Delivery Challan quantities back for invoicing. `
+      + 'Deletion is blocked if an E-Invoice IRN / E-Way Bill exists, if the branch already accepted the invoice, or if a Sales Return / Debit Note references it.'
+    ),
+  },
   viewModalRender: (row, _labels, close) => <StoreTradeDocument kind="invoice" id={row._id} onClose={close} />,
   printHref: (r) => '/admin/transaction/interstoresell/salesinvoice/print/' + r._id,
   summaryCards: [

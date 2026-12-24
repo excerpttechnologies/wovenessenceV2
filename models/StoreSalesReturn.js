@@ -34,8 +34,12 @@ const StoreSalesReturnSchema = new mongoose.Schema(
 
     salesInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeSalesInvoice', default: null, index: true },
     salesInvoiceNo: { type: String, default: '' },
+    salesInvoiceIds: { type: [mongoose.Schema.Types.ObjectId], default: [], index: true },
+    salesInvoiceNos: { type: [String], default: [] },
     purchaseInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'purchaseInvoice', default: null, index: true },
     purchaseInvoiceNo: { type: String, default: '' },
+    purchaseInvoiceIds: { type: [mongoose.Schema.Types.ObjectId], default: [], index: true },
+    purchaseInvoiceNos: { type: [String], default: [] },
     returnDeliveryChallanId: { type: mongoose.Schema.Types.ObjectId, ref: 'storeDeliveryChallan', default: null, index: true },
     returnDeliveryChallanNo: { type: String, default: '' },
     returnDeliveryChallanIds: { type: [mongoose.Schema.Types.ObjectId], default: [], index: true },
@@ -69,8 +73,13 @@ const StoreSalesReturnSchema = new mongoose.Schema(
     netValue: { type: Number, default: 0 },
     profitShareAmount: { type: Number },
     journalId: { type: mongoose.Schema.Types.ObjectId, ref: 'journalEntry' },
+    journalIds: { type: [mongoose.Schema.Types.ObjectId], default: [] },
+    journalAdjustments: { type: mongoose.Schema.Types.Mixed, default: [] },
 
     status: { type: String, default: 'confirmed', index: true },
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: { type: String, default: '' },
+    cancelReason: { type: String, default: '' },
 
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
 

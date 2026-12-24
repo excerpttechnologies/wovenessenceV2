@@ -118,8 +118,8 @@ const INTERSTORE_ACTION_KEYS = {
   '/admin/transaction/interstoresell/purchasereturn': ['create', 'read', 'download'],
   '/admin/transaction/interstoresell/purchases': ['read', 'download'],
   '/admin/transaction/interstoresell/receivedeliverychallan': ['read', 'accept', 'reject', 'download'],
-  '/admin/transaction/interstoresell/salesinvoice': ['create', 'read', 'download'],
-  '/admin/transaction/interstoresell/salesreturn': ['create', 'read', 'download', 'generateEinvoice'],
+  '/admin/transaction/interstoresell/salesinvoice': ['create', 'read', 'download', 'delete'],
+  '/admin/transaction/interstoresell/salesreturn': ['create', 'read', 'download', 'delete', 'generateEinvoice'],
 };
 
 /* Barcode Report granular grants (lib/barcodePermissions.js). Offered only on

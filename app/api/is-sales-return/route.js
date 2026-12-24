@@ -147,7 +147,7 @@ export async function GET(req) {
     Model: StoreSalesReturn,
     ...SCREEN,
     dateField: 'returnDate',
-    searchFields: ['returnNo', 'salesInvoiceNo', 'returnDeliveryChallanNo', 'linkedPurchaseReturnNo', 'reason'],
+    searchFields: ['returnNo', 'salesInvoiceNo', 'salesInvoiceNos', 'returnDeliveryChallanNo', 'returnDeliveryChallanNos', 'linkedPurchaseReturnNo', 'reason'],
     sortKeys: ['returnNo', 'returnDate', 'totalQty', 'netValue'],
     refs: ['locationId', 'fromLocationId'],
     /* raised BY the buying store (`locationId`), against the store that

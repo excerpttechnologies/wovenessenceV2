@@ -87,9 +87,33 @@ export async function DELETE(req, { params }) {
     );
   }
 
+  if (invoice.einvoice?.irn || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(invoice.einvoice?.status)) {
+    return json(
+      {
+        error: invoice.einvoice?.status === 'CANCELLED'
+          ? 'An E-Invoice IRN was issued and cancelled for this invoice. Direct deletion is blocked to preserve GST cancellation and audit history.'
+          : 'Cannot delete: an E-Invoice IRN exists (or requires reconciliation) for this Sales Invoice. Cancel the IRN via GSTZen within the permitted 24-hour window first.',
+        code: 'EINVOICE_BLOCKS_DELETE',
+      },
+      409
+    );
+  }
+  if (invoice.ewayBill?.ewbNo || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(invoice.ewayBill?.status)) {
+    return json(
+      {
+        error: 'Cannot delete: an E-Way Bill exists (or requires reconciliation) for this Sales Invoice. Follow the E-Way Bill cancellation workflow first.',
+        code: 'EWAYBILL_BLOCKS_DELETE',
+      },
+      409
+    );
+  }
+
   const [note, ret] = await Promise.all([
     StoreDebitNote.exists({ salesInvoiceId: invoice._id, status: { $ne: 'cancelled' } }),
-    StoreSalesReturn.exists({ salesInvoiceId: invoice._id }),
+    StoreSalesReturn.exists({
+      $or: [{ salesInvoiceId: invoice._id }, { salesInvoiceIds: invoice._id }],
+      status: { $ne: 'cancelled' },
+    }),
   ]);
 
   if (note || ret) {
@@ -126,9 +150,13 @@ export async function DELETE(req, { params }) {
             _id: line.challanId, items: { $elemMatch: { lineId: line.challanLineId, billedQty: { $gte: line.qty } } },
           }, { $inc: { 'items.$.billedQty': -line.qty } }, { new: true, session: dbSession }).lean();
           if (!dc) throw new Error('The linked challan quantity changed.');
-          const survivor = await StoreSalesInvoice.findOne({ deliveryChallanIds: dc._id }).select('_id').session(dbSession).lean();
+          const stillBilled = (dc.items || []).some((l) => r2(l.billedQty) > 0);
+          const survivor = stillBilled
+            ? await StoreSalesInvoice.findOne({ _id: { $ne: removed._id }, deliveryChallanIds: dc._id }).select('_id').session(dbSession).lean()
+            : null;
           await StoreDeliveryChallan.updateOne({ _id: dc._id }, { $set: {
-            salesInvoiceId: survivor?._id || null, status: survivor ? DC_STATUS.PARTIAL : DC_STATUS.PENDING,
+            salesInvoiceId: survivor?._id || null,
+            status: stillBilled ? DC_STATUS.PARTIAL : DC_STATUS.PENDING,
           } }, { session: dbSession });
         }
       });

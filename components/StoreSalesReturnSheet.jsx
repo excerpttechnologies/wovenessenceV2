@@ -19,7 +19,9 @@ export default function StoreSalesReturnSheet({ doc, parties, acknowledgement = 
     <article className={styles.sheet}>
       <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
         <div>
-          <h2 className="text-base font-bold uppercase">Inter Store Sales Return / Credit Note</h2>
+          <h2 className="text-base font-bold uppercase">
+            Inter Store Sales Return / Credit Note{doc.status === 'cancelled' ? ' (CANCELLED)' : ''}
+          </h2>
           {isSandbox && acknowledgement?.irn ? <p className="text-xs font-bold uppercase">SANDBOX TEST DOCUMENT</p> : null}
           <div className="mt-1 font-bold">{whBiz}</div>
           <div>{parties?.warehouseLocation?.name}</div>
@@ -47,8 +49,8 @@ export default function StoreSalesReturnSheet({ doc, parties, acknowledgement = 
         <dl>
           <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Sales Return No</dt><dd>{doc.returnNo}</dd></div>
           <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Return Date</dt><dd>{dateStr(doc.returnDate)}</dd></div>
-          <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">RDC No</dt><dd>{doc.returnDeliveryChallanNo || '—'}</dd></div>
-          <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Original Sales Invoice</dt><dd>{doc.salesInvoiceNo || '—'}</dd></div>
+          <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">RDC No</dt><dd>{(Array.isArray(doc.returnDeliveryChallanNos) && doc.returnDeliveryChallanNos.length ? doc.returnDeliveryChallanNos.join(', ') : doc.returnDeliveryChallanNo) || '—'}</dd></div>
+          <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Original Sales Invoice</dt><dd>{(Array.isArray(doc.salesInvoiceNos) && doc.salesInvoiceNos.length ? doc.salesInvoiceNos.join(', ') : doc.salesInvoiceNo) || '—'}</dd></div>
           <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Linked Purchase Return</dt><dd>{doc.linkedPurchaseReturnNo || '—'}</dd></div>
           <div className="grid grid-cols-[160px_1fr] gap-x-2"><dt className="font-semibold">Reason</dt><dd>{doc.reason || '—'}</dd></div>
           {acknowledgement?.ackNo && (

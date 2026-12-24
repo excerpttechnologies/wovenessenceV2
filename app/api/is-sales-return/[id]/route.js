@@ -8,13 +8,18 @@ import CompanyLocation from '@/models/CompanyLocation';
 import { effectiveGstinOf } from '@/lib/storeLocations';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
+import { withTransaction } from '@/lib/inventory';
+import { cancelSalesReturnById } from '@/lib/interStoreRdc';
+import { InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
 
-/* /api/is-sales-return/<id> - read one.
+/* /api/is-sales-return/<id> - read one, cancel/delete one (RDC-backed non-IRN).
 
-   NO DELETE. A confirmed return has already moved stock at both stores and
-   written two movement rows; removing the document would leave the inventory
-   ledger describing goods with no paper behind them. To undo one, raise the
-   opposite transaction. */
+   Cancelling an eligible RDC-backed Warehouse Sales Return releases all linked
+   RDC allocations back to `sales_return_pending`, cancels the auto-generated
+   branch Purchase Return, reverses `returnedQty` on referenced original
+   Sales/Purchase Invoice lines, and reverses any profit-sharing journals.
+   Physical barcode stock is NOT moved (stock moved on RDC Accept). Document
+   numbers are never reused, and IRN-issued returns cannot be deleted directly. */
 
 const SCREEN = { screen: SCREENS.IS_SALES_RETURN, label: 'inter store sales returns' };
 const json = (d, s = 200) => Response.json(d, { status: s });
@@ -79,13 +84,18 @@ export async function DELETE(req, { params }) {
   if (!session) return json({ error: 'Unauthorized' }, 401);
 
   const { id } = await params;
+  if (!isValidObjectId(id)) return json({ error: 'Invalid Sales Return ID.' }, 400);
   await dbConnect();
 
-  const doc = await StoreSalesReturn.findById(id).select('businessId locationId fromLocationId toLocationId').lean();
-  if (!doc) return json({ ok: true });
+  const doc = await StoreSalesReturn.findById(id)
+    .select('businessId locationId fromLocationId toLocationId returningLocationId sourceType')
+    .lean();
+  if (!doc) return json({ error: 'Sales Return not found.' }, 404);
 
   const locDenied = await assertDocumentLocationAccess(session, doc, {
-    locationKeys: ['locationId', 'toLocationId', 'fromLocationId'],
+    locationKeys: doc.sourceType === 'warehouseSalesReturn'
+      ? ['locationId']
+      : ['locationId', 'toLocationId', 'fromLocationId'],
   });
   if (locDenied) return locDenied;
 
@@ -94,8 +104,26 @@ export async function DELETE(req, { params }) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  return json(
-    { error: 'A confirmed Sales Return has already moved stock and cannot be deleted. Raise the opposite transaction instead.' },
-    409
-  );
+  let reason = '';
+  try {
+    const body = await req.json().catch(() => ({}));
+    reason = String(body?.reason || '');
+  } catch {
+    reason = '';
+  }
+
+  try {
+    const result = await withTransaction((dbSession) => cancelSalesReturnById({
+      id,
+      user: session,
+      reason,
+      session: dbSession,
+    }));
+    return json(result);
+  } catch (err) {
+    if (err instanceof InterStoreWorkflowError || err.status) {
+      return json({ error: err.message, code: err.code }, err.status || 409);
+    }
+    throw err;
+  }
 }

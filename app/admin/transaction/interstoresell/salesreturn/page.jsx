@@ -15,13 +15,16 @@ export default function StoreSalesReturnListPage() {
   const { business, location, finYear, businessReady, locationReady, can } = useScope();
   const scopePending = !businessReady || !locationReady;
   const mayCreate = can(SCREEN, 'create');
+  const mayDelete = can(SCREEN, 'delete');
   const mayGenerateEinvoice = can(SCREEN, 'generateEinvoice');
 
   const [rows, setRows] = useState([]);
+  const [labels, setLabels] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [einvoiceBusyId, setEinvoiceBusyId] = useState('');
+  const [cancelBusyId, setCancelBusyId] = useState('');
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
@@ -54,8 +57,9 @@ export default function StoreSalesReturnListPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not load Sales Returns.');
       setRows(data.rows || []);
+      setLabels(data.labels || {});
       setTotal(Number(data.total || 0));
-      setPages(Number(data.totalPages || 1));
+      setPages(Number(data.pages || data.totalPages || 1));
     } catch (err) {
       setError(err.message || 'Could not load Sales Returns.');
     } finally {
@@ -85,6 +89,43 @@ export default function StoreSalesReturnListPage() {
       await load();
     } finally {
       setEinvoiceBusyId('');
+    }
+  }
+
+  async function cancelReturn(row) {
+    if (cancelBusyId) return;
+    const rdcList = (Array.isArray(row.returnDeliveryChallanNos) && row.returnDeliveryChallanNos.length)
+      ? row.returnDeliveryChallanNos.join(', ')
+      : (row.returnDeliveryChallanNo || 'linked RDC(s)');
+    const ok = window.confirm(
+      `Cancel Sales Return ${row.returnNo}?\n\n`
+      + `• Releases ${rdcList} back to pending so you can reconsolidate them.\n`
+      + `• Cancels linked auto Purchase Return ${row.linkedPurchaseReturnNo || ''}.\n`
+      + `• Does NOT reverse physical stock (moved on RDC acceptance).\n`
+      + `• Document number ${row.returnNo} will NOT be reused.`
+    );
+    if (!ok) return;
+    setCancelBusyId(row._id);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch(`/api/is-sales-return/${row._id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Cancelled from Sales Return list for reconsolidation' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not cancel Sales Return.');
+      setNotice(
+        `Cancelled ${row.returnNo}`
+        + (data.cancelledPurchaseReturnNo ? ` and ${data.cancelledPurchaseReturnNo}` : '')
+        + (data.releasedRdcNos?.length ? `. Released RDC(s): ${data.releasedRdcNos.join(', ')}.` : '.')
+      );
+      await load();
+    } catch (err) {
+      setError(err.message || 'Could not cancel Sales Return.');
+    } finally {
+      setCancelBusyId('');
     }
   }
 
@@ -167,14 +208,25 @@ export default function StoreSalesReturnListPage() {
                   const ei = row.einvoiceSummary || {};
                   const eiStatus = ei.status || '';
                   const hasIrn = Boolean(ei.irn);
+                  const isCancelled = row.status === 'cancelled';
+                  const irnBlocksDelete = hasIrn || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(eiStatus);
                   const canGenRow = mayGenerateEinvoice
+                    && !isCancelled
                     && row.status === 'confirmed'
                     && row.sourceType !== 'purchaseReturn'
                     && !hasIrn
                     && (!eiStatus || ['PENDING', 'FAILED'].includes(eiStatus));
+                  const canCancelRow = mayDelete
+                    && !isCancelled
+                    && row.sourceType !== 'purchaseReturn'
+                    && Boolean(row.physicalStockViaRdc);
                   const busyThis = einvoiceBusyId === row._id;
+                  const cancelBusyThis = cancelBusyId === row._id;
+                  const invNosText = Array.isArray(row.salesInvoiceNos) && row.salesInvoiceNos.length
+                    ? row.salesInvoiceNos.join(', ')
+                    : (row.salesInvoiceNo || '—');
                   return (
-                    <tr key={row._id}>
+                    <tr key={row._id} className={isCancelled ? 'opacity-65' : undefined}>
                       <td>
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
@@ -214,17 +266,54 @@ export default function StoreSalesReturnListPage() {
                               {eiStatus === 'FAILED' ? 'Retry E-Invoice' : 'Generate E-Invoice'}
                             </button>
                           ) : null}
+                          {canCancelRow && (
+                            <button
+                              type="button"
+                              className="act-btn act-red"
+                              disabled={Boolean(cancelBusyId) || irnBlocksDelete}
+                              title={irnBlocksDelete
+                                ? 'Cannot cancel/delete: an E-Invoice IRN exists for this Sales Return.'
+                                : 'Cancel Sales Return and release linked RDC(s)'}
+                              onClick={() => cancelReturn(row)}
+                            >
+                              {cancelBusyThis ? <span className="spin" /> : <Icon name="trash" size={12} />}
+                            </button>
+                          )}
                         </div>
                       </td>
                       <td className="font-semibold">{row.returnNo}</td>
                       <td>{fmt('date', row.returnDate)}</td>
                       <td>
-                        {row.returnDeliveryChallanId
-                          ? <Link className="text-brand underline" href={`/admin/transaction/interstoresell/dcreturn/${row.returnDeliveryChallanId}`}>{row.returnDeliveryChallanNo}</Link>
-                          : (row.returnDeliveryChallanNo || '—')}
+                        {(() => {
+                          const rdcIds = Array.isArray(row.returnDeliveryChallanIds) && row.returnDeliveryChallanIds.length
+                            ? row.returnDeliveryChallanIds
+                            : (row.returnDeliveryChallanId ? [row.returnDeliveryChallanId] : []);
+                          const rdcNos = Array.isArray(row.returnDeliveryChallanNos) && row.returnDeliveryChallanNos.length
+                            ? row.returnDeliveryChallanNos
+                            : String(row.returnDeliveryChallanNo || '').split(',').map((s) => s.trim()).filter(Boolean);
+                          if (!rdcNos.length) return '—';
+                          return (
+                            <div className="flex flex-wrap gap-1">
+                              {rdcNos.map((no, idx) => {
+                                const id = rdcIds[idx] || (rdcNos.length === 1 ? row.returnDeliveryChallanId : '');
+                                return id ? (
+                                  <Link
+                                    key={`${id}-${no}`}
+                                    className="text-brand underline"
+                                    href={`/admin/transaction/interstoresell/dcreturn/${id}`}
+                                  >
+                                    {no}{idx < rdcNos.length - 1 ? ',' : ''}
+                                  </Link>
+                                ) : (
+                                  <span key={`${idx}-${no}`}>{no}{idx < rdcNos.length - 1 ? ',' : ''}</span>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                       </td>
-                      <td>{row.fromLocationId || '—'}</td>
-                      <td>{row.salesInvoiceNo || '—'}</td>
+                      <td>{labels[String(row.fromLocationId || '')] || row.fromLocationId || '—'}</td>
+                      <td className="max-w-[200px] whitespace-normal">{invNosText}</td>
                       <td className="text-right">{fmt('amount', row.taxableValue)}</td>
                       <td className="text-right">{fmt('amount', gstAmt)}</td>
                       <td className="text-right font-semibold">{fmt('amount', row.netValue)}</td>
@@ -249,7 +338,9 @@ export default function StoreSalesReturnListPage() {
                         )}
                       </td>
                       <td>
-                        <span className="pill pill-green">{row.status || 'Confirmed'}</span>
+                        <span className={isCancelled ? 'pill pill-grey' : 'pill pill-green'}>
+                          {isCancelled ? 'Cancelled' : (row.status || 'Confirmed')}
+                        </span>
                       </td>
                     </tr>
                   );
