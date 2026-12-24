@@ -73,6 +73,6 @@ export function stockGalleryImageResolver(items, photos) {
         break;
       }
     }
-    return [...new Set([source.imageUrl, source.filePath, ...barcodeAsset, item?.image].map(imageReference).filter(Boolean))];
+    return [...new Set([source.imageUrl, source.filePath, ...barcodeAsset].map(imageReference).filter(Boolean))];
   };
 }

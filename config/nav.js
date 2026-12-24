@@ -788,7 +788,7 @@ export const NAV = [
             href: '/admin/reports/stock-image'
           },
           {
-            label: 'Library View', icon: LuWarehouse,
+            label: 'Library', icon: LuWarehouse,
             href: '/admin/reports/stock-gallery-view'
           },
           {

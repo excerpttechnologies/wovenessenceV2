@@ -33,13 +33,16 @@ import { FallbackImg } from './ProductImage';
    ========================================================================== */
 
 const SORTS = [
-  { k: 'value', label: 'Stock Value (high to low)' },
-  { k: 'qoh', label: 'Quantity (high to low)' },
-  { k: 'name', label: 'Item Name (A to Z)' },
-  { k: 'rsp', label: 'RSP (high to low)' },
-  { k: 'rate', label: 'Purchase Rate (high to low)' },
-  { k: 'age', label: 'Age (oldest first)' },
+  { k: 'value', label: 'Stock Value (high to low)', pricingOnly: true },
+  { k: 'qoh', label: 'Quantity (high to low)', pricingOnly: false },
+  { k: 'name', label: 'Item Name (A to Z)', pricingOnly: false },
+  { k: 'rsp', label: 'RSP (high to low)', pricingOnly: true },
+  { k: 'rate', label: 'Purchase Rate (high to low)', pricingOnly: true },
+  { k: 'age', label: 'Age (oldest first)', pricingOnly: false },
 ];
+
+const ADMIN_PRICING_ROLES = new Set(['Super Admin', 'Admin']);
+const ADMIN_ONLY_TIP = 'Available for Admin users only.';
 
 /* Exports are collected in windows because a single response holding every
    card can exceed MongoDB's 16 MB document limit for a large location. */
@@ -47,16 +50,16 @@ const EXPORT_PAGE_SIZE = 20000;
 const EXPORT_MAX_PAGES = 1000;
 
 const BLANK = {
-   location: '', groupId: '', subGroupId: '', itemId: [], supplierId: [], search: '',
+  businessIds: [], location: [], groupId: '', subGroupId: '', itemId: [], supplierId: [], search: '',
   qohMin: '', qohMax: '', rspMin: '', rspMax: '',
   rateMin: '', rateMax: '', ageMin: '', ageMax: '', age: '',
+  designNo: '', supplierDescription: '',
 };
 
-
 const IMAGE_REPORT_BLANK = {
-  ...BLANK,
-  itemId: '',
-  supplierId: '',
+  location: '', groupId: '', subGroupId: '', itemId: '', supplierId: '', search: '',
+  qohMin: '', qohMax: '', rspMin: '', rspMax: '',
+  rateMin: '', rateMax: '', ageMin: '', ageMax: '', age: '',
 };
 
 const AGE_FILTERS = [
@@ -66,6 +69,46 @@ const AGE_FILTERS = [
   { value: '91-180', label: '91 - 180 Days', min: 91, max: 180 },
   { value: '181+', label: '181+ Days', min: 181 },
 ];
+
+const LIBRARY_AGE_FILTERS = [
+  { value: 'fast', label: 'Fast (0–30 days)', short: 'Fast' },
+  { value: 'med', label: 'Med (31–90 days)', short: 'Med' },
+  { value: 'slow', label: 'Slow (91–180 days)', short: 'Slow' },
+  { value: 'old', label: 'Old (181–365 days)', short: 'Old' },
+  { value: 'older', label: 'Older (366+ days)', short: 'Older' },
+];
+
+const AGE_BADGE_STYLES = {
+  Fast: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  Med: 'bg-sky-50 text-sky-700 border-sky-200',
+  Slow: 'bg-amber-50 text-amber-700 border-amber-200',
+  Old: 'bg-orange-50 text-orange-700 border-orange-200',
+  Older: 'bg-rose-50 text-rose-700 border-rose-200',
+};
+
+const safeText = (v, fallback = '—') => {
+  if (v === null || v === undefined) return fallback;
+  const t = String(v).trim();
+  if (!t || t === 'null' || t === 'undefined' || t === 'NaN') return fallback;
+  return t;
+};
+
+const formatCount = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString('en-IN') : '0';
+};
+
+function ageCategoryClient(days) {
+  if (days === null || days === undefined || days === '') return '';
+  const n = Number(days);
+  if (!Number.isFinite(n)) return '';
+  const d = Math.max(0, Math.round(n));
+  if (d <= 30) return 'Fast';
+  if (d <= 90) return 'Med';
+  if (d <= 180) return 'Slow';
+  if (d <= 365) return 'Old';
+  return 'Older';
+}
 /* price / quantity / age bounds - typed, not picked: the useful bounds are
    numbers a person has in mind, and a picker of every value would be the
    warehouse itself */
@@ -94,50 +137,62 @@ const AGE_FILTERS = [
 //   );
 // }
 
-function Bound({ label, minKey, maxKey, f, set, startEnd = false }) {
+function Bound({ label, minKey, maxKey, f, set, startEnd = false, compact = false, disabled = false, title = '', onEnter }) {
   return (
-    <div className="min-w-0">
-      <label className="mb-[5px] block text-[12.5px] text-ink">{label}</label>
-      <div className="flex items-center gap-1.5">
+    <div className="min-w-0" title={title || undefined}>
+      <label className={compact ? 'mb-[2px] block truncate text-[11px] font-medium text-ink' : 'mb-[5px] block text-[12.5px] text-ink'}>
+        {label}
+      </label>
+      <div className="flex items-center gap-1">
         <input
-          className="f-input"
-          placeholder={startEnd ? 'Start' : 'Min'}
+          className={compact
+            ? 'f-input !h-[30px] !min-w-0 !px-2 !py-0.5 !text-[12px] disabled:cursor-not-allowed disabled:bg-[#f2f4f8] disabled:text-inkmuted'
+            : 'f-input'}
+          placeholder={startEnd ? 'Start' : compact ? 'From' : 'Min'}
           inputMode="decimal"
-          value={f[minKey]}
+          disabled={disabled}
+          title={title || undefined}
+          value={disabled ? '' : f[minKey]}
           onChange={(e) => set(minKey, e.target.value)}
+          onKeyDown={onEnter ? (e) => { if (e.key === 'Enter') onEnter(); } : undefined}
         />
-        <span className="text-inkmuted">-</span>
+        <span className="shrink-0 text-[11px] text-inkmuted">-</span>
         <input
-          className="f-input"
-          placeholder={startEnd ? 'End' : 'Max'}
+          className={compact
+            ? 'f-input !h-[30px] !min-w-0 !px-2 !py-0.5 !text-[12px] disabled:cursor-not-allowed disabled:bg-[#f2f4f8] disabled:text-inkmuted'
+            : 'f-input'}
+          placeholder={startEnd ? 'End' : compact ? 'To' : 'Max'}
           inputMode="decimal"
-          value={f[maxKey]}
+          disabled={disabled}
+          title={title || undefined}
+          value={disabled ? '' : f[maxKey]}
           onChange={(e) => set(maxKey, e.target.value)}
+          onKeyDown={onEnter ? (e) => { if (e.key === 'Enter') onEnter(); } : undefined}
         />
       </div>
     </div>
   );
 }
 
-
-
-function ReportField({ label, children }) {
+function ReportField({ label, children, compact = false, title = '' }) {
   return (
-    <div className="min-w-0">
-      <label className="mb-[5px] block text-[12.5px] text-ink">{label}</label>
+    <div className="min-w-0" title={title || undefined}>
+      <label className={compact ? 'mb-[2px] block truncate text-[11px] font-medium text-ink' : 'mb-[5px] block text-[12.5px] text-ink'}>
+        {label}
+      </label>
       {children}
     </div>
   );
 }
 
-
 function money(value) {
+  const n = Number(value);
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(Number(value) || 0);
+  }).format(Number.isFinite(n) ? n : 0);
 }
 
 const NO_PHOTOS = [];
@@ -150,19 +205,24 @@ function GalleryCardPhoto({ card, onZoom }) {
   const [failed, setFailed] = useState(() => new Set());
   const [loaded, setLoaded] = useState('');
   const source = paths.find(url => !failed.has(url) && !photoFailed(url));
-  const label = card.itemName || card.itemCode;
+  const label = safeText(card.itemName || card.itemCode, 'Product image');
   return (
     <button
       type="button"
       disabled={!source || loaded !== source}
-      aria-label={source ? `Preview image for ${label}` : `No image available for ${card.itemCode}`}
+      aria-label={source ? `Preview image for ${label}` : `No image available for ${safeText(card.itemCode, '')}`}
       onClick={() => onZoom({ ...card, imageUrl: source })}
-      className="group relative block h-[100px] w-full shrink-0 overflow-hidden bg-[#f4f3ef] sm:h-32 lg:h-36"
+      className="group relative flex aspect-[4/5] w-full shrink-0 items-center justify-center overflow-hidden bg-[#f4f3ef] p-1"
     >
       {source ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img key={source} src={source} alt={label} loading="lazy" decoding="async"
-          className="absolute inset-0 h-full w-full object-cover object-center"
+        <img
+          key={source}
+          src={source}
+          alt={label}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-contain object-center transition-transform duration-300 ease-out group-hover:scale-[1.4]"
           onLoad={() => setLoaded(source)}
           onError={() => {
             if (failedGalleryPhotos.size >= 1000) failedGalleryPhotos.delete(failedGalleryPhotos.keys().next().value);
@@ -171,13 +231,13 @@ function GalleryCardPhoto({ card, onZoom }) {
           }}
         />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-1 border-b border-dashed border-[#cbd3dd] bg-[#f7f8fa] text-[#7b8797]">
-          <span className="text-base font-bold">{card.itemCode || 'Product image'}</span>
-          <span className="text-xs">Image not available</span>
+        <div className="flex h-full w-full flex-col items-center justify-center gap-1 rounded border border-dashed border-[#cbd3dd] bg-[#f7f8fa] px-2 text-center text-[#7b8797]">
+          <span className="break-all text-xs font-bold">{safeText(card.itemCode, 'Product image')}</span>
+          <span className="text-[11px]">Image not available</span>
         </div>
       )}
       {source && loaded === source && (
-        <span className="absolute bottom-2 right-2 rounded-full bg-black/65 px-2 py-1 text-[10px] font-semibold text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
+        <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
           Click to enlarge
         </span>
       )}
@@ -185,9 +245,16 @@ function GalleryCardPhoto({ card, onZoom }) {
   );
 }
 
-function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
+function Card({ card, onOpen, onZoom, showSupplier = false, compact = false, canViewPurchasePricing = true }) {
   const img = useImageWithFallback(compact ? '' : card.imageUrl);
   const showImage = !img.failed;
+  const ageDays = card.age === null || card.age === undefined || !Number.isFinite(Number(card.age))
+    ? null
+    : Math.max(0, Math.round(Number(card.age)));
+  const ageCat = card.ageCategory || ageCategoryClient(ageDays);
+  const ageBadge = AGE_BADGE_STYLES[ageCat] || 'bg-slate-50 text-slate-600 border-slate-200';
+  const groupLabel = [safeText(card.groupName, ''), safeText(card.subGroupName, '')].filter(Boolean).join(' / ');
+  const hasOffer = Number.isFinite(Number(card.offerPrice)) && Number(card.offerPrice) > 0;
   return (
     <article className={`min-w-0 overflow-hidden rounded-xl border border-line bg-white text-left shadow-sm transition hover:border-brand hover:shadow-md ${compact ? 'flex h-full flex-col' : ''}`}>
       {compact ? <GalleryCardPhoto key={JSON.stringify(card.imageCandidates || NO_PHOTOS)} card={card} onZoom={onZoom} /> : <button
@@ -195,7 +262,7 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
         onClick={() => showImage && onZoom({ ...card, imageUrl: img.src })}
         disabled={!showImage}
         aria-label={showImage ? `Preview image for ${card.itemName || card.itemCode}` : `No image available for ${card.itemCode}`}
-        className={`group relative block w-full shrink-0 overflow-hidden bg-[#f4f3ef] ${compact ? 'h-[100px] p-1' : 'h-[360px] p-3 sm:h-[400px] lg:h-[450px]'}`}
+        className="group relative block h-[360px] w-full shrink-0 overflow-hidden bg-[#f4f3ef] p-3 sm:h-[400px] lg:h-[450px]"
       >
         {showImage ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -209,51 +276,137 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
             onLoad={img.onLoad}
           />
         ) : (
-          <div className={`flex h-full w-full flex-col items-center justify-center rounded-lg border border-dashed border-[#cbd3dd] bg-[#f7f8fa] text-[#7b8797] ${compact ? 'gap-1' : 'gap-3'}`}>
-            <span className={`${compact ? 'text-base' : 'text-2xl'} font-bold`}>{card.itemCode || 'Product image'}</span>
-            <span className={compact ? 'text-xs' : 'text-sm'}>Image not available</span>
+          <div className="flex h-full w-full flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-[#cbd3dd] bg-[#f7f8fa] text-[#7b8797]">
+            <span className="text-2xl font-bold">{card.itemCode || 'Product image'}</span>
+            <span className="text-sm">Image not available</span>
           </div>
         )}
         {showImage ? (
-          <span className={`absolute rounded-full bg-black/65 font-semibold text-white opacity-0 transition group-hover:opacity-100 ${compact ? 'bottom-2 right-2 px-2 py-1 text-[10px]' : 'bottom-5 right-5 px-3 py-1.5 text-xs'}`}>
+          <span className="absolute bottom-5 right-5 rounded-full bg-black/65 px-3 py-1.5 text-xs font-semibold text-white opacity-0 transition group-hover:opacity-100">
             Click to enlarge
           </span>
         ) : null}
       </button>}
 
-      <div className={compact ? 'flex flex-1 flex-col gap-1.5 p-2' : 'space-y-4 p-4 sm:p-5'}>
-        <section>
-          <div className={`${compact ? 'text-[11px]' : 'text-xs'} font-bold uppercase tracking-[0.12em] text-brand`}>
-            {card.itemCode || 'Item code unavailable'}
+      {compact ? (
+        <div className="flex flex-1 flex-col gap-1 p-2">
+          <div className="flex items-start justify-between gap-1">
+            <span className="min-w-0 truncate text-[10.5px] font-semibold uppercase tracking-wide text-inkmuted" title={groupLabel}>
+              {groupLabel || '—'}
+            </span>
+            {ageCat ? (
+              <span className={`shrink-0 rounded border px-1.5 py-[1px] text-[10px] font-bold leading-tight ${ageBadge}`}>
+                {ageCat}
+              </span>
+            ) : null}
           </div>
-          <h3 className={`${compact ? 'mt-0.5 text-sm' : 'mt-1 text-lg'} break-words font-bold leading-snug text-ink`} title={card.itemName}>
-            {card.itemName || card.itemCode || '(untitled)'}
-          </h3>
-          {(card.groupName || card.subGroupName) ? (
-            <p className={`${compact ? 'mt-0.5 text-xs' : 'mt-1 text-sm'} break-words text-inkmuted`}>
-              {[card.groupName, card.subGroupName].filter(Boolean).join(' / ')}
+
+          <div className="min-w-0">
+            <div className="flex items-center justify-between gap-1">
+              <span className="truncate font-mono text-[11px] font-bold text-ink" title={safeText(card.barcodeNo, '')}>
+                {safeText(card.barcodeNo)}
+              </span>
+              <span className="shrink-0 truncate text-[10.5px] font-bold text-brand" title={safeText(card.itemCode, '')}>
+                {safeText(card.itemCode)}
+              </span>
+            </div>
+            <p className="truncate text-[11px] font-medium text-ink" title={safeText(card.itemName, '')}>
+              {safeText(card.itemName || card.itemCode)}
             </p>
-          ) : null}
-        </section>
+          </div>
 
-        {compact && card.barcodeNo ? (
-          <div className="flex min-w-0 items-center justify-between gap-2 border-t border-line pt-1 text-[11px] leading-tight">
-            <span className="shrink-0 text-inkmuted">Barcode</span>
-            <span className="min-w-0 break-all text-right font-mono font-semibold text-ink" title={card.barcodeNo}>
-              {card.barcodeNo}
+          <div className="flex items-center justify-between gap-1 rounded bg-[#f5f8fc] px-1.5 py-1 text-[11px]">
+            <span className="font-extrabold text-ink">
+              {formatCount(card.qoh)} <span className="text-[10px] font-bold">{safeText(card.uom, 'PC')}</span>
+            </span>
+            <span className="shrink-0 text-[10.5px] font-semibold text-inkmuted">
+              {ageDays === null ? '—' : `${ageDays} d`}
             </span>
           </div>
-        ) : null}
-        {compact && card.locationName ? (
-          <div className="flex min-w-0 items-center justify-between gap-2 text-[11px] leading-tight">
-            <span className="shrink-0 text-inkmuted">Location</span>
-            <span className="min-w-0 truncate text-right font-medium text-ink" title={card.locationName}>
-              {card.locationName}
-            </span>
-          </div>
-        ) : null}
 
-        {!compact ? (
+          <dl className="space-y-[3px] border-t border-line pt-1 text-[10.5px] leading-tight">
+            <div className="flex items-center justify-between gap-1">
+              <dt className="shrink-0 text-inkmuted">RSP</dt>
+              <dd className="truncate text-right font-semibold text-ink">{money(card.rsp)}</dd>
+            </div>
+            {hasOffer ? (
+              <div className="flex items-center justify-between gap-1">
+                <dt className="shrink-0 text-emerald-700">Offer</dt>
+                <dd className="truncate text-right font-bold text-emerald-700">{money(card.offerPrice)}</dd>
+              </div>
+            ) : null}
+            {canViewPurchasePricing && (
+              <>
+                <div className="flex items-center justify-between gap-1">
+                  <dt className="shrink-0 text-inkmuted">Pur. Rate</dt>
+                  <dd className="truncate text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-1">
+                  <dt className="shrink-0 text-inkmuted">Stock Val</dt>
+                  <dd className="truncate text-right font-bold text-ink">{money(card.stockValue)}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-1">
+                  <dt className="shrink-0 text-inkmuted">Cost Price Code</dt>
+                  <dd className="truncate text-right font-mono font-bold text-ink" title={safeText(card.costPriceCode, '')}>
+                    {safeText(card.costPriceCode)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-1">
+                  <dt className="shrink-0 text-inkmuted">Sup. Code</dt>
+                  <dd className="truncate text-right font-medium text-ink" title={safeText(card.supplierCode, '')}>
+                    {safeText(card.supplierCode)}
+                  </dd>
+                </div>
+              </>
+            )}
+            <div className="flex items-center justify-between gap-1">
+              <dt className="shrink-0 text-inkmuted">Design No.</dt>
+              <dd className="truncate text-right font-medium text-ink" title={safeText(card.designNo, '')}>
+                {safeText(card.designNo)}
+              </dd>
+            </div>
+            {canViewPurchasePricing && (
+              <div className="flex items-start justify-between gap-1">
+                <dt className="shrink-0 text-inkmuted">Sup. Desc</dt>
+                <dd className="min-w-0 truncate text-right text-ink" title={safeText(card.supplierDescription, '')}>
+                  {safeText(card.supplierDescription)}
+                </dd>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-1">
+              <dt className="shrink-0 text-inkmuted">Location</dt>
+              <dd className="min-w-0 truncate text-right font-medium text-ink" title={safeText(card.locationName, '')}>
+                {safeText(card.locationName)}
+              </dd>
+            </div>
+            <div className="flex items-start justify-between gap-1">
+              <dt className="shrink-0 text-inkmuted">Print Desc</dt>
+              <dd className="min-w-0 truncate text-right text-ink" title={safeText(card.printDescription, '')}>
+                {safeText(card.printDescription)}
+              </dd>
+            </div>
+          </dl>
+
+          <button type="button" className="btn mt-auto w-full justify-center !px-2 !py-1 !text-[11px]" onClick={() => onOpen(card)}>
+            View stock units
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-4 p-4 sm:p-5">
+          <section>
+            <div className="text-xs font-bold uppercase tracking-[0.12em] text-brand">
+              {card.itemCode || 'Item code unavailable'}
+            </div>
+            <h3 className="mt-1 break-words text-lg font-bold leading-snug text-ink" title={card.itemName}>
+              {card.itemName || card.itemCode || '(untitled)'}
+            </h3>
+            {(card.groupName || card.subGroupName) ? (
+              <p className="mt-1 break-words text-sm text-inkmuted">
+                {[card.groupName, card.subGroupName].filter(Boolean).join(' / ')}
+              </p>
+            ) : null}
+          </section>
+
           <section className="border-t border-line pt-4">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Barcode</h4>
@@ -278,54 +431,33 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
               <p className="rounded-md bg-[#f7f8fa] px-3 py-4 text-center text-sm text-inkmuted">Barcode Not Available</p>
             )}
           </section>
-        ) : null}
 
-        {showSupplier ? (
+          {showSupplier ? (
+            <section className="border-t border-line pt-4">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Supplier</h4>
+              {card.suppliers?.length ? (
+                <div className="mt-2 space-y-2">
+                  {card.suppliers.map((supplier) => (
+                    <div key={supplier.id || supplier.code || supplier.name} className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-ink">{supplier.name || 'Supplier name unavailable'}</p>
+                      {supplier.code ? <p className="text-xs text-inkmuted">Code: {supplier.code}</p> : null}
+                      {supplier.number ? <p className="text-xs text-inkmuted">Phone: {supplier.number}</p> : null}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-inkmuted">Supplier Not Assigned</p>
+              )}
+            </section>
+          ) : null}
+
           <section className="border-t border-line pt-4">
-            <h4 className="text-xs font-bold uppercase tracking-wide text-inkmuted">Supplier</h4>
-            {card.suppliers?.length ? (
-              <div className="mt-2 space-y-2">
-                {card.suppliers.map((supplier) => (
-                  <div key={supplier.id || supplier.code || supplier.name} className="min-w-0">
-                    <p className="break-words text-sm font-semibold text-ink">{supplier.name || 'Supplier name unavailable'}</p>
-                    {supplier.code ? <p className="text-xs text-inkmuted">Code: {supplier.code}</p> : null}
-                    {supplier.number ? <p className="text-xs text-inkmuted">Phone: {supplier.number}</p> : null}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="mt-2 text-sm text-inkmuted">Supplier Not Assigned</p>
-            )}
-          </section>
-        ) : null}
-
-        <section className={`border-t border-line ${compact ? 'pt-1' : 'pt-4'}`}>
-          <div className={`rounded-lg bg-[#f5f8fc] ${compact ? 'mb-1 px-1.5 py-1.5' : 'mb-3 px-4 py-3'}`}>
-            <p className="text-xs font-bold uppercase tracking-wide text-inkmuted">Current stock</p>
-            <p className={`${compact ? 'mt-0.5 text-base' : 'mt-1 text-2xl'} font-extrabold text-ink`}>
-              {Number(card.qoh).toLocaleString('en-IN')} <span className={`${compact ? 'text-sm' : 'text-base'} font-bold`}>{card.uom || 'PC'}</span>
-            </p>
-          </div>
-          {compact ? (
-            <dl className="space-y-1 text-[11px] leading-tight">
-              <div className="flex items-center justify-between gap-2">
-                <dt className="min-w-0 text-inkmuted">Purchase Rate</dt>
-                <dd className="shrink-0 whitespace-nowrap text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="min-w-0 text-inkmuted">RSP / Selling Price</dt>
-                <dd className="shrink-0 whitespace-nowrap text-right font-semibold text-ink">{money(card.rsp)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="min-w-0 text-inkmuted">Stock Value</dt>
-                <dd className="shrink-0 whitespace-nowrap text-right font-bold text-ink">{money(card.stockValue)}</dd>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="min-w-0 text-inkmuted">Stock Age</dt>
-                <dd className="shrink-0 whitespace-nowrap text-right font-semibold text-ink">{card.age === null ? '—' : `${card.age} days`}</dd>
-              </div>
-            </dl>
-          ) : (
+            <div className="mb-3 rounded-lg bg-[#f5f8fc] px-4 py-3">
+              <p className="text-xs font-bold uppercase tracking-wide text-inkmuted">Current stock</p>
+              <p className="mt-1 text-2xl font-extrabold text-ink">
+                {Number(card.qoh).toLocaleString('en-IN')} <span className="text-base font-bold">{card.uom || 'PC'}</span>
+              </p>
+            </div>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-sm">
               <dt className="text-inkmuted">Purchase Rate</dt>
               <dd className="text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
@@ -336,13 +468,13 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
               <dt className="text-inkmuted">Stock Age</dt>
               <dd className="text-right font-semibold text-ink">{card.age === null ? '—' : `${card.age} days`}</dd>
             </dl>
-          )}
-        </section>
+          </section>
 
-        <button type="button" className={`btn w-full justify-center ${compact ? 'mt-auto px-2 py-1.5 text-xs' : ''}`} onClick={() => onOpen(card)}>
-          View stock units
-        </button>
-      </div>
+          <button type="button" className="btn w-full justify-center" onClick={() => onOpen(card)}>
+            View stock units
+          </button>
+        </div>
+      )}
     </article>
   );
 }
@@ -424,16 +556,17 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false }) {
 
 
 function UnitsDrawer({
-  card, business, location, finYear, allLocations, stockImageReport, onClose,
+  card, business, location, finYear, allLocations, stockImageReport, canViewPurchasePricing = true, onClose,
 }) {
   const [state, setState] = useState({ loading: true, units: [], note: '', error: '' });
+  const showCost = stockImageReport || canViewPurchasePricing;
 
   useEffect(() => {
     let off = false;
     const q = new URLSearchParams({
       units: '1',
       itemCode: card.itemCode || '',
-      business: business || '',
+      business: stockImageReport ? (business || '') : (card.businessId || business || ''),
       location: location || '',
       finYear: finYear || '',
     });
@@ -456,21 +589,21 @@ function UnitsDrawer({
       })
       .catch(() => { if (!off) setState({ loading: false, units: [], note: '', error: 'Could not reach the server.' }); });
     return () => { off = true; };
-  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.locationId, business, location, finYear, allLocations, stockImageReport]);
+  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.businessId, card.locationId, card.uom, business, location, finYear, allLocations, stockImageReport]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
       <div
-        className="h-full w-full max-w-[560px] overflow-auto bg-white p-4"
+        className="h-full w-full max-w-[620px] overflow-auto bg-white p-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-3 flex items-start gap-2">
           <div className="min-w-0">
-            <h3 className="truncate text-[15px] font-bold text-ink">{card.itemName || card.itemCode}</h3>
+            <h3 className="truncate text-[15px] font-bold text-ink">{safeText(card.itemName || card.itemCode)}</h3>
             <p className="text-[12.5px] text-inkmuted">
               {stockImageReport
-                ? `${card.itemCode} - ${card.qoh} in stock, ${card.stockValue.toFixed(2)} value`
-                : `${card.itemCode} - ${card.barcodeNo || ''} - ${card.qoh} ${card.uom || 'PC'} in stock, ${card.stockValue.toFixed(2)} value${card.locationName ? ` - ${card.locationName}` : ''}`}
+                ? `${card.itemCode} - ${card.qoh} in stock, ${Number(card.stockValue || 0).toFixed(2)} value`
+                : `${safeText(card.itemCode, '')}${card.barcodeNo ? ` - ${card.barcodeNo}` : ''} - ${formatCount(card.qoh)} ${safeText(card.uom, 'PC')} in stock${showCost ? `, ${Number(card.stockValue || 0).toFixed(2)} value` : ''}${card.locationName ? ` - ${card.locationName}` : ''}`}
             </p>
           </div>
           <span className="flex-1" />
@@ -483,14 +616,14 @@ function UnitsDrawer({
           <div className="dt-empty"><span className="spin" /></div>
         ) : (
           <div className={!stockImageReport ? 'overflow-x-auto' : ''}>
-          <table className={stockImageReport ? 'dt' : 'dt min-w-[700px]'}>
+          <table className={stockImageReport ? 'dt' : 'dt min-w-[640px]'}>
             <thead>
               <tr>
                 <th>Barcode</th>
                 {!stockImageReport && <th>Batch</th>}
                 <th className="text-right">Qty / UOM</th>
-                <th className="text-right">Cost</th>
-                {!stockImageReport && <th className="text-right">Value</th>}
+                {showCost && <th className="text-right">Cost</th>}
+                {!stockImageReport && showCost && <th className="text-right">Value</th>}
                 <th className="text-right">RSP</th>
                 <th className="text-right">Age</th>
                 {!stockImageReport && <th>Location</th>}
@@ -499,17 +632,17 @@ function UnitsDrawer({
             </thead>
             <tbody>
               {state.units.length === 0 && (
-                <tr><td colSpan={stockImageReport ? 6 : 9} className="dt-empty">No units in stock.</td></tr>
+                <tr><td colSpan={stockImageReport ? 6 : (showCost ? 9 : 7)} className="dt-empty">No units in stock.</td></tr>
               )}
               {state.units.map((u) => (
                 <tr key={u.id || `${u.barcodeNo}-${u.stockDate || ''}`}>
-                  <td>{u.barcodeNo}</td>
-                  {!stockImageReport && <td>{u.batchNo || '-'}</td>}
-                  <td className="text-right">{u.qty} {u.uom}</td>
-                  <td className="text-right">{u.cost.toFixed(2)}</td>
-                  {!stockImageReport && <td className="text-right">{Number(u.value || 0).toFixed(2)}</td>}
-                  <td className="text-right">{u.rsp.toFixed(2)}</td>
-                  <td className="text-right">{u.age === null ? '-' : u.age}</td>
+                  <td>{safeText(u.barcodeNo)}</td>
+                  {!stockImageReport && <td>{safeText(u.batchNo, '-')}</td>}
+                  <td className="text-right">{u.qty} {safeText(u.uom, 'PC')}</td>
+                  {showCost && <td className="text-right">{Number(u.cost || 0).toFixed(2)}</td>}
+                  {!stockImageReport && showCost && <td className="text-right">{Number(u.value || 0).toFixed(2)}</td>}
+                  <td className="text-right">{Number(u.rsp || 0).toFixed(2)}</td>
+                  <td className="text-right">{u.age === null || u.age === undefined ? '-' : u.age}</td>
                   {!stockImageReport && <td>{u.locationName || u.locationId || 'Unassigned'}</td>}
                   <td>{u.stockDate ? String(u.stockDate).slice(0, 10) : '-'}</td>
                 </tr>
@@ -521,12 +654,14 @@ function UnitsDrawer({
                   <td colSpan={2}>Total</td>
                   <td className="text-right">
                     {state.units.reduce((total, unit) => total + Number(unit.qty || 0), 0)
-                      .toLocaleString('en-IN', { maximumFractionDigits: 2 })} {card.uom || 'PC'}
+                      .toLocaleString('en-IN', { maximumFractionDigits: 2 })} {safeText(card.uom, 'PC')}
                   </td>
-                  <td />
-                  <td className="text-right">
-                    {state.units.reduce((total, unit) => total + Number(unit.value || 0), 0).toFixed(2)}
-                  </td>
+                  {showCost && <td />}
+                  {showCost && (
+                    <td className="text-right">
+                      {state.units.reduce((total, unit) => total + Number(unit.value || 0), 0).toFixed(2)}
+                    </td>
+                  )}
                   <td colSpan={4} />
                 </tr>
               </tfoot>
@@ -776,11 +911,17 @@ function UnitsDrawer({
 
 
 export default function StockGallery({ stockImageReport = false }) {
-  const { business, location, finYear, isLocationLocked } = useScope();
+  const { user, business, location, finYear, isLocationLocked } = useScope();
+  const isRoleAdmin = ADMIN_PRICING_ROLES.has(String(user?.role || '').trim());
+
+  const [meta, setMeta] = useState({ loaded: false, businesses: [], locations: [], canViewPurchasePricing: isRoleAdmin });
+  const canViewPurchasePricing = stockImageReport
+    ? true
+    : (meta.loaded ? Boolean(meta.canViewPurchasePricing) : isRoleAdmin);
 
   const [draft, setDraft] = useState(stockImageReport ? IMAGE_REPORT_BLANK : BLANK);
   const [applied, setApplied] = useState(stockImageReport ? null : BLANK);
-  const [sort, setSort] = useState('value');
+  const [sort, setSort] = useState(stockImageReport || isRoleAdmin ? 'value' : 'qoh');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(24);
   const [response, setData] = useState(null);
@@ -794,29 +935,96 @@ export default function StockGallery({ stockImageReport = false }) {
 
   const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
 
-  const locations = useOptions('companylocations', '', Boolean(business));
+  /* Load authorized companies & locations locally for Library (never mutates topbar scope). */
+  useEffect(() => {
+    if (stockImageReport) return undefined;
+    let off = false;
+    fetch('/api/reports/stock-gallery?meta=1', { cache: 'no-store' })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (off) return;
+        if (!r.ok) {
+          setMeta((cur) => ({ ...cur, loaded: true, canViewPurchasePricing: isRoleAdmin }));
+          return;
+        }
+        setMeta({
+          loaded: true,
+          businesses: Array.isArray(d.businesses) ? d.businesses : [],
+          locations: Array.isArray(d.locations) ? d.locations : [],
+          canViewPurchasePricing: Boolean(d.canViewPurchasePricing),
+        });
+      })
+      .catch(() => {
+        if (!off) setMeta((cur) => ({ ...cur, loaded: true, canViewPurchasePricing: isRoleAdmin }));
+      });
+    return () => { off = true; };
+  }, [stockImageReport, isRoleAdmin, user?.role]);
+
+  /* Clear restricted pricing filter values & sort immediately if role cannot view pricing. */
+  useEffect(() => {
+    if (stockImageReport || canViewPurchasePricing) return;
+    setDraft((cur) => (
+      cur.rspMin || cur.rspMax || cur.rateMin || cur.rateMax
+        ? { ...cur, rspMin: '', rspMax: '', rateMin: '', rateMax: '' }
+        : cur
+    ));
+    setApplied((cur) => (
+      cur && (cur.rspMin || cur.rspMax || cur.rateMin || cur.rateMax)
+        ? { ...cur, rspMin: '', rspMax: '', rateMin: '', rateMax: '' }
+        : cur
+    ));
+    setSort((cur) => (['value', 'rsp', 'rate'].includes(cur) ? 'qoh' : cur));
+  }, [stockImageReport, canViewPurchasePricing]);
+
+  const availableLocations = useMemo(() => {
+    if (stockImageReport) return [];
+    const picked = Array.isArray(draft.businessIds) ? draft.businessIds : [];
+    if (!picked.length) return meta.locations;
+    const setIds = new Set(picked.map(String));
+    return meta.locations.filter((loc) => setIds.has(String(loc.businessId)));
+  }, [stockImageReport, draft.businessIds, meta.locations]);
+
+  const locations = useOptions('companylocations', '', Boolean(stockImageReport && business));
   const groups = useOptions(
-    stockImageReport ? 'product/group-parent' : 'product/group',
+    'product/group-parent',
     '',
-    Boolean(business)
+    Boolean(stockImageReport ? business : true),
   );
   const subgroups = useOptions(
     'product/group',
     '',
-    Boolean(stockImageReport && business && draft.groupId),
-    stockImageReport && draft.groupId ? { parentId: draft.groupId } : null
+    Boolean((stockImageReport ? business : true) && draft.groupId),
+    draft.groupId ? { parentId: draft.groupId } : null,
   );
   const items = useOptions(
     'item',
     '',
-    Boolean(business),
-    stockImageReport && draft.subGroupId
+    Boolean(stockImageReport ? business : true),
+    draft.subGroupId
       ? { groupId: draft.subGroupId }
-      : stockImageReport && draft.groupId
+      : draft.groupId
         ? { parentGroupId: draft.groupId }
-        : null
+        : null,
   );
-  const suppliers = useOptions('supplier', '', Boolean(business));
+  const suppliersRaw = useOptions(
+    'supplier',
+    '',
+    Boolean(stockImageReport ? business : canViewPurchasePricing),
+  );
+  const supplierOptions = useMemo(() => (
+    stockImageReport
+      ? suppliersRaw.options
+      : suppliersRaw.options.map((o) => ({
+        ...o,
+        label: o.code ? `${o.name || o.label} [${o.code}]` : (o.name || o.label),
+      }))
+  ), [stockImageReport, suppliersRaw.options]);
+
+  const visibleSorts = useMemo(() => (
+    stockImageReport || canViewPurchasePricing
+      ? SORTS
+      : SORTS.filter((o) => !o.pricingOnly)
+  ), [stockImageReport, canViewPurchasePricing]);
 
   useEffect(() => {
     if (!preview) return undefined;
@@ -828,32 +1036,66 @@ export default function StockGallery({ stockImageReport = false }) {
   }, [preview]);
 
   const query = useCallback((pg) => {
+    if (stockImageReport) {
+      const q = new URLSearchParams({
+        business: business || '',
+        location: location || '',
+        finYear: finYear || '',
+        page: String(pg),
+        perPage: String(perPage),
+        sort,
+        screen: 'stock-image',
+      });
+      if (!isLocationLocked && !applied?.location) q.set('allLocations', '1');
+      Object.entries(applied || {}).forEach(([k, v]) => {
+        if (k === 'age') return;
+        if (Array.isArray(v)) { if (v.length) q.set(k, v.join(',')); }
+        else if (String(v || '').trim()) q.set(k, v);
+      });
+      const ageRange = AGE_FILTERS.find((range) => range.value === applied?.age);
+      if (ageRange) {
+        q.set('ageMin', String(ageRange.min));
+        if (ageRange.max !== undefined) q.set('ageMax', String(ageRange.max));
+      }
+      return q.toString();
+    }
+
     const q = new URLSearchParams({
-      business: business || '',
-      location: location || '',
       finYear: finYear || '',
       page: String(pg),
       perPage: String(perPage),
       sort,
     });
-    /* the screen's own Location filter says All Locations */
-    if (stockImageReport) q.set('screen', 'stock-image');
-    if (!isLocationLocked && !applied?.location) q.set('allLocations', '1');
+    const bizList = Array.isArray(applied?.businessIds) ? applied.businessIds.filter(Boolean) : [];
+    if (bizList.length) q.set('businessIds', bizList.join(','));
+    else q.set('allCompanies', '1');
+
+    const locList = Array.isArray(applied?.location) ? applied.location.filter(Boolean) : [];
+    if (locList.length) q.set('location', locList.join(','));
+    else q.set('allLocations', '1');
+
+    const skipKeys = new Set(['businessIds', 'location', 'age', 'rspMin', 'rspMax', 'rateMin', 'rateMax']);
     Object.entries(applied || {}).forEach(([k, v]) => {
-      if (k === 'age') return;
+      if (skipKeys.has(k)) return;
       if (Array.isArray(v)) { if (v.length) q.set(k, v.join(',')); }
-      else if (String(v || '').trim()) q.set(k, v);
+      else {
+        const trimmed = String(v || '').trim();
+        if (trimmed) q.set(k, trimmed);
+      }
     });
-    const ageRange = AGE_FILTERS.find((range) => range.value === applied?.age);
-    if (ageRange) {
-      q.set('ageMin', String(ageRange.min));
-      if (ageRange.max !== undefined) q.set('ageMax', String(ageRange.max));
+    if (canViewPurchasePricing) {
+      for (const k of ['rspMin', 'rspMax', 'rateMin', 'rateMax']) {
+        const trimmed = String(applied?.[k] || '').trim();
+        if (trimmed) q.set(k, trimmed);
+      }
     }
+    if (applied?.age) q.set('ageCategory', applied.age);
     return q.toString();
-  }, [business, location, finYear, perPage, sort, applied, stockImageReport]);
+  }, [business, location, finYear, perPage, sort, applied, stockImageReport, isLocationLocked, canViewPurchasePricing]);
+
   const requestQuery = query(page);
   const data = stockImageReport || responseQuery === requestQuery ? response : null;
-  const galleryScopeKey = JSON.stringify([business, location, finYear, applied?.location]);
+  const galleryScopeKey = JSON.stringify([finYear, applied?.businessIds, applied?.location]);
   useEffect(() => {
     if (!stockImageReport) {
       setOpen(null);
@@ -862,7 +1104,7 @@ export default function StockGallery({ stockImageReport = false }) {
   }, [galleryScopeKey, stockImageReport]);
 
   useEffect(() => {
-    if (!business || (stockImageReport && !applied)) {
+    if (stockImageReport && (!business || !applied)) {
       setData(null);
       setLoading(false);
       return undefined;
@@ -879,7 +1121,9 @@ export default function StockGallery({ stockImageReport = false }) {
         setData(d);
         setResponseQuery(requestQuery);
       })
-      .catch(() => { if (!off) { setError('Could not reach the server.'); setData(null); } })
+      .catch((err) => {
+        if (!off && err?.name !== 'AbortError') { setError('Could not reach the server.'); setData(null); }
+      })
       .finally(() => { if (!off) setLoading(false); });
     return () => { off = true; controller.abort(); };
   }, [business, requestQuery, applied, stockImageReport]);
@@ -890,36 +1134,45 @@ export default function StockGallery({ stockImageReport = false }) {
   const shown = Math.max(0, Math.min(perPage, total - (page - 1) * perPage));
 
   function search() {
-    if (stockImageReport) {
-      for (const [label, minKey, maxKey] of [
+    const boundChecks = stockImageReport
+      ? [
         ['QOH', 'qohMin', 'qohMax'],
         ['RSP', 'rspMin', 'rspMax'],
         ['Purchase Rate', 'rateMin', 'rateMax'],
-      ]) {
-        const minText = String(draft[minKey] || '').trim();
-        const maxText = String(draft[maxKey] || '').trim();
-        const min = Number(minText);
-        const max = Number(maxText);
-        if ((minText && (!Number.isFinite(min) || min < 0))
-          || (maxText && (!Number.isFinite(max) || max < 0))) {
-          setError(`${label} must use non-negative numbers.`);
-          return;
-        }
-        if (minText && maxText && min > max) {
-          setError(`${label} Start must be less than or equal to End.`);
-          return;
-        }
+      ]
+      : [
+        ['QOH', 'qohMin', 'qohMax'],
+        ...(canViewPurchasePricing ? [['RSP', 'rspMin', 'rspMax'], ['Purchase Rate', 'rateMin', 'rateMax']] : []),
+      ];
+    for (const [label, minKey, maxKey] of boundChecks) {
+      const minText = String(draft[minKey] || '').trim();
+      const maxText = String(draft[maxKey] || '').trim();
+      const min = Number(minText);
+      const max = Number(maxText);
+      if ((minText && (!Number.isFinite(min) || min < 0))
+        || (maxText && (!Number.isFinite(max) || max < 0))) {
+        setError(`${label} must use non-negative numbers.`);
+        return;
+      }
+      if (minText && maxText && min > max) {
+        setError(`${label} From must be less than or equal to To.`);
+        return;
       }
     }
     setError('');
-    setApplied({ ...draft });
+    setApplied({
+      ...draft,
+      ...(!stockImageReport && !canViewPurchasePricing ? { rspMin: '', rspMax: '', rateMin: '', rateMax: '' } : {}),
+      supplierDescription: String(draft.supplierDescription || '').trim(),
+      designNo: String(draft.designNo || '').trim(),
+    });
     setPage(1);
   }
   function reset() {
     const next = stockImageReport ? IMAGE_REPORT_BLANK : BLANK;
     setDraft(next);
     setApplied(stockImageReport ? null : BLANK);
-    setSort('value');
+    setSort(stockImageReport || canViewPurchasePricing ? 'value' : 'qoh');
     setPage(1);
     setError('');
   }
@@ -941,7 +1194,7 @@ export default function StockGallery({ stockImageReport = false }) {
       }
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(d.error || 'Could not export Stock Gallery.');
+        setError(d.error || `Could not export ${stockImageReport ? 'Stock Image Report' : 'Library'}.`);
         return null;
       }
       const chunk = d?.sections?.[0]?.rows || [];
@@ -957,20 +1210,53 @@ export default function StockGallery({ stockImageReport = false }) {
   }
 
   function formatExportRows(list) {
-    const headers = [
-      'Item Code', 'Item Name', 'Group', 'Sub Group', 'Barcode',
-      ...(!stockImageReport ? ['Location'] : []),
-      'Supplier', 'Supplier Code', 'QOH', 'UOM', 'Purchase Rate', 'RSP', 'Stock Value', 'Age',
+    if (stockImageReport) {
+      const headers = [
+        'Item Code', 'Item Name', 'Group', 'Sub Group', 'Barcode',
+        'Supplier', 'Supplier Code', 'QOH', 'UOM', 'Purchase Rate', 'RSP', 'Stock Value', 'Age',
+      ];
+      const rows = list.map((c) => [
+        c.itemCode, c.itemName, c.groupName, c.subGroupName, c.barcodeNo,
+        c.supplier, c.supplierCode,
+        c.qoh, c.uom, Number(c.purchaseRate || 0).toFixed(2), Number(c.rsp || 0).toFixed(2),
+        Number(c.stockValue || 0).toFixed(2), c.age === null || c.age === undefined ? '' : c.age,
+      ]);
+      return { headers, rows, numeric: [7, 9, 10, 11, 12] };
+    }
+
+    const cols = [
+      { h: 'Item Code', get: (c) => safeText(c.itemCode, '') },
+      { h: 'Item Name', get: (c) => safeText(c.itemName, '') },
+      { h: 'Group', get: (c) => safeText(c.groupName, '') },
+      { h: 'Sub Group', get: (c) => safeText(c.subGroupName, '') },
+      { h: 'Barcode', get: (c) => safeText(c.barcodeNo, '') },
+      { h: 'Location', get: (c) => safeText(c.locationName, '') },
+      ...(canViewPurchasePricing ? [
+        { h: 'Supplier', get: (c) => safeText(c.supplier, '') },
+        { h: 'Supplier Code', get: (c) => safeText(c.supplierCode, '') },
+        { h: 'Supplier Description', get: (c) => safeText(c.supplierDescription, '') },
+      ] : []),
+      { h: 'Design No.', get: (c) => safeText(c.designNo, '') },
+      { h: 'Print Description', get: (c) => safeText(c.printDescription, '') },
+      { h: 'QOH', get: (c) => Number(c.qoh || 0), num: true },
+      { h: 'UOM', get: (c) => safeText(c.uom, 'PC') },
+      ...(canViewPurchasePricing ? [
+        { h: 'Purchase Rate', get: (c) => Number(c.purchaseRate || 0).toFixed(2), num: true },
+        { h: 'Cost Price Code', get: (c) => safeText(c.costPriceCode, '') },
+      ] : []),
+      { h: 'RSP', get: (c) => Number(c.rsp || 0).toFixed(2), num: true },
+      { h: 'Offer Price', get: (c) => (Number(c.offerPrice || 0) > 0 ? Number(c.offerPrice).toFixed(2) : ''), num: true },
+      ...(canViewPurchasePricing ? [
+        { h: 'Stock Value', get: (c) => Number(c.stockValue || 0).toFixed(2), num: true },
+      ] : []),
+      { h: 'Age (days)', get: (c) => (c.age === null || c.age === undefined ? '' : c.age), num: true },
+      { h: 'Age Category', get: (c) => safeText(c.ageCategory || ageCategoryClient(c.age), '') },
     ];
-    const rows = list.map((c) => [
-      c.itemCode, c.itemName, c.groupName, c.subGroupName, c.barcodeNo,
-      ...(!stockImageReport ? [c.locationName] : []),
-      c.supplier, c.supplierCode,
-      c.qoh, c.uom, Number(c.purchaseRate || 0).toFixed(2), Number(c.rsp || 0).toFixed(2),
-      Number(c.stockValue || 0).toFixed(2), c.age === null || c.age === undefined ? '' : c.age,
-    ]);
-    const offset = stockImageReport ? 0 : 1;
-    return { headers, rows, numeric: [7 + offset, 9 + offset, 10 + offset, 11 + offset, 12 + offset] };
+    return {
+      headers: cols.map((col) => col.h),
+      rows: list.map((c) => cols.map((col) => col.get(c))),
+      numeric: cols.map((col, idx) => (col.num ? idx : -1)).filter((idx) => idx >= 0),
+    };
   }
 
   async function exportCsv() {
@@ -980,7 +1266,7 @@ export default function StockGallery({ stockImageReport = false }) {
       const list = await fetchExportCards();
       if (!list) return;
       const { headers, rows, numeric } = formatExportRows(list);
-      download('stock-gallery.csv', toCsv(headers, rows, numeric), 'text/csv');
+      download(stockImageReport ? 'stock-gallery.csv' : 'library.csv', toCsv(headers, rows, numeric), 'text/csv');
     } finally {
       setExporting('');
     }
@@ -994,8 +1280,8 @@ export default function StockGallery({ stockImageReport = false }) {
       if (!list) return;
       const { headers, rows, numeric } = formatExportRows(list);
       download(
-        'stock-gallery.xls',
-        toXlsHtml(stockImageReport ? 'Stock Image Report' : 'Stock Gallery View', headers, rows, numeric),
+        stockImageReport ? 'stock-gallery.xls' : 'library.xls',
+        toXlsHtml(stockImageReport ? 'Stock Image Report' : 'Library', headers, rows, numeric),
         'application/vnd.ms-excel',
       );
     } finally {
@@ -1025,7 +1311,7 @@ export default function StockGallery({ stockImageReport = false }) {
         return;
       }
       const { headers, rows } = formatExportRows(list);
-      printTable(stockImageReport ? 'Stock Image Report' : 'Stock Gallery View', headers, rows, printWindow);
+      printTable(stockImageReport ? 'Stock Image Report' : 'Library', headers, rows, printWindow);
     } finally {
       setExporting('');
     }
@@ -1035,8 +1321,10 @@ export default function StockGallery({ stockImageReport = false }) {
   const tiles = useMemo(() => ([
     { label: 'Total Products', value: fmt('count', data?.tiles?.totalProducts ?? 0) },
     { label: 'Total Quantity', quantities },
-    { label: 'Total Stock Value', value: fmt('amount', data?.tiles?.totalValue ?? 0) },
-  ]), [data, quantities]);
+    ...(stockImageReport || canViewPurchasePricing
+      ? [{ label: 'Total Stock Value', value: fmt('amount', data?.tiles?.totalValue ?? 0) }]
+      : []),
+  ]), [data, quantities, stockImageReport, canViewPurchasePricing]);
 
   return (
     <>
@@ -1112,8 +1400,8 @@ export default function StockGallery({ stockImageReport = false }) {
               <ReportField label="Supplier">
                 <MultiSelect
                   mode="single"
-                  options={suppliers.options}
-                  loading={suppliers.loading}
+                  options={suppliersRaw.options}
+                  loading={suppliersRaw.loading}
                   value={draft.supplierId}
                   placeholder="Select Supplier"
                   onChange={(v) => set('supplierId', v)}
@@ -1129,82 +1417,168 @@ export default function StockGallery({ stockImageReport = false }) {
         </section>
       ) : (
         <>
-          <div className="mb-3">
-            <h2 className="flex items-center gap-2 text-[17px] font-bold text-ink">
-              <Icon name="grid" size={18} /> Stock Gallery View
-            </h2>
-            <p className="text-[13px] text-inkmuted">
-              One card per barcode currently in stock, with its quantity, cost, RSP, value and age.
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <nav className="text-[11px] text-inkmuted" aria-label="Breadcrumb">
+                <span>Reports</span> <span className="mx-1">/</span> <span className="font-semibold text-ink">Library</span>
+              </nav>
+              <h2 className="flex items-center gap-1.5 text-[16px] font-bold leading-tight text-ink">
+                <Icon name="grid" size={16} /> Library
+              </h2>
+            </div>
+            <p className="text-[11.5px] text-inkmuted">
+              One card per barcode in stock with image, classification, pricing and age.
             </p>
           </div>
-          <div className="card">
-            <div className="card-body">
-              {error && <div className="flash flash-err">{error}</div>}
-              {!business && <div className="flash flash-err">Select a business in the top bar.</div>}
-              <div className="grid grid-cols-1 gap-x-5 gap-y-3 md:grid-cols-2 xl:grid-cols-4">
-                <ReportField label="Business Location">
+          <div className="card mb-2.5">
+            <div className="card-body !p-2.5 [&_.ms-chip]:!py-0 [&_.ms-chip]:!text-[10.5px] [&_.ms-control]:!min-h-[30px] [&_.ms-control]:!py-[1px] [&_.ms-input]:!h-[24px] [&_.ms-input]:!text-[12px] [&_.ms-value]:!text-[12px]">
+              {error && <div className="flash flash-err mb-2 !py-1.5 !text-[12px]">{error}</div>}
+              {/* Row 1: Business Company, Business Location, Group, Subgroup, Item Code, Supplier */}
+              <div className="grid grid-cols-1 gap-x-2 gap-y-1.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
+                <ReportField label="Business Company" compact>
                   <MultiSelect
-                    mode="single"
-                    options={locations.options}
-                    loading={locations.loading}
+                    mode="multi"
+                    options={meta.businesses}
+                    loading={!meta.loaded}
+                    value={draft.businessIds}
+                    placeholder="All Companies"
+                    onChange={(nextBiz) => {
+                      const bizList = Array.isArray(nextBiz) ? nextBiz : [];
+                      setDraft((cur) => {
+                        if (!bizList.length) return { ...cur, businessIds: [] };
+                        const allowedBiz = new Set(bizList.map(String));
+                        const validLocs = meta.locations
+                          .filter((l) => allowedBiz.has(String(l.businessId)))
+                          .map((l) => String(l.value));
+                        const validLocSet = new Set(validLocs);
+                        return {
+                          ...cur,
+                          businessIds: bizList,
+                          location: (cur.location || []).filter((id) => validLocSet.has(String(id))),
+                        };
+                      });
+                    }}
+                  />
+                </ReportField>
+                <ReportField label="Business Location" compact>
+                  <MultiSelect
+                    mode="multi"
+                    options={availableLocations}
+                    loading={!meta.loaded}
                     value={draft.location}
                     placeholder="All Locations"
                     onChange={(v) => set('location', v)}
                   />
                 </ReportField>
-                <ReportField label="Group / Sub Group">
+                <ReportField label="Group Name" compact>
                   <MultiSelect
                     mode="single"
                     options={groups.options}
                     loading={groups.loading}
                     value={draft.groupId}
                     placeholder="All Groups"
-                    onChange={(v) => set('groupId', v)}
+                    onChange={(v) => setDraft((cur) => ({ ...cur, groupId: v, subGroupId: '', itemId: [] }))}
                   />
                 </ReportField>
-                <ReportField label="Items">
+                <ReportField label="Subgroup Name" compact>
+                  <MultiSelect
+                    mode="single"
+                    options={subgroups.options.filter((o) => o.value !== draft.groupId)}
+                    loading={subgroups.loading}
+                    value={draft.subGroupId}
+                    placeholder="All Subgroups"
+                    onChange={(v) => setDraft((cur) => ({ ...cur, subGroupId: v, itemId: [] }))}
+                  />
+                </ReportField>
+                <ReportField label="Item Code" compact>
                   <MultiSelect
                     mode="multi"
                     options={items.options}
                     loading={items.loading}
                     value={draft.itemId}
-                    placeholder="Type to search"
+                    placeholder="Search item..."
                     onChange={(v) => set('itemId', v)}
                   />
                 </ReportField>
-                <ReportField label="Supplier">
+                <ReportField
+                  label="Supplier"
+                  compact
+                  title={!canViewPurchasePricing ? ADMIN_ONLY_TIP : undefined}
+                >
                   <MultiSelect
                     mode="multi"
-                    options={suppliers.options}
-                    loading={suppliers.loading}
-                    value={draft.supplierId}
-                    placeholder="Type to search"
+                    options={supplierOptions}
+                    loading={canViewPurchasePricing ? suppliersRaw.loading : false}
+                    disabled={!canViewPurchasePricing}
+                    value={canViewPurchasePricing ? draft.supplierId : []}
+                    placeholder={canViewPurchasePricing ? 'Name [Code]' : 'Admin only'}
                     onChange={(v) => set('supplierId', v)}
                   />
                 </ReportField>
-                <Bound label="QOH" minKey="qohMin" maxKey="qohMax" f={draft} set={set} />
-                <Bound label="RSP" minKey="rspMin" maxKey="rspMax" f={draft} set={set} />
-                <Bound label="Purchase Rate" minKey="rateMin" maxKey="rateMax" f={draft} set={set} />
-                <Bound label="Age (days)" minKey="ageMin" maxKey="ageMax" f={draft} set={set} />
-                <div className="md:col-span-2">
-                  <label className="mb-[5px] block text-[12.5px] text-ink">Search</label>
+              </div>
+              {/* Row 2: QOH, RSP, Purchase Rate, Age, Design No., Supplier Description, Search / Reset */}
+              <div className="mt-1.5 grid grid-cols-1 items-end gap-x-2 gap-y-1.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1.05fr)_minmax(0,1.05fr)_minmax(0,0.9fr)_minmax(0,0.85fr)_minmax(0,1.2fr)_auto]">
+                <Bound label="QOH (From - To)" minKey="qohMin" maxKey="qohMax" f={draft} set={set} compact onEnter={search} />
+                <Bound
+                  label="RSP (From - To)"
+                  minKey="rspMin"
+                  maxKey="rspMax"
+                  f={draft}
+                  set={set}
+                  compact
+                  disabled={!canViewPurchasePricing}
+                  title={!canViewPurchasePricing ? ADMIN_ONLY_TIP : undefined}
+                  onEnter={search}
+                />
+                <Bound
+                  label="Purchase Rate (From - To)"
+                  minKey="rateMin"
+                  maxKey="rateMax"
+                  f={draft}
+                  set={set}
+                  compact
+                  disabled={!canViewPurchasePricing}
+                  title={!canViewPurchasePricing ? ADMIN_ONLY_TIP : undefined}
+                  onEnter={search}
+                />
+                <ReportField label="Age" compact>
+                  <select
+                    className="f-input !h-[30px] !px-2 !py-0.5 !text-[12px]"
+                    value={draft.age}
+                    onChange={(e) => set('age', e.target.value)}
+                  >
+                    <option value="">All Ages</option>
+                    {LIBRARY_AGE_FILTERS.map((range) => (
+                      <option key={range.value} value={range.value}>{range.label}</option>
+                    ))}
+                  </select>
+                </ReportField>
+                <ReportField label="Design No." compact>
                   <input
-                    className="f-input"
-                    placeholder="Item code, name, barcode or supplier"
-                    value={draft.search}
-                    onChange={(e) => set('search', e.target.value)}
+                    className="f-input !h-[30px] !px-2 !py-0.5 !text-[12px]"
+                    placeholder="Design no."
+                    value={draft.designNo}
+                    onChange={(e) => set('designNo', e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') search(); }}
                   />
+                </ReportField>
+                <ReportField label="Supplier Description" compact>
+                  <input
+                    className="f-input !h-[30px] !px-2 !py-0.5 !text-[12px]"
+                    placeholder="Search supplier description..."
+                    value={draft.supplierDescription}
+                    onChange={(e) => set('supplierDescription', e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') search(); }}
+                  />
+                </ReportField>
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <button type="button" className="btn btn-primary !h-[30px] !px-3 !text-[12px]" onClick={search} disabled={loading}>
+                    {loading ? <span className="spin" /> : <Icon name="search" size={13} />} Search
+                  </button>
+                  <button type="button" className="btn !h-[30px] !px-2.5 !text-[12px]" onClick={reset}>
+                    <Icon name="refresh" size={13} /> Reset
+                  </button>
                 </div>
-              </div>
-              <div className="mt-4 flex items-center gap-2">
-                <span className="flex-1" />
-                <button type="button" className="btn" onClick={reset}>
-                  <Icon name="refresh" size={14} /> Reset
-                </button>
-                <button type="button" className="btn btn-primary" onClick={search} disabled={loading}>
-                  {loading ? <span className="spin" /> : <Icon name="search" size={14} />} Search
-                </button>
               </div>
             </div>
           </div>
@@ -1212,57 +1586,73 @@ export default function StockGallery({ stockImageReport = false }) {
       )}
 
       {!stockImageReport && (
-        <div className="mb-3 mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+        <div className={`mb-2.5 grid grid-cols-1 gap-2.5 ${tiles.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
           {tiles.map((t) => (
-            <div key={t.label} className="rounded-lg border border-line bg-white px-3 py-3">
-              <small className="block text-[11.5px] uppercase tracking-wide text-[#5d6b83]">{t.label}</small>
+            <div key={t.label} className="rounded-lg border border-line bg-white px-3 py-2">
+              <small className="block text-[10.5px] uppercase tracking-wide text-[#5d6b83]">{t.label}</small>
               {t.quantities?.length ? (
-                <ul className="mt-1 space-y-0.5">
+                <ul className="mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5">
                   {t.quantities.map(({ quantity, uom }) => (
-                    <li key={uom} className="flex items-baseline gap-2">
-                      <b className="text-[20px] tabular-nums">{Number(quantity).toLocaleString('en-IN')}</b>
-                      <span className="text-xs font-semibold text-inkmuted">{uom}</span>
+                    <li key={uom} className="flex items-baseline gap-1.5">
+                      <b className="text-[17px] tabular-nums">{Number(quantity).toLocaleString('en-IN')}</b>
+                      <span className="text-[11px] font-semibold text-inkmuted">{uom}</span>
                     </li>
                   ))}
                 </ul>
-              ) : <b className="text-[20px]">{t.value ?? '0'}</b>}
+              ) : <b className="text-[17px]">{t.value ?? '0'}</b>}
             </div>
           ))}
         </div>
       )}
 
       {(!stockImageReport || applied) && (
-        <div className="mb-3 flex flex-wrap items-center gap-2.5">
-        <span className="text-[13.5px] font-semibold">Total Products {total}</span>
+        <div className="mb-2.5 flex flex-wrap items-center gap-2">
+        <span className="text-[13px] font-semibold">Total Products {formatCount(total)}</span>
         <span className="flex-1" />
-        <label className="flex items-center gap-2 text-[12.5px] text-inkmuted">
+        <label className="flex items-center gap-2 text-[12px] text-inkmuted">
           Sort
           <select
-            className="f-input !w-[220px]"
+            className="f-input !h-[30px] !w-[200px] !py-0.5 !text-[12px]"
             value={sort}
             onChange={(e) => { setSort(e.target.value); setPage(1); }}
           >
-            {SORTS.map((o) => <option key={o.k} value={o.k}>{o.label}</option>)}
+            {visibleSorts.map((o) => <option key={o.k} value={o.k}>{o.label}</option>)}
           </select>
         </label>
-        <button type="button" className="btn" onClick={exportCsv} disabled={!cards.length || Boolean(exporting)}>
-          {exporting === 'csv' ? <span className="spin" /> : <Icon name="file" size={14} />} Export CSV
+        <button type="button" className="btn !h-[30px] !text-[12px]" onClick={exportCsv} disabled={!cards.length || Boolean(exporting)}>
+          {exporting === 'csv' ? <span className="spin" /> : <Icon name="file" size={13} />} Export CSV
         </button>
-        <button type="button" className="btn" onClick={exportExcel} disabled={!cards.length || Boolean(exporting)}>
-          {exporting === 'excel' ? <span className="spin" /> : <Icon name="download" size={14} />} Export Excel
+        <button type="button" className="btn !h-[30px] !text-[12px]" onClick={exportExcel} disabled={!cards.length || Boolean(exporting)}>
+          {exporting === 'excel' ? <span className="spin" /> : <Icon name="download" size={13} />} Export Excel
         </button>
-        <button type="button" className="btn" onClick={printReport} disabled={!cards.length || Boolean(exporting)}>
-          {exporting === 'print' ? <span className="spin" /> : <Icon name="printer" size={14} />} Print
+        <button type="button" className="btn !h-[30px] !text-[12px]" onClick={printReport} disabled={!cards.length || Boolean(exporting)}>
+          {exporting === 'print' ? <span className="spin" /> : <Icon name="printer" size={13} />} Print
         </button>
         </div>
       )}
 
-      {loading && <div className="card"><div className="card-body dt-empty"><span className="spin" /></div></div>}
+      {loading && (stockImageReport ? (
+        <div className="card"><div className="card-body dt-empty"><span className="spin" /></div></div>
+      ) : (
+        <div className="grid w-full min-w-0 grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+          {Array.from({ length: 12 }).map((_, idx) => (
+            <div key={idx} className="overflow-hidden rounded-xl border border-line bg-white">
+              <div className="aspect-[4/5] w-full animate-pulse bg-[#eef1f5]" />
+              <div className="space-y-2 p-2">
+                <div className="h-3 w-2/3 animate-pulse rounded bg-[#eef1f5]" />
+                <div className="h-3 w-full animate-pulse rounded bg-[#eef1f5]" />
+                <div className="h-6 w-full animate-pulse rounded bg-[#f5f8fc]" />
+                <div className="h-16 w-full animate-pulse rounded bg-[#f7f8fa]" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ))}
 
       {!loading && (!stockImageReport || applied) && cards.length === 0 && (
         <div className="card">
           <div className="card-body dt-empty">
-            {stockImageReport ? 'No stock items match these filters.' : 'No data found'}
+            {stockImageReport ? 'No stock items match these filters.' : 'No stock items match the selected Library filters.'}
           </div>
         </div>
       )}
@@ -1279,6 +1669,7 @@ export default function StockGallery({ stockImageReport = false }) {
               onOpen={(card) => setOpen({ ...card, galleryScopeKey })}
               showSupplier={stockImageReport}
               compact={!stockImageReport}
+              canViewPurchasePricing={stockImageReport || canViewPurchasePricing}
               onZoom={(card) => {
                 setPreview({ ...card, galleryScopeKey });
                 setPreviewZoomed(false);
@@ -1303,11 +1694,12 @@ export default function StockGallery({ stockImageReport = false }) {
       {open && (stockImageReport || open.galleryScopeKey === galleryScopeKey) && (
         <UnitsDrawer
           card={open}
-          business={business}
-          location={applied?.location || location}
+          business={stockImageReport ? business : (open.businessId || business)}
+          location={stockImageReport ? (applied?.location || location) : (Array.isArray(applied?.location) ? applied.location.join(',') : '')}
           finYear={finYear}
-          allLocations={!isLocationLocked && !applied?.location}
+          allLocations={stockImageReport ? (!isLocationLocked && !applied?.location) : (!applied?.location?.length)}
           stockImageReport={stockImageReport}
+          canViewPurchasePricing={stockImageReport || canViewPurchasePricing}
           onClose={() => setOpen(null)}
         />
       )}
