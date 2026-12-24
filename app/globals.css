@@ -3135,7 +3135,12 @@ html {
   overflow: visible;
 }
 
+
+
+
+
 @media (min-width: 641px) and (max-width: 1023px) {
+  .stock-filter-cols-6,
   .stock-filter-cols-5 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -3147,6 +3152,9 @@ html {
 }
 
 @media (min-width: 1024px) {
+   .stock-filter-cols-6 {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
   .stock-filter-cols-5 {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
