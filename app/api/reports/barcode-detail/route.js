@@ -24,6 +24,11 @@ import { resolveAuthorizedScope, assertDocumentLocationAccess } from '@/lib/loca
 import { computeBarcodeCapabilities, barcodeCapabilityDenial, BARCODE_CAPABILITIES } from '@/lib/barcodePermissions';
 import { derivePricing, computeFinalRate, normalizeDiscountType, round2, num } from '@/lib/barcodePricing';
 import { computeBarcodeMovementProfits } from '@/lib/barcodeProfit';
+import { blockedInterStoreStock } from '@/lib/interStoreStockAvailability';
+import {
+  VALID_BARCODE_STATUSES, statusMeta, statusLabelFor, evaluateStatusTransition, buildStatusControls,
+} from '@/lib/barcodeStatus';
+import { resolveBarcodePma } from '@/lib/barcodePma';
 
 /* /api/reports/barcode-detail?barcodeNo=<no>&business=<id>[&include=movements,audit]
 
@@ -121,23 +126,6 @@ function movementLabel(type) {
   }
 }
 
-function statusLabelFor(unit, availableQty, ledgerBalance, hasLedgerRows, reconciliationBroken) {
-  const stored = str(unit.status);
-  if (stored === BARCODE_STATUS.IN_TRANSIT) return 'IN TRANSIT';
-  if (stored === BARCODE_STATUS.RETURN_IN_TRANSIT) return 'RETURN IN TRANSIT';
-  if (stored === BARCODE_STATUS.SOLD) return 'SOLD';
-  if (stored === BARCODE_STATUS.VOID) return 'RETURNED / VOID';
-  if (stored === BARCODE_STATUS.HISTORY) return availableQty > 0 ? 'IN STOCK' : 'OUT OF STOCK';
-  if (stored === BARCODE_STATUS.MERGED) return 'MERGED';
-  if (stored === BARCODE_STATUS.IN_STOCK) {
-    if (availableQty <= 0) return 'OUT OF STOCK';
-    if (reconciliationBroken) return 'RECONCILIATION REQUIRED';
-    if (hasLedgerRows && Math.abs(ledgerBalance - availableQty) > 1e-6) return 'RECONCILIATION REQUIRED';
-    return 'IN STOCK';
-  }
-  return stored ? stored.replace(/_/g, ' ') : 'RECONCILIATION REQUIRED';
-}
-
 export const PATCH = handler(async (req) => {
   const body = await req.json();
   const unitId = str(body.unitId);
@@ -174,6 +162,165 @@ export const PATCH = handler(async (req) => {
     if (new Date(body.expectedUpdatedAt).getTime() !== new Date(initial.updatedAt).getTime()) {
       return json({ error: 'This barcode changed while you were editing. Reload it and try again.', code: 'STALE_RECORD' }, 409);
     }
+  }
+
+  /* ------------------------------------------- status-only update -------
+     The Status dropdown on the Barcode Report Details view sends ONLY
+     { unitId, business?, expectedUpdatedAt?, status, reason }. It updates
+     barcodeLabel.status + updatedBy and writes one BarcodeAuditLog row; it
+     never changes quantity, location, pricing or the StockMovement ledger.
+     Kept apart from the detail-edit flow so a status change can never be
+     combined with stock/product corrections in one request. */
+  if (has(body, 'status')) {
+    const mixedWithEdits = ALL_EDIT_KEYS.some((k) => has(body, k))
+      || ['itemId', 'pricingReason', 'stockReason', 'originReason'].some((k) => has(body, k));
+    if (mixedWithEdits) {
+      return json({
+        error: 'Barcode status must be updated on its own. Save the other barcode changes first.',
+        code: 'STATUS_MIXED_EDIT',
+      }, 422);
+    }
+    const statusRole = String(session.role || '').trim();
+    if (statusRole !== 'Super Admin' && statusRole !== 'Admin') {
+      return json({
+        error: 'Only a Super Admin or Admin user can change a barcode status.',
+        code: 'STATUS_ROLE_FORBIDDEN',
+      }, 403);
+    }
+    const statusDeny = await barcodeCapabilityDenial({
+      session,
+      businessId: String(initial.businessId || ''),
+      locationId: initialLocId,
+      capability: BARCODE_CAPABILITIES.EDIT_BARCODE_STATUS,
+      label: 'change the barcode status',
+    });
+    if (statusDeny) return json({ error: statusDeny.message, code: statusDeny.code }, 403);
+
+    const statusReason = str(body.reason);
+    if (!statusReason) {
+      return json({ error: 'Enter a reason for changing the barcode status.', code: 'REASON_REQUIRED' }, 422);
+    }
+    const targetStatus = str(body.status);
+    if (!VALID_BARCODE_STATUSES.includes(targetStatus)) {
+      return json({ error: 'Select a valid barcode status.', code: 'STATUS_INVALID' }, 422);
+    }
+
+    const statusLocationKey = String(initial.currentLocationId || initial.locationId || '');
+    const statusMvOr = [];
+    if (initial._id) statusMvOr.push({ barcodeId: initial._id });
+    const initialBarcodeNo = str(initial.barcodeNo) || str(initial.barcodeGenerated);
+    if (initialBarcodeNo) statusMvOr.push({ barcodeNo: initialBarcodeNo });
+    const statusMovements = statusMvOr.length
+      ? await StockMovement.find({ $or: statusMvOr }).select('qty').lean()
+      : [];
+    const statusLedgerBalance = round2(statusMovements.reduce((s, m) => s + (Number(m.qty) || 0), 0));
+    const statusAvailableQty = inHandQty(initial);
+    const statusHasLedgerRows = statusMovements.length > 0;
+    const statusBalanceMismatch = initial.status === BARCODE_STATUS.IN_STOCK && statusAvailableQty > 0
+      && statusHasLedgerRows && Math.abs(statusLedgerBalance - statusAvailableQty) > 1e-6;
+    const statusQtyMismatch = initial.status === BARCODE_STATUS.IN_STOCK && statusAvailableQty <= 0;
+    const statusDiscrepancy = statusBalanceMismatch || statusQtyMismatch;
+    const statusCurrentLabel = statusLabelFor(
+      initial, statusAvailableQty, statusLedgerBalance, statusHasLedgerRows, statusDiscrepancy,
+    );
+    const statusPendingDc = (await blockedInterStoreStock([initial], null)).size > 0;
+    const statusLocDoc = statusLocationKey && isValidObjectId(statusLocationKey)
+      ? await CompanyLocation.findById(statusLocationKey).select('_id businessId').lean()
+      : null;
+    const statusBizKeys = [initial.businessId, initial.companyId, initial.currentBusinessId]
+      .map((v) => String(v || '')).filter(Boolean);
+    const statusHasValidLocation = Boolean(statusLocDoc)
+      && (!statusLocDoc.businessId || statusBizKeys.length === 0
+        || statusBizKeys.includes(String(statusLocDoc.businessId)));
+    const statusSalesHistory = (Array.isArray(initial.sales) && initial.sales.length > 0)
+      || Boolean(initial.soldAt) || Boolean(initial.billingId || initial.billingNo);
+    const hasNumericQty = (v) => v !== null && v !== undefined
+      && String(v).trim() !== '' && Number.isFinite(Number(v));
+    const statusOriginalQty = hasNumericQty(initial.receivedQtyNum)
+      ? Number(initial.receivedQtyNum)
+      : (hasNumericQty(initial.receivedQty)
+        ? Number(initial.receivedQty)
+        : Number(initial.qtyNum ?? initial.qty ?? 1));
+    const statusFacts = {
+      availableQty: statusAvailableQty,
+      originalQty: statusOriginalQty,
+      ledgerBalance: statusLedgerBalance,
+      hasLedgerRows: statusHasLedgerRows,
+      reconciliationBroken: statusDiscrepancy,
+      pendingDc: statusPendingDc,
+      hasValidLocation: statusHasValidLocation,
+      hasSalesHistory: statusSalesHistory,
+    };
+    const evaluation = evaluateStatusTransition({
+      from: str(initial.status),
+      to: targetStatus,
+      facts: statusFacts,
+    });
+    if (!evaluation.ok) {
+      return json({ error: evaluation.reason, code: 'STATUS_TRANSITION_BLOCKED' }, 409);
+    }
+
+    const changedAt = new Date();
+    const targetDef = statusMeta(targetStatus);
+    const updatedBy = {
+      userId: String(session.id || session._id || ''),
+      name: String(session.name || ''),
+      email: String(session.email || ''),
+      at: changedAt,
+    };
+    const statusResult = await withTransaction(async (dbSession) => {
+      const options = dbSession ? { session: dbSession } : {};
+      const updateResult = await BarcodeLabel.updateOne(
+        {
+          _id: initial._id,
+          status: initial.status,
+          ...(initial.updatedAt ? { updatedAt: initial.updatedAt } : {}),
+        },
+        { $set: { status: targetStatus, updatedBy } },
+        options,
+      );
+      if (!updateResult.matchedCount) {
+        return { error: json({ error: 'This barcode changed while you were updating it. Reload it and try again.', code: 'STALE_RECORD' }, 409) };
+      }
+      const businessIdForAudit = String(initial.businessId || body.business || '');
+      await BarcodeAuditLog.insertMany([{
+        unitId: initial._id,
+        barcodeNo: initialBarcodeNo,
+        businessId: businessIdForAudit,
+        companyId: isValidObjectId(businessIdForAudit) ? new Types.ObjectId(businessIdForAudit) : null,
+        locationId: statusLocationKey,
+        category: 'status',
+        field: 'status',
+        fieldLabel: 'Status',
+        oldValue: statusCurrentLabel,
+        newValue: targetDef?.label || targetStatus,
+        reason: statusReason,
+        changedBy: userIdOf(session),
+        changedByName: session.name || '',
+        changedByEmail: session.email || '',
+        changedAt,
+      }], options);
+      const fresh = dbSession
+        ? await BarcodeLabel.findById(initial._id).select('updatedAt status').session(dbSession).lean()
+        : await BarcodeLabel.findById(initial._id).select('updatedAt status').lean();
+      return {
+        ok: true,
+        message: 'Barcode status updated successfully.',
+        status: targetStatus,
+        statusLabel: targetDef?.label || targetStatus,
+        updatedAt: fresh?.updatedAt || changedAt,
+        updatedBy,
+        changed: [{
+          field: 'status',
+          fieldLabel: 'Status',
+          oldValue: statusCurrentLabel,
+          newValue: targetDef?.label || targetStatus,
+          category: 'status',
+        }],
+      };
+    });
+    if (statusResult.error) return statusResult.error;
+    return json(statusResult);
   }
 
   const currentCompanyId = String(initial.companyId || initial.currentBusinessId || initial.businessId || '');
@@ -381,7 +528,9 @@ export const PATCH = handler(async (req) => {
   }
   if (has(body, 'pma')) {
     updates.p_m_f = str(body.pma);
-    recordAudit('product', 'pma', initial.p_m_f || '', updates.p_m_f);
+    /* old value is what the report showed, so a legacy row whose PM / PMA was
+       resolved from its description audits against that displayed value */
+    recordAudit('product', 'pma', resolveBarcodePma(initial).value, updates.p_m_f);
   }
   if (has(body, 'designNo')) {
     updates.designNo = str(body.designNo);
@@ -392,9 +541,6 @@ export const PATCH = handler(async (req) => {
     recordAudit('product', 'hsn', initial.hsn || '', updates.hsn);
   }
   if (has(body, 'uom')) updates.uom = str(body.uom);
-  if (has(body, 'status') && str(body.status) !== str(initial.status)) {
-    errors.push('Barcode status must be changed through the stock workflow.');
-  }
   if (companyId && isValidObjectId(companyId) && String(initial.companyId || '') !== companyId) {
     updates.companyId = new Types.ObjectId(companyId);
   }
@@ -1118,6 +1264,41 @@ export async function GET(req) {
       ? Number(unit.receivedQty)
       : Number(unit.qtyNum ?? unit.qty ?? 1));
 
+  /* Status dropdown model: which statuses exist, which is selected, and which
+     the signed-in account may switch to with the current reconciliation facts. */
+  const statusRole = String(session.role || '').trim();
+  const statusPendingDc = (await blockedInterStoreStock([unit], null)).size > 0;
+  const statusBizKeys = [unit.businessId, unit.companyId, unit.currentBusinessId]
+    .map((v) => String(v || '')).filter(Boolean);
+  const statusHasValidLocation = Boolean(currentLoc)
+    && (!currentLoc.businessId || statusBizKeys.length === 0
+      || statusBizKeys.includes(String(currentLoc.businessId)));
+  const statusSalesHistory = (Array.isArray(unit.sales) && unit.sales.length > 0)
+    || Boolean(unit.soldAt) || Boolean(unit.billingId || unit.billingNo);
+  const statusRoleAllowed = statusRole === 'Super Admin' || statusRole === 'Admin';
+  const statusCanEdit = statusRoleAllowed && Boolean(caps.canEditBarcodeStatus);
+  const statusDenyReason = !statusRoleAllowed
+    ? 'Only a Super Admin or Admin user can change a barcode status.'
+    : (statusCanEdit ? ''
+      : 'Your role is not allowed to change the barcode status. Ask an administrator to grant Edit Barcode Status on Staff Management > Roles & Permissions.');
+  const statusControls = buildStatusControls({
+    storedStatus: str(unit.status),
+    currentLabel: statusLabel,
+    canEdit: statusCanEdit,
+    denyReason: statusDenyReason,
+    facts: {
+      availableQty,
+      originalQty,
+      ledgerBalance,
+      hasLedgerRows,
+      reconciliationBroken: discrepancy,
+      pendingDc: statusPendingDc,
+      hasValidLocation: statusHasValidLocation,
+      hasSalesHistory: statusSalesHistory,
+    },
+  });
+  const pma = resolveBarcodePma(unit);
+
   const warnings = [];
   if (balanceMismatch) {
     warnings.push({
@@ -1375,6 +1556,7 @@ export async function GET(req) {
       uom: str(unit.uom),
       status: str(unit.status),
       statusLabel,
+      updatedBy: unit.updatedBy || null,
       quantity: Number(unit.qtyNum ?? unit.qty ?? 0),
       originalQty,
       availableQty,
@@ -1402,7 +1584,9 @@ export async function GET(req) {
       hsnId,
       gstSlabId,
       uomId,
-      pma: str(unit.p_m_f),
+      pma: pma.value,
+      pmaStored: pma.stored,
+      pmaSource: pma.source,
       designNo: str(unit.designNo || unit.supplierDescription),
       taxRegion: mayReadSupplierDetails ? (str(unit.supplierTaxRegion) || str(supplier?.billingState)) : '',
       source: str(unit.source),
@@ -1450,6 +1634,7 @@ export async function GET(req) {
       lastMovementDate,
     },
     permissions: caps,
+    statusControls,
     reconciliation: {
       availableQty,
       ledgerBalance,

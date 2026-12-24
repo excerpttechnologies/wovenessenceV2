@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon';
 import { useScope } from './ScopeContext';
 import { BarcodeImageInput, BarcodeImageThumb, uploadBarcodeImage } from './BarcodeImagePicker';
@@ -144,6 +144,125 @@ function statusTone(label) {
   if (s === 'IN TRANSIT' || s === 'RETURN IN TRANSIT') return 'border-[#f5d9a8] bg-[#fff4e5] text-[#8a5a00]';
   if (s === 'RECONCILIATION REQUIRED') return 'border-[#e7b7b3] bg-[#fdecec] text-[#8a1c14]';
   return 'border-line bg-[#eef1f6] text-[#536275]';
+}
+
+/* Barcode Status dropdown for the Details view. It lists every status the
+   system actually supports (stored + calculated), keeps the current status
+   selected, and disables transitions the backend will reject, showing the
+   reason beside the disabled option. The menu is fixed-positioned so the
+   card's rounded overflow container does not clip it. */
+function StatusDropdown({ controls, statusText, disabled, busy, onPick }) {
+  const [open, setOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState(null);
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+  const canOpen = Boolean(controls) && Boolean(controls.canEdit) && !disabled && !busy;
+  const hint = !controls?.canEdit
+    ? (controls?.denyReason || 'You do not have permission to change barcode status.')
+    : (disabled ? 'Finish the current edit before changing the barcode status.' : 'Change barcode status');
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = () => setOpen(false);
+    const onDown = (event) => {
+      if (btnRef.current?.contains(event.target)) return;
+      if (menuRef.current?.contains(event.target)) return;
+      close();
+    };
+    const onKey = (event) => { if (event.key === 'Escape') close(); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [open]);
+
+  useEffect(() => { if (!canOpen) setOpen(false); }, [canOpen]);
+
+  function toggle() {
+    if (!canOpen) return;
+    if (open) { setOpen(false); return; }
+    const rect = btnRef.current?.getBoundingClientRect();
+    if (rect) {
+      const width = 340;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      setMenuPos({
+        top: rect.bottom + 4,
+        left,
+        width,
+        maxHeight: Math.max(160, window.innerHeight - rect.bottom - 16),
+      });
+    }
+    setOpen(true);
+  }
+
+  return (
+    <span title={hint}>
+      <button
+        ref={btnRef}
+        type="button"
+        className={'inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1f4f8f] '
+          + statusTone(statusText) + (canOpen ? ' cursor-pointer hover:brightness-95' : ' cursor-not-allowed opacity-85')}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={'Barcode status: ' + statusText}
+        disabled={!canOpen}
+        onClick={toggle}
+      >
+        <span className="truncate">{statusText}</span>
+        <span aria-hidden="true" className="text-[9px] leading-none">&#9662;</span>
+      </button>
+      {open && menuPos && controls && (
+        <div
+          ref={menuRef}
+          role="listbox"
+          aria-label="Barcode statuses"
+          className="fixed z-[80] overflow-y-auto rounded-lg border border-line bg-white py-1 shadow-xl"
+          style={{ top: menuPos.top, left: menuPos.left, width: menuPos.width, maxHeight: menuPos.maxHeight }}
+        >
+          {controls.options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="option"
+              aria-selected={option.isCurrent}
+              aria-disabled={option.disabled}
+              disabled={option.disabled}
+              title={option.reason || option.description}
+              className={'block w-full px-3 py-1.5 text-left ' + (option.disabled ? 'cursor-not-allowed bg-[#fafbfc]' : 'cursor-pointer hover:bg-[#f4f7fb]')}
+              onClick={() => { setOpen(false); onPick(option); }}
+            >
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span className={'inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + statusTone(option.label)}>
+                  {option.label}
+                </span>
+                {option.isCurrent && (
+                  <span className="rounded bg-[#eef1f6] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#536275]">Current</span>
+                )}
+                {option.derived && !option.isCurrent && (
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-inkmuted">System calculated</span>
+                )}
+              </span>
+              {option.isCurrent ? (
+                <span className="mt-0.5 block text-[10.5px] text-inkmuted">
+                  {option.derived ? option.description : 'Currently selected status.'}
+                </span>
+              ) : option.disabled ? (
+                <span className="mt-0.5 block text-[10.5px] text-[#8a5a00]">{option.reason}</span>
+              ) : (
+                <span className="mt-0.5 block text-[10.5px] text-inkmuted">{option.description}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
 }
 
 const MOVEMENT_LABELS = {
@@ -670,6 +789,10 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
   const [reloadCount, setReloadCount] = useState(0);
   const [showDetailed, setShowDetailed] = useState(false);
   const [modalImage, setModalImage] = useState({ open: false, src: '', alt: '' });
+  const [statusTarget, setStatusTarget] = useState(null);
+  const [statusReason, setStatusReason] = useState('');
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [statusError, setStatusError] = useState('');
 
   useEffect(() => {
     setSearchTerm(barcodeNo);
@@ -680,6 +803,10 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
     setSaveError('');
     setSaveSuccess('');
     setShowDetailed(false);
+    setStatusTarget(null);
+    setStatusReason('');
+    setStatusError('');
+    setStatusSaving(false);
   }, [barcodeNo]);
 
   useEffect(() => {
@@ -715,6 +842,19 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [modalImage.open]);
+
+  useEffect(() => {
+    if (!statusTarget) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape' && !statusSaving) {
+        event.preventDefault();
+        setStatusTarget(null);
+        setStatusError('');
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [statusTarget, statusSaving]);
 
   const initialForm = useMemo(() => buildForm(data?.detail || {}), [data?.detail]);
   const caps = data?.permissions || NO_CAPS;
@@ -779,6 +919,7 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
   const totalReceipts = rows.reduce((total, row) => total + Number(row.receipts || 0), 0);
   const totalIssues = rows.reduce((total, row) => total + Number(row.issues || 0), 0);
   const statusText = d.statusLabel || d.status || '-';
+  const statusControls = data?.statusControls || null;
 
   const pEd = editing && Boolean(caps.canEditProduct);
   const prEd = editing && Boolean(caps.canEditPricing);
@@ -907,6 +1048,55 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
       setSaveError(saveErr.message || 'Could not save barcode details.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openStatusChange(option) {
+    if (!option || option.disabled || option.isCurrent) return;
+    setStatusError('');
+    setStatusReason('');
+    setStatusTarget(option);
+  }
+
+  function closeStatusChange() {
+    if (statusSaving) return;
+    setStatusTarget(null);
+    setStatusError('');
+  }
+
+  async function confirmStatusChange() {
+    if (!statusTarget || statusSaving) return;
+    const cleaned = statusReason.trim();
+    if (!cleaned) {
+      setStatusError('Enter a reason for changing the barcode status.');
+      return;
+    }
+    setStatusSaving(true);
+    setStatusError('');
+    try {
+      const body = {
+        unitId: d.unitId,
+        business: d.businessId || business || '',
+        ...(d.updatedAt ? { expectedUpdatedAt: d.updatedAt } : {}),
+        status: statusTarget.value,
+        reason: cleaned,
+      };
+      const response = await fetch('/api/reports/barcode-detail', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Could not update the barcode status.');
+      setStatusTarget(null);
+      setStatusReason('');
+      setSaveError('');
+      setSaveSuccess(result.message || 'Barcode status updated successfully.');
+      setReloadCount((statusReload) => statusReload + 1);
+    } catch (statusErr) {
+      setStatusError(statusErr.message || 'Could not update the barcode status.');
+    } finally {
+      setStatusSaving(false);
     }
   }
 
@@ -1080,9 +1270,20 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
                 <div className="min-w-0 px-3 py-2.5">
                   <div className="text-[11px] uppercase tracking-wide text-inkmuted">Status</div>
                   <div className="mt-0.5">
-                    <span className={'inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + statusTone(statusText)}>
-                      {statusText}
-                    </span>
+                    {statusControls ? (
+                      <StatusDropdown
+                        key={d.unitId + '|' + (statusControls.selectedValue || '')}
+                        controls={statusControls}
+                        statusText={statusText}
+                        disabled={editing}
+                        busy={statusSaving}
+                        onPick={openStatusChange}
+                      />
+                    ) : (
+                      <span className={'inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + statusTone(statusText)}>
+                        {statusText}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <Cell label="Original Generated Qty" value={text(d.originalQty)} />
@@ -1498,6 +1699,60 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
               alt={modalImage.alt}
               className="max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)] object-contain"
             />
+          </div>
+        </div>
+      )}
+      {statusTarget && (
+        <div
+          className="fixed inset-0 z-[85] flex items-center justify-center bg-black/40 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Barcode Status"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) closeStatusChange(); }}
+        >
+          <div className="w-full max-w-[460px] rounded-lg bg-white shadow-xl">
+            <div className="border-b border-line px-5 py-3 text-[15px] font-bold uppercase tracking-wide">Change Barcode Status</div>
+            <div className="space-y-3 p-5 text-[13px]">
+              <div className="flex items-center gap-2">
+                <span className="w-[112px] shrink-0 text-inkmuted">Barcode:</span>
+                <span className="font-mono font-semibold">{text(d.barcodeNo)}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-[112px] shrink-0 text-inkmuted">Current Status:</span>
+                <span className={'inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + statusTone(statusText)}>
+                  {statusText}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-[112px] shrink-0 text-inkmuted">New Status:</span>
+                <span className={'inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + statusTone(statusTarget.label)}>
+                  {statusTarget.label}
+                </span>
+              </div>
+              <div>
+                <label htmlFor="barcode-status-reason" className="text-[11px] font-semibold uppercase tracking-wide text-inkmuted">
+                  Reason for Change <span className="text-[#b42318]">*</span>
+                </label>
+                <textarea
+                  id="barcode-status-reason"
+                  className="f-input mt-1 min-h-[70px] w-full"
+                  value={statusReason}
+                  onChange={(event) => { setStatusReason(event.target.value); setStatusError(''); }}
+                  placeholder="Explain why the barcode status is being changed"
+                  required
+                  disabled={statusSaving}
+                  autoFocus
+                />
+              </div>
+              <p className="text-[12.5px] text-ink">Are you sure you want to update this barcode status?</p>
+              {statusError && <div className="flash flash-err text-[12.5px]" role="alert">{statusError}</div>}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-line px-5 py-3">
+              <button type="button" className="btn" onClick={closeStatusChange} disabled={statusSaving}>Cancel</button>
+              <button type="button" className="btn btn-primary" onClick={confirmStatusChange} disabled={statusSaving}>
+                {statusSaving ? <span className="spin" /> : <Icon name="check" size={14} />} Confirm &amp; Update
+              </button>
+            </div>
           </div>
         </div>
       )}

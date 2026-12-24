@@ -136,6 +136,7 @@ export const BARCODE_REPORT_ACTIONS = [
   { k: 'correctOrigin', label: 'Correct Origin / Barcode' },
   { k: 'stockCorrection', label: 'Perform Stock Corrections' },
   { k: 'viewAudit', label: 'View Audit History' },
+  { k: 'editBarcodeStatus', label: 'Edit Barcode Status' },
 ];
 
 export function actionsForResource(resourceOrHref) {
