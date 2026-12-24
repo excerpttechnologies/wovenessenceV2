@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { createPortal } from 'react-dom';
+import { useImageWithFallback } from '@/lib/useImageFallback';
 import Icon from './Icon';
 import { useScope } from './ScopeContext';
 import { useOptions } from './useOptions';
@@ -455,6 +457,7 @@ export default function StockTransferForm({
             <thead>
               <tr>
                 <th style={{ width: 44 }}>#</th>
+                <th style={{ width: 76 }} className="text-center">Image</th>
                 <th style={{ minWidth: 140 }}>Barcode / Item Code</th>
                 <th style={{ minWidth: 220 }}>Description</th>
                 <th style={{ width: 80 }}>UOM</th>
@@ -468,7 +471,7 @@ export default function StockTransferForm({
             </thead>
             <tbody>
               {lines.length === 0 && (
-                <tr><td colSpan={10} className="dt-empty">Nothing scanned yet.</td></tr>
+                <tr><td colSpan={11} className="dt-empty">Nothing scanned yet.</td></tr>
               )}
               {lines.map((l, i) => {
                 const problem = qtyProblem(l);
@@ -480,6 +483,9 @@ export default function StockTransferForm({
                 return (
                 <tr key={l.barcodeNo} className={i === 0 ? 'bg-[#f0f7ff]' : ''}>
                   <td>{lines.length - i}</td>
+                  <td className="!px-2 !py-1 align-middle">
+                    <StockTransferImage src={l.image} barcodeNo={l.barcodeNo} itemName={l.itemName || l.description} />
+                  </td>
                   <td>
                     <div className="font-mono text-[12px]">{l.barcodeNo}</div>
                     {l.itemCode && <div className="text-[11px] text-inkmuted">{l.itemCode}</div>}
@@ -551,6 +557,142 @@ function Tile({ label, value }) {
     <div className="rounded-md border border-line bg-[#f7f9fc] p-3">
       <div className="text-[11px] font-semibold uppercase tracking-wide text-inkmuted">{label}</div>
       <div className="text-lg font-bold text-ink">{value}</div>
+    </div>
+  );
+}
+
+/* `image` is already resolved by /api/barcode/scan -> inventory.shape(), from
+   the selected barcode row and its own legacy barcode alias. No extra lookup,
+   item-name matching, image writes or transfer payload changes are needed. */
+export function StockTransferImage({ src, barcodeNo, itemName = '' }) {
+  const image = useImageWithFallback(src);
+  const [hover, setHover] = useState(null);
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef(null);
+  const closeRef = useRef(null);
+  const alt = [barcodeNo, itemName].filter(Boolean).join(' - ') || 'Product image';
+
+  useEffect(() => {
+    if (!hover) return undefined;
+    const hide = () => setHover(null);
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+    return () => {
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
+    };
+  }, [hover]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const previousFocus = document.activeElement;
+    closeRef.current?.focus();
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+      } else if (event.key === 'Tab') {
+        // The close button is the only interactive control in this preview.
+        event.preventDefault();
+        closeRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [open]);
+
+  function showHover() {
+    if (image.failed || open) return;
+    const rect = buttonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = Math.min(240, window.innerWidth - 16);
+    const left = rect.right + width + 8 <= window.innerWidth
+      ? rect.right + 8 : Math.max(8, rect.left - width - 8);
+    const top = Math.max(8, Math.min(rect.top, window.innerHeight - width - 48));
+    setHover({ left, top, width });
+  }
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={'mx-auto flex h-[60px] w-[60px] shrink-0 items-center justify-center overflow-hidden rounded border border-line bg-white '
+          + (image.failed ? 'cursor-default' : 'cursor-zoom-in hover:border-brand focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand')}
+        disabled={image.failed}
+        aria-label={image.failed ? 'No image for ' + barcodeNo : 'Enlarge image of ' + barcodeNo}
+        aria-haspopup={image.failed ? undefined : 'dialog'}
+        title={image.failed ? 'No Image' : 'Click to enlarge'}
+        onMouseEnter={showHover}
+        onMouseLeave={() => setHover(null)}
+        onFocus={showHover}
+        onBlur={() => setHover(null)}
+        onClick={() => { setHover(null); setOpen(true); }}
+      >
+        {image.failed ? <span className="text-[10px] text-inkmuted">No Image</span> : (
+          <img
+            src={image.src}
+            alt={alt}
+            width={60}
+            height={60}
+            loading="lazy"
+            decoding="async"
+            className="block h-full w-full object-contain"
+            onLoad={image.onLoad}
+            onError={image.onError}
+          />
+        )}
+      </button>
+      {hover && !open && !image.failed && createPortal(
+        <div
+          role="tooltip"
+          aria-label={'Image preview of ' + barcodeNo}
+          className="pointer-events-none fixed z-[80] rounded border border-line bg-white p-2 shadow-xl"
+          style={{ left: hover.left, top: hover.top, width: hover.width }}
+        >
+          <TransferPreviewImage src={image.src} alt={alt} className="h-[220px] w-full" />
+          <div className="mt-1 truncate text-center font-mono text-[11px] text-inkmuted">{barcodeNo}</div>
+        </div>, document.body,
+      )}
+      {open && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={'Product image: ' + barcodeNo}
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4"
+          onClick={(event) => { if (event.target === event.currentTarget) setOpen(false); }}
+        >
+          <div className="w-full max-w-[720px] overflow-hidden rounded-lg border border-line bg-white shadow-xl">
+            <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2">
+              <div className="min-w-0">
+                <div className="font-mono text-[13px] font-semibold">{barcodeNo}</div>
+                <div className="truncate text-[12px] text-inkmuted">{itemName}</div>
+              </div>
+              <button ref={closeRef} type="button" className="btn" aria-label="Close image preview" onClick={() => setOpen(false)}>
+                <Icon name="x" size={16} /> Close
+              </button>
+            </div>
+            <TransferPreviewImage src={image.src} alt={alt} className="h-[min(70vh,600px)] w-full p-3" />
+          </div>
+        </div>, document.body,
+      )}
+    </>
+  );
+}
+
+/* The preview has its own error handler so simultaneous thumbnail/preview
+   failures cannot skip a fallback candidate in the thumbnail's hook. */
+function TransferPreviewImage({ src, alt, className }) {
+  const image = useImageWithFallback(src);
+  return (
+    <div className={'flex items-center justify-center ' + className}>
+      {image.failed ? <span className="text-[12px] text-inkmuted">No Image</span> : (
+        <img src={image.src} alt={alt} className="max-h-full max-w-full object-contain" decoding="async"
+          onLoad={image.onLoad} onError={image.onError} />
+      )}
     </div>
   );
 }
