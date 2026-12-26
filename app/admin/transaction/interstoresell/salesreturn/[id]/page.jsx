@@ -5,12 +5,29 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import Icon from '@/components/Icon';
 import StoreSalesReturnSheet from '@/components/StoreSalesReturnSheet';
+import EWayBillSheet from '@/components/EWayBillSheet';
 import SalesReturnEinvoiceStatus from '@/components/SalesReturnEinvoiceStatus';
 import PrintOrientationControl, { usePrintOrientation } from '@/components/PrintOrientationControl';
 import { useScope } from '@/components/ScopeContext';
 import styles from '@/components/StoreTradeDocument.module.css';
 
 const SCREEN = '/admin/transaction/interstoresell/salesreturn';
+
+function ewbSheetParties(parties) {
+  const fmt = (biz, loc, gstin) => ({
+    name: loc?.name || biz?.businessPrintName || biz?.name || '',
+    addressLine1: loc?.addressLine1 || biz?.addressLine1 || '',
+    addressLine2: loc?.addressLine2 || biz?.addressLine2 || '',
+    city: loc?.city || biz?.city || '',
+    state: loc?.state || biz?.state || '',
+    zipCode: loc?.zipCode || biz?.zipCode || '',
+    gstin: gstin || loc?.gstin || biz?.gstin || '',
+  });
+  return {
+    source: fmt(parties?.returningBusiness, parties?.returningLocation, parties?.returningGstin),
+    destination: fmt(parties?.warehouseBusiness, parties?.warehouseLocation, parties?.warehouseGstin),
+  };
+}
 
 export default function StoreSalesReturnDetailPage({ params }) {
   const { id } = use(params);
@@ -23,6 +40,7 @@ export default function StoreSalesReturnDetailPage({ params }) {
   const [mounted, setMounted] = useState(false);
   const [orientation, setOrientation] = usePrintOrientation();
   const [viewMode, setViewMode] = useState('summary');
+  const [printMode, setPrintMode] = useState('return');
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -79,6 +97,26 @@ export default function StoreSalesReturnDetailPage({ params }) {
     : String(doc?.returnDeliveryChallanNo || '').split(',').map((s) => s.trim()).filter(Boolean);
   const irnBlocksDelete = Boolean(doc?.einvoice?.irn)
     || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(doc?.einvoice?.status || '');
+  const ewbBlocksDelete = Boolean(data?.ewayBill?.ewbNo)
+    || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(data?.ewayBill?.status || '');
+  const statutoryBlocksDelete = irnBlocksDelete || ewbBlocksDelete;
+  const hasEwb = Boolean(data?.ewayBill?.ewbNo && data?.ewayBill?.status === 'GENERATED');
+  const ewbSheetProps = hasEwb ? {
+    doc: {
+      invoiceNo: doc?.returnNo,
+      invoiceDate: doc?.returnDate,
+      netValue: doc?.netValue,
+      customerGstn: data?.parties?.warehouseGstin,
+    },
+    parties: ewbSheetParties(data?.parties),
+    ewayBill: data.ewayBill,
+    transport: data.transport || {},
+    generatedBy: data.ewayBill.generatedBy || '',
+    qrSrc: data.ewayBill.hasQr ? `/api/is-sales-return/${id}/ewaybill?qr=1` : '',
+    environment: data.einvoiceEnvironment || '',
+    docTypeLabel: 'Delivery Challan (Sales Return · CHL)',
+    itemSummaryTitle: 'Returned Item Summary',
+  } : null;
   const canCancel = Boolean(
     mayDelete && doc && doc.status !== 'cancelled' && doc.sourceType !== 'purchaseReturn' && doc.physicalStockViaRdc
   );
@@ -99,6 +137,18 @@ export default function StoreSalesReturnDetailPage({ params }) {
             >
               {viewMode === 'summary' ? 'View Barcode Details' : 'View Item Summary'}
             </button>
+            {hasEwb && (
+              <select
+                className="inp !h-8 !py-0 text-[12.5px]"
+                aria-label="Print content selection"
+                value={printMode}
+                onChange={(e) => setPrintMode(e.target.value)}
+              >
+                <option value="return">Print Sales Return</option>
+                <option value="ewaybill">Print E-Way Bill</option>
+                <option value="both">Print Sales Return with E-Way Bill</option>
+              </select>
+            )}
             <PrintOrientationControl value={orientation} onChange={setOrientation} />
             <button type="button" className="btn btn-primary" onClick={() => window.print()}>
               <Icon name="file" size={14} /> Print / Download PDF
@@ -123,10 +173,12 @@ export default function StoreSalesReturnDetailPage({ params }) {
           <button
             type="button"
             className="btn btn-outline"
-            disabled={cancelling || irnBlocksDelete}
+            disabled={cancelling || statutoryBlocksDelete}
             title={irnBlocksDelete
               ? 'Cannot cancel: an E-Invoice IRN exists for this Sales Return.'
-              : 'Cancel Sales Return and release linked RDC(s)'}
+              : ewbBlocksDelete
+                ? 'Cannot cancel: an E-Way Bill exists for this Sales Return.'
+                : 'Cancel Sales Return and release linked RDC(s)'}
             onClick={handleCancel}
           >
             {cancelling ? 'Cancelling…' : 'Cancel Sales Return'}
@@ -139,28 +191,46 @@ export default function StoreSalesReturnDetailPage({ params }) {
       <div className="card-body">
         {notice && <div role="status" className="flash flash-ok mb-3">{notice}</div>}
         {error && data && <div role="alert" className="flash flash-err mb-3">{error}</div>}
-        {data && <SalesReturnEinvoiceStatus id={id} onChange={load} />}
+        {data && <SalesReturnEinvoiceStatus id={id} returnNo={doc?.returnNo || ''} onChange={load} />}
         {data ? (
-          <StoreSalesReturnSheet
-            doc={data.doc}
-            parties={data.parties}
-            acknowledgement={data.acknowledgement}
-            einvoiceEnvironment={data.einvoiceEnvironment}
-            orientation={orientation}
-            viewMode={viewMode}
-          />
+          <div className="space-y-4">
+            {(printMode === 'return' || printMode === 'both' || !hasEwb) && (
+              <StoreSalesReturnSheet
+                doc={data.doc}
+                parties={data.parties}
+                acknowledgement={data.acknowledgement}
+                einvoiceEnvironment={data.einvoiceEnvironment}
+                ewayBill={data.ewayBill}
+                transport={data.transport}
+                orientation={orientation}
+                viewMode={viewMode}
+              />
+            )}
+            {hasEwb && (printMode === 'ewaybill') && (
+              <EWayBillSheet {...ewbSheetProps} />
+            )}
+          </div>
         ) : <p>{error || 'Loading Sales Return…'}</p>}
       </div>
       {mounted && data && createPortal(
         <div className={'print-doc ' + styles.printCopy}>
-          <StoreSalesReturnSheet
-            doc={data.doc}
-            parties={data.parties}
-            acknowledgement={data.acknowledgement}
-            einvoiceEnvironment={data.einvoiceEnvironment}
-            orientation={orientation}
-            viewMode={viewMode}
-          />
+          {(printMode === 'return' || printMode === 'both' || !hasEwb) && (
+            <StoreSalesReturnSheet
+              doc={data.doc}
+              parties={data.parties}
+              acknowledgement={data.acknowledgement}
+              einvoiceEnvironment={data.einvoiceEnvironment}
+              ewayBill={data.ewayBill}
+              transport={data.transport}
+              orientation={orientation}
+              viewMode={viewMode}
+            />
+          )}
+          {hasEwb && (printMode === 'ewaybill' || printMode === 'both') && (
+            <div className={printMode === 'both' ? 'break-before-page' : undefined}>
+              <EWayBillSheet {...ewbSheetProps} />
+            </div>
+          )}
         </div>,
         document.body
       )}

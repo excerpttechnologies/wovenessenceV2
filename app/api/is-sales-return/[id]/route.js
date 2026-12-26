@@ -69,6 +69,9 @@ export async function GET(req, { params }) {
     }),
   ]);
 
+  const ewb = doc.ewayBill || null;
+  const savedTransport = doc.gstzen?.transport || null;
+
   return json({
     doc: {
       ...doc,
@@ -87,6 +90,31 @@ export async function GET(req, { params }) {
     acknowledgement,
     einvoiceStatus: doc.einvoice?.status || '',
     einvoiceEnvironment: doc.gstzen?.environment || '',
+    ewayBill: ewb ? {
+      status: ewb.status || '',
+      required: Boolean(ewb.required),
+      ewbNo: ewb.ewbNo || '',
+      generatedAt: ewb.generatedAt || null,
+      validTill: ewb.validTill || null,
+      distance: ewb.distance ?? null,
+      generatedBy: ewb.generatedBy || '',
+      hasQr: Boolean(ewb.qrCodeUrl),
+      hasPdf: Boolean(ewb.pdfUrl),
+      reusedFromRdcNo: ewb.reusedFromRdcNo || '',
+      cancelledAt: ewb.cancelledAt || null,
+      cancelReason: ewb.cancelReason || '',
+      errorMessage: ewb.errorMessage || '',
+    } : null,
+    transport: savedTransport ? {
+      mode: savedTransport.mode || '',
+      distance: savedTransport.distance || '',
+      transporterId: savedTransport.transporterId || '',
+      transporterName: savedTransport.transporterName || '',
+      vehicleNo: savedTransport.vehicleNo || '',
+      vehicleType: savedTransport.vehicleType || '',
+      documentNo: savedTransport.documentNo || '',
+      documentDate: savedTransport.documentDate || '',
+    } : null,
   });
 }
 

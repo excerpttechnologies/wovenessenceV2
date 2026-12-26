@@ -69,6 +69,8 @@ export default function StoreSalesReturnSheet({
   parties,
   acknowledgement = null,
   einvoiceEnvironment = '',
+  ewayBill = null,
+  transport = null,
   orientation = 'portrait',
   viewMode = 'summary',
 }) {
@@ -155,6 +157,20 @@ export default function StoreSalesReturnSheet({
           {acknowledgement?.ackDate && <Detail label="Acknowledgement Date">{ackDateStr(acknowledgement.ackDate)}</Detail>}
         </dl>
       </div>
+
+      {ewayBill?.ewbNo && (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-x border-b border-line bg-slate-50/70 px-3 py-1.5 text-[11px] print:bg-white">
+          <span className="font-semibold uppercase text-inkmuted">E-Way Bill:</span>
+          <span><b>No.</b> <span className="font-mono font-semibold">{ewayBill.ewbNo}</span></span>
+          {ewayBill.generatedAt && <span><b>Date:</b> {ackDateStr(ewayBill.generatedAt)}</span>}
+          {ewayBill.validTill && <span><b>Valid Until:</b> {ackDateStr(ewayBill.validTill)}</span>}
+          {transport?.vehicleNo && <span><b>Vehicle:</b> {transport.vehicleNo}</span>}
+          {(transport?.transporterName || transport?.transporterId) && (
+            <span><b>Transporter:</b> {[transport.transporterName, transport.transporterId].filter(Boolean).join(' · ')}</span>
+          )}
+          {ewayBill.status === 'CANCELLED' && <span className="font-bold uppercase text-rose-700">(CANCELLED)</span>}
+        </div>
+      )}
 
       <div className={styles.scrollTable}>
         {showBarcodes ? (

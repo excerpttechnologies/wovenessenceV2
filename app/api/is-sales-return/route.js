@@ -165,6 +165,16 @@ export async function GET(req) {
         environment: row.gstzen?.environment || '',
         processing: Boolean(row.gstzen?.lock),
       },
+      ewayBillSummary: {
+        status: row.ewayBill?.status || '',
+        ewbNo: row.ewayBill?.ewbNo || '',
+        generatedAt: row.ewayBill?.generatedAt || null,
+        validTill: row.ewayBill?.validTill || null,
+        reusedFromRdcNo: row.ewayBill?.reusedFromRdcNo || '',
+        errorMessage: row.ewayBill?.errorMessage || '',
+        environment: row.gstzen?.environment || '',
+        processing: Boolean(row.gstzen?.lock),
+      },
     }),
     hooks: async ({ filter }) => ({
       filter: {

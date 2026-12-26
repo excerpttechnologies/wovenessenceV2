@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Icon from '@/components/Icon';
+import SalesReturnEwayBillDialog from '@/components/SalesReturnEwayBillDialog';
 
 const timestamp = (value) => (value ? new Date(value).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '');
 
@@ -23,8 +24,19 @@ const STATUS_LABELS = {
   CANCELLED: 'Cancelled',
 };
 
-export default function SalesReturnEinvoiceStatus({ id, onChange }) {
+const EWB_LABELS = {
+  GENERATED: 'E-Way Bill Generated',
+  PROCESSING: 'Processing',
+  PENDING: 'Pending',
+  FAILED: 'Failed',
+  RECONCILIATION_REQUIRED: 'Reconciliation Required',
+  CANCELLED: 'Cancelled',
+};
+
+export default function SalesReturnEinvoiceStatus({ id, returnNo = '', onChange }) {
   const [data, setData] = useState(null);
+  const [ewbData, setEwbData] = useState(null);
+  const [ewbOpen, setEwbOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -33,14 +45,22 @@ export default function SalesReturnEinvoiceStatus({ id, onChange }) {
   const [recovery, setRecovery] = useState(null);
 
   const url = `/api/is-sales-return/${id}/einvoice`;
+  const ewbUrl = `/api/is-sales-return/${id}/ewaybill`;
 
   const load = useCallback(async () => {
-    const r = await fetch(url, { cache: 'no-store' });
+    const [r, e] = await Promise.all([
+      fetch(url, { cache: 'no-store' }),
+      fetch(ewbUrl, { cache: 'no-store' }),
+    ]);
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.error || 'Could not load E-Invoice status.');
     setData(d);
+    if (e.ok) {
+      const ed = await e.json().catch(() => null);
+      if (ed) setEwbData(ed);
+    }
     return d;
-  }, [url]);
+  }, [url, ewbUrl]);
 
   useEffect(() => {
     load().catch((err) => setError(err.message));
@@ -91,23 +111,35 @@ export default function SalesReturnEinvoiceStatus({ id, onChange }) {
   const ack = data?.acknowledgement;
   const within24h = Boolean(einvoice?.generatedAt && Date.now() - Date.parse(einvoice.generatedAt) < 86400000);
 
+  const ewb = ewbData?.ewayBill;
+  const ewbStatus = ewb?.status || '';
+  const hasEwb = Boolean(ewb?.ewbNo && ewbStatus === 'GENERATED');
+  const canManageEwb = Boolean(ewbData?.canGenerate);
+
   return (
     <section
       id="einvoice"
       className="mb-4 rounded-lg border border-line bg-[#fafbfd] p-3.5 print:hidden"
-      aria-label="Credit Note E-Invoice (GSTZen)"
+      aria-label="Statutory Documents: E-Invoice and E-Way Bill"
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-[13.5px] font-bold text-ink">
-          E-Invoice (Credit Note · CRN)
-          {sandbox && <span className="ml-2 text-[11px] font-semibold uppercase text-amber-700">{hasIrn ? '· Test Document' : '· Sandbox'}</span>}
+          Statutory Documents (CRN · E-Way Bill)
+          {sandbox && <span className="ml-2 text-[11px] font-semibold uppercase text-amber-700">{hasIrn || hasEwb ? '· Test Document' : '· Sandbox'}</span>}
         </h3>
         <span className={STATUS_TONES[status] || 'pill pill-grey'}>
-          {STATUS_LABELS[status] || (data?.processing ? 'Processing' : 'Not Generated')}
+          {STATUS_LABELS[status] || (data?.processing ? 'Processing' : 'E-Invoice: Not Generated')}
+        </span>
+        <span className={STATUS_TONES[ewbStatus] || 'pill pill-grey'}>
+          {EWB_LABELS[ewbStatus] || (ewbData?.processing ? 'Processing' : 'E-Way Bill: Not Generated')}
         </span>
         <span className="flex-1" />
         <div className="flex flex-wrap items-center gap-2">
-          {canGenerate && !hasIrn && (!status || ['PENDING', 'FAILED'].includes(status)) && (
+          {hasIrn ? (
+            <span className="btn btn-outline btn-sm pointer-events-none border-emerald-300 bg-emerald-50 text-emerald-800">
+              <Icon name="check" size={13} /> E-Invoice Generated
+            </span>
+          ) : canGenerate && (!status || ['PENDING', 'FAILED'].includes(status)) ? (
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -118,7 +150,28 @@ export default function SalesReturnEinvoiceStatus({ id, onChange }) {
               {busy ? <span className="spin" /> : <Icon name="check" size={13} />}
               {status === 'FAILED' ? 'Retry E-Invoice' : 'Generate E-Invoice'}
             </button>
-          )}
+          ) : null}
+
+          {hasEwb ? (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm border-emerald-300 bg-emerald-50 text-emerald-800"
+              onClick={() => setEwbOpen(true)}
+            >
+              <Icon name="check" size={13} /> E-Way Bill Generated
+            </button>
+          ) : (canManageEwb || ewbData) ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy}
+              onClick={() => setEwbOpen(true)}
+              title="Open E-Way Bill transport details and status"
+            >
+              {ewbStatus === 'FAILED' ? 'Retry E-Way Bill' : 'Generate E-Way Bill'}
+            </button>
+          ) : null}
+
           {canGenerate && status === 'RECONCILIATION_REQUIRED' && !recovery && (
             <button
               type="button"
@@ -141,6 +194,32 @@ export default function SalesReturnEinvoiceStatus({ id, onChange }) {
           )}
         </div>
       </div>
+
+      {hasEwb && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-emerald-200 bg-emerald-50/60 px-3 py-1.5 text-[12px] text-emerald-900">
+          <span><b>E-Way Bill No:</b> <span className="font-mono font-semibold">{ewb.ewbNo}</span></span>
+          {ewb.generatedAt && <span><b>Generated:</b> {timestamp(ewb.generatedAt)}</span>}
+          {ewb.validTill && <span><b>Valid Until:</b> {timestamp(ewb.validTill)}</span>}
+          {ewbData?.transport?.vehicleNo && <span><b>Vehicle:</b> {ewbData.transport.vehicleNo}</span>}
+          {ewb.reusedFromRdcNo && <span><b>Reused RDC:</b> {ewb.reusedFromRdcNo}</span>}
+          <button type="button" className="ml-auto text-brand underline" onClick={() => setEwbOpen(true)}>
+            View / Print / Manage
+          </button>
+        </div>
+      )}
+      {!hasEwb && ewb?.errorMessage && (
+        <div role="status" className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[12px] text-rose-800">
+          <b>E-Way Bill:</b> {ewb.errorMessage}
+        </div>
+      )}
+      {ewbOpen && (
+        <SalesReturnEwayBillDialog
+          id={id}
+          returnNo={returnNo}
+          onClose={() => setEwbOpen(false)}
+          onChange={() => { load().catch(() => {}); onChange?.(); }}
+        />
+      )}
 
       {notice && <div role="status" className="mt-2 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[12px] text-emerald-800">{notice}</div>}
       {error && <div role="alert" className="mt-2 rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[12px] text-rose-800">{error}</div>}
