@@ -30,26 +30,32 @@ const formatQuantities = (lines) => lines
   .map((line) => [qtyFmt.format(line.qty), line.uom].filter(Boolean).join(' '))
   .join(' · ') || '0';
 
-function Detail({ label, children, mono = false }) {
+function Detail({ label, children }) {
   return (
     <div className="grid grid-cols-[minmax(120px,1.05fr)_minmax(0,1.95fr)] gap-x-2">
       <dt className="font-semibold">{label}</dt>
-      <dd className={mono ? 'break-all font-mono text-[10.5px] leading-snug' : 'break-words'}>
-        {children || '—'}
-      </dd>
+      <dd className="break-words">{children || '—'}</dd>
     </div>
   );
 }
 
-function Party({ business, location, gstin }) {
+function Party({ business, location, gstin, locationOnly = false }) {
   const pin = location?.zipCode || business?.zipCode;
   const telephone = location?.mobile || location?.alternateContactNumber || business?.mobile || business?.alternateContactNumber;
   const gstNumber = gstin || location?.gstin || business?.gstin;
   const address = fullAddress(location, business);
+  const bizTitle = businessName(business);
+  const locTitle = location?.name || '';
   return (
     <>
-      <div className="font-bold">{businessName(business)}</div>
-      {location?.name && <div>{location.name}</div>}
+      {locationOnly ? (
+        <div className="font-bold">{locTitle || bizTitle}</div>
+      ) : (
+        <>
+          <div className="font-bold">{bizTitle}</div>
+          {locTitle && <div>{locTitle}</div>}
+        </>
+      )}
       {address && <div>{address}</div>}
       {pin && <div>PIN {pin}</div>}
       {telephone && <div>Telephone {telephone}</div>}
@@ -75,6 +81,8 @@ export default function StoreSalesReturnSheet({
 
   const items = Array.isArray(doc.items) ? doc.items : [];
   const qrCode = acknowledgement?.qrCode || '';
+  const irn = acknowledgement?.irn || '';
+  const showEinvoiceCorner = Boolean(qrCode || irn);
   const isSandbox = Boolean(acknowledgement?.sandbox || einvoiceEnvironment === 'sandbox');
 
   const netDisplay = finalPayableRounding(num(doc.netValue)).payableAmount;
@@ -90,29 +98,40 @@ export default function StoreSalesReturnSheet({
 
   return (
     <article className={`${styles.sheet}${isLandscape ? ' ' + styles.landscape : ''}`}>
-      <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
+      <header className={`border border-line p-3 text-center ${showEinvoiceCorner ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
         <div>
           <h2 className="text-base font-bold uppercase">
             Sales Return{doc.status === 'cancelled' ? ' (CANCELLED)' : ''}
           </h2>
-          {isSandbox && acknowledgement?.irn ? <p className="text-xs font-bold uppercase">SANDBOX TEST DOCUMENT</p> : null}
-          <div className="mt-1">
+          {isSandbox && irn ? <p className="text-xs font-bold uppercase">SANDBOX TEST DOCUMENT</p> : null}
+          <div className="mt-0.5">
             <Party
               business={parties?.warehouseBusiness}
               location={parties?.warehouseLocation}
               gstin={parties?.warehouseGstin}
+              locationOnly
             />
           </div>
         </div>
-        {qrCode && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={qrCode}
-            width="148"
-            height="148"
-            alt="Signed e-invoice QR code"
-            className="size-[148px] [image-rendering:pixelated]"
-          />
+        {showEinvoiceCorner && (
+          <div className="flex w-[148px] flex-col items-center gap-1">
+            {qrCode && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={qrCode}
+                width="148"
+                height="148"
+                alt="Signed e-invoice QR code"
+                className="size-[148px] [image-rendering:pixelated]"
+              />
+            )}
+            {irn && (
+              <div className="w-full text-center text-[8px] leading-tight text-ink">
+                <div className="font-semibold uppercase">IRN:</div>
+                <div className="break-all font-mono">{irn}</div>
+              </div>
+            )}
+          </div>
         )}
       </header>
 
@@ -134,7 +153,6 @@ export default function StoreSalesReturnSheet({
           <Detail label="Reason for Return">{doc.reason}</Detail>
           {acknowledgement?.ackNo && <Detail label="Acknowledgement No">{acknowledgement.ackNo}</Detail>}
           {acknowledgement?.ackDate && <Detail label="Acknowledgement Date">{ackDateStr(acknowledgement.ackDate)}</Detail>}
-          {acknowledgement?.irn && <Detail label="IRN" mono>{acknowledgement.irn}</Detail>}
         </dl>
       </div>
 
