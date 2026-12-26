@@ -46,15 +46,15 @@ export async function GET(req, { params }) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const [whBiz, whLoc, retLoc] = await Promise.all([
-    doc.businessId ? Business.findById(doc.businessId).select('name businessPrintName gstin addressLine1 addressLine2 city state zipCode mobile').lean() : null,
-    doc.locationId ? CompanyLocation.findById(doc.locationId).select('name gstin addressLine1 addressLine2 city state zipCode mobile').lean() : null,
+    doc.businessId ? Business.findById(doc.businessId).select('name businessPrintName gstin addressLine1 addressLine2 city state zipCode mobile alternateContactNumber').lean() : null,
+    doc.locationId ? CompanyLocation.findById(doc.locationId).select('name gstin addressLine1 addressLine2 city state zipCode mobile alternateContactNumber').lean() : null,
     (doc.returningLocationId || doc.fromLocationId)
-      ? CompanyLocation.findById(doc.returningLocationId || doc.fromLocationId).select('name businessId gstin addressLine1 addressLine2 city state zipCode mobile').lean()
+      ? CompanyLocation.findById(doc.returningLocationId || doc.fromLocationId).select('name businessId gstin addressLine1 addressLine2 city state zipCode mobile alternateContactNumber').lean()
       : null,
   ]);
   const retBizId = doc.returningBusinessId || retLoc?.businessId;
   const retBiz = retBizId
-    ? await Business.findById(retBizId).select('name businessPrintName gstin addressLine1 addressLine2 city state zipCode mobile').lean()
+    ? await Business.findById(retBizId).select('name businessPrintName gstin addressLine1 addressLine2 city state zipCode mobile alternateContactNumber').lean()
     : null;
 
   const acknowledgement = await storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment);

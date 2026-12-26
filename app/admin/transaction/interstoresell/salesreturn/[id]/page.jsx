@@ -22,6 +22,7 @@ export default function StoreSalesReturnDetailPage({ params }) {
   const [cancelling, setCancelling] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [orientation, setOrientation] = usePrintOrientation();
+  const [viewMode, setViewMode] = useState('summary');
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -90,6 +91,14 @@ export default function StoreSalesReturnDetailPage({ params }) {
         <span className="flex-1" />
         {data && (
           <>
+            <button
+              type="button"
+              className="btn btn-outline"
+              aria-pressed={viewMode === 'barcodes'}
+              onClick={() => setViewMode((cur) => (cur === 'summary' ? 'barcodes' : 'summary'))}
+            >
+              {viewMode === 'summary' ? 'View Barcode Details' : 'View Item Summary'}
+            </button>
             <PrintOrientationControl value={orientation} onChange={setOrientation} />
             <button type="button" className="btn btn-primary" onClick={() => window.print()}>
               <Icon name="file" size={14} /> Print / Download PDF
@@ -138,6 +147,7 @@ export default function StoreSalesReturnDetailPage({ params }) {
             acknowledgement={data.acknowledgement}
             einvoiceEnvironment={data.einvoiceEnvironment}
             orientation={orientation}
+            viewMode={viewMode}
           />
         ) : <p>{error || 'Loading Sales Return…'}</p>}
       </div>
@@ -149,6 +159,7 @@ export default function StoreSalesReturnDetailPage({ params }) {
             acknowledgement={data.acknowledgement}
             einvoiceEnvironment={data.einvoiceEnvironment}
             orientation={orientation}
+            viewMode={viewMode}
           />
         </div>,
         document.body

@@ -13,6 +13,7 @@ export default function StoreSalesReturnPrintPage({ params }) {
   const [error, setError] = useState('');
   const [mounted, setMounted] = useState(false);
   const [orientation, setOrientation] = usePrintOrientation();
+  const [viewMode, setViewMode] = useState('summary');
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -40,6 +41,14 @@ export default function StoreSalesReturnPrintPage({ params }) {
       <div className="card-head flex-wrap gap-2 print:hidden">
         <span className="card-title">Print Sales Return</span>
         <span className="flex-1" />
+        <button
+          type="button"
+          className="btn btn-outline"
+          aria-pressed={viewMode === 'barcodes'}
+          onClick={() => setViewMode((cur) => (cur === 'summary' ? 'barcodes' : 'summary'))}
+        >
+          {viewMode === 'summary' ? 'View Barcode Details' : 'View Item Summary'}
+        </button>
         <PrintOrientationControl value={orientation} onChange={setOrientation} />
         <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print / Download PDF</button>
         <Link className="btn btn-ghost" href="/admin/transaction/interstoresell/salesreturn">Back</Link>
@@ -52,6 +61,7 @@ export default function StoreSalesReturnPrintPage({ params }) {
             acknowledgement={data.acknowledgement}
             einvoiceEnvironment={data.einvoiceEnvironment}
             orientation={orientation}
+            viewMode={viewMode}
           />
         ) : <p>{error || 'Loading…'}</p>}
       </div>
@@ -63,6 +73,7 @@ export default function StoreSalesReturnPrintPage({ params }) {
             acknowledgement={data.acknowledgement}
             einvoiceEnvironment={data.einvoiceEnvironment}
             orientation={orientation}
+            viewMode={viewMode}
           />
         </div>,
         document.body

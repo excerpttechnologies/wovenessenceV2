@@ -16,7 +16,8 @@
 .landscape .table td {
   padding: 5px 6px;
 }
-.landscape .nowrapCol {
+.landscape .nowrapCol,
+.srNowrap {
   white-space: nowrap;
   overflow-wrap: normal;
 }
@@ -87,6 +88,7 @@
   }
   .printCopy .landscape .table td.number,
   .printCopy .landscape .nowrapCol,
+  .printCopy .srNowrap,
   :global(body[data-print-orientation='landscape']) .printCopy .table td.number,
   :global(body[data-print-orientation='landscape']) .printCopy .nowrapCol {
     white-space: nowrap !important;
