@@ -158,11 +158,13 @@ export default function StoreSalesReturnSheet({
 
       <div className={styles.scrollTable}>
         {showBarcodes ? (
-          <table className={styles.table} aria-label="Sales Return barcode details">
+          <table className={`${styles.table} ${styles.srBarcodeTable}`} aria-label="Sales Return barcode details">
             <thead>
               <tr>
                 <th scope="col" className={styles.srNowrap}>Sl No</th>
                 <th scope="col" className={styles.srNowrap}>Barcode</th>
+                <th scope="col" className={styles.srNowrap}>Original Invoice No.</th>
+                <th scope="col" className={styles.srNowrap}>Invoice Date</th>
                 <th scope="col" className={styles.srNowrap}>HSN</th>
                 <th scope="col">Item Name / Description</th>
                 <th scope="col">Reason for Return</th>
@@ -179,25 +181,31 @@ export default function StoreSalesReturnSheet({
               </tr>
             </thead>
             <tbody>
-              {items.map((l, idx) => (
-                <tr key={l.lineId || idx}>
-                  <td className={styles.srNowrap}>{idx + 1}</td>
-                  <td className={`font-semibold ${styles.srNowrap}`}>{l.barcodeNo || '—'}</td>
-                  <td className={styles.srNowrap}>{l.hsn || l.hsnCode || '—'}</td>
-                  <td>{l.printDescription || l.itemName || l.itemCode || '—'}</td>
-                  <td>{returnReasonLabel(savedReturnReason(l, doc.reason)) || '—'}</td>
-                  <td className="whitespace-normal">{l.remarks || '—'}</td>
-                  <td className={`${styles.number} ${styles.srNowrap}`}>{qtyFmt.format(num(l.qty))}</td>
-                  <td className={styles.srNowrap}>{l.uom || '—'}</td>
-                  <td className={`${styles.number} ${styles.srNowrap}`}>{inr(num(l.unitRate))}</td>
-                  <td className={`${styles.number} ${styles.srNowrap}`}>{inr(num(l.beforeTax))}</td>
-                  <td className={`${styles.number} ${styles.srNowrap}`}>{num(l.gstPct)}%</td>
-                  {amountColumns.map((col) => (
-                    <td key={col} className={`${styles.number} ${styles.srNowrap}`}>{inr(num(l[col.toLowerCase()]))}</td>
-                  ))}
-                  <td className={`${styles.number} ${styles.srNowrap}`}>{inr(num(l.netAmount))}</td>
-                </tr>
-              ))}
+              {items.map((l, idx) => {
+                const origInvNo = String(l.originalInvoiceNo || l.salesInvoiceNo || '').trim();
+                const origInvDt = l.originalInvoiceDate || l.salesInvoiceDate || null;
+                return (
+                  <tr key={l.lineId || idx}>
+                    <td className={styles.srNowrap}>{idx + 1}</td>
+                    <td className={`font-semibold ${styles.srNowrap}`}>{l.barcodeNo || '—'}</td>
+                    <td className={styles.srNowrap}>{origInvNo || 'Not Available'}</td>
+                    <td className={styles.srNowrap}>{origInvDt ? dateStr(origInvDt) : 'Not Available'}</td>
+                    <td className={styles.srNowrap}>{l.hsn || l.hsnCode || '—'}</td>
+                    <td>{l.printDescription || l.itemName || l.itemCode || '—'}</td>
+                    <td>{returnReasonLabel(savedReturnReason(l, doc.reason)) || '—'}</td>
+                    <td className="whitespace-normal">{l.remarks || '—'}</td>
+                    <td className={`${styles.number} ${styles.srNowrap}`}>{qtyFmt.format(num(l.qty))}</td>
+                    <td className={styles.srNowrap}>{l.uom || '—'}</td>
+                    <td className={`${styles.number} ${styles.srNowrap}`}>{inr(num(l.unitRate))}</td>
+                    <td className={`${styles.number} ${styles.srNowrap}`}>{inr(num(l.beforeTax))}</td>
+                    <td className={`${styles.number} ${styles.srNowrap}`}>{num(l.gstPct)}%</td>
+                    {amountColumns.map((col) => (
+                      <td key={col} className={`${styles.number} ${styles.srNowrap}`}>{inr(num(l[col.toLowerCase()]))}</td>
+                    ))}
+                    <td className={`${styles.number} ${styles.srNowrap}`}>{inr(num(l.netAmount))}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         ) : (

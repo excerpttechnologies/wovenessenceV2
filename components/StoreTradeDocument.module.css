@@ -86,6 +86,23 @@
   :global(body[data-print-orientation='landscape']) .printCopy .table td {
     padding: 3px 5px;
   }
+  .printCopy .srBarcodeTable {
+    font-size: 7.75px;
+  }
+  .printCopy .srBarcodeTable th,
+  .printCopy .srBarcodeTable td {
+    padding: 2px 3px;
+  }
+  :global(body[data-print-orientation='landscape']) .printCopy .srBarcodeTable,
+  .printCopy .landscape .srBarcodeTable {
+    font-size: 8.5px;
+  }
+  :global(body[data-print-orientation='landscape']) .printCopy .srBarcodeTable th,
+  :global(body[data-print-orientation='landscape']) .printCopy .srBarcodeTable td,
+  .printCopy .landscape .srBarcodeTable th,
+  .printCopy .landscape .srBarcodeTable td {
+    padding: 2.5px 4px;
+  }
   .printCopy .landscape .table td.number,
   .printCopy .landscape .nowrapCol,
   .printCopy .srNowrap,

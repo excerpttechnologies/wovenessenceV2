@@ -3,11 +3,14 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
+import StoreDeliveryChallan from '@/models/StoreDeliveryChallan';
+import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
 import { effectiveGstinOf } from '@/lib/storeLocations';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { storeInvoiceAcknowledgement } from '@/lib/storeDocumentView';
+import { enrichSalesReturnItemsWithInvoices } from '@/lib/salesReturnInvoiceLookup';
 import { withTransaction } from '@/lib/inventory';
 import { cancelSalesReturnById } from '@/lib/interStoreRdc';
 import { InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
@@ -57,11 +60,19 @@ export async function GET(req, { params }) {
     ? await Business.findById(retBizId).select('name businessPrintName gstin addressLine1 addressLine2 city state zipCode mobile alternateContactNumber').lean()
     : null;
 
-  const acknowledgement = await storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment);
+  const [acknowledgement, enrichedItems] = await Promise.all([
+    storeInvoiceAcknowledgement(doc.einvoice, doc.gstzen?.environment),
+    enrichSalesReturnItemsWithInvoices({
+      doc,
+      StoreDeliveryChallan,
+      StoreSalesInvoice,
+    }),
+  ]);
 
   return json({
     doc: {
       ...doc,
+      items: enrichedItems,
       _id: String(doc._id),
       gstAmount: Number(((doc.igstTotal || 0) + (doc.cgstTotal || 0) + (doc.sgstTotal || 0)).toFixed(2)),
     },
