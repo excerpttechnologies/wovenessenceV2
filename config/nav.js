@@ -629,6 +629,7 @@ export const NAV = [
         icon: LuUndo2,
         href: '/admin/transaction/interstoresell/salesreturn',
         interStoreModes: ['warehouse_group'],
+        tone: 'red',
       },
       {
         label: 'DC Return (RDC)',

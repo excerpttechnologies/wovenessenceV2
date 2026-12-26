@@ -71,6 +71,7 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
   const [printing, setPrinting] = useState(false);
   const [printingBoth, setPrintingBoth] = useState(false);
   const [printBothData, setPrintBothData] = useState(null);
+  const [viewMode, setViewMode] = useState('summary');
   const [orientation, setOrientation] = usePrintOrientation();
   const printRef = useRef(null);
   const bothPrintRef = useRef(null);
@@ -101,12 +102,19 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
       setDispatchFrom(t.dispatchFrom || json.dispatchFromDefault || {});
       setShipTo(t.shipTo || json.shipToDefault || {});
       if (json.ewayBill?.ewbNo) setReconcileNo(String(json.ewayBill.ewbNo));
+      // Fetch full Sales Return doc read-only for Item Summary / Detailed View & Totals
+      if (json.ewayBill?.status === 'GENERATED' && json.ewayBill?.ewbNo) {
+        fetch(`/api/is-sales-return/${id}`, { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((full) => { if (full?.doc) setPrintBothData(full); })
+          .catch(() => {});
+      }
     } catch (err) {
       setError(err?.message || 'Unable to load E-Way Bill details.');
     } finally {
       setLoading(false);
     }
-  }, [url]);
+  }, [url, id]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -226,6 +234,8 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
     itemColumnLabel: 'Barcode',
     showBarcode: true,
     orientation,
+    salesReturnDoc: printBothData?.doc || null,
+    viewMode,
   };
 
   const modal = mounted ? createPortal(
@@ -251,6 +261,24 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
           <span className="flex-1" />
           {generated && (
             <>
+              <div className="inline-flex overflow-hidden rounded border border-line" role="group" aria-label="View Mode">
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'summary'}
+                  className={`px-2.5 py-1 text-[12px] font-semibold ${viewMode === 'summary' ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-slate-50'}`}
+                  onClick={() => setViewMode('summary')}
+                >
+                  Item Summary
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === 'barcodes'}
+                  className={`border-l border-line px-2.5 py-1 text-[12px] font-semibold ${viewMode === 'barcodes' ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-slate-50'}`}
+                  onClick={() => setViewMode('barcodes')}
+                >
+                  Detailed View
+                </button>
+              </div>
               <div className="inline-flex overflow-hidden rounded border border-line" role="group" aria-label="Print Orientation">
                 <button
                   type="button"
@@ -598,7 +626,7 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
             ewayBill={ewb}
             transport={data?.transport || printBothData.transport}
             orientation={orientation}
-            viewMode="summary"
+            viewMode={viewMode}
           />
           <div style={{ breakBefore: 'page', pageBreakBefore: 'always' }}>
             <EWayBillSheet {...sheetProps} />

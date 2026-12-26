@@ -91,6 +91,8 @@ export default function StoreSalesReturnPrintPage({ params }) {
     itemColumnLabel: 'Barcode',
     showBarcode: true,
     orientation,
+    salesReturnDoc: data?.doc || null,
+    viewMode,
   } : null;
 
   return (

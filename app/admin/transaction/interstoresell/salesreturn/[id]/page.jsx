@@ -137,6 +137,8 @@ export default function StoreSalesReturnDetailPage({ params }) {
     itemColumnLabel: 'Barcode',
     showBarcode: true,
     orientation,
+    salesReturnDoc: doc,
+    viewMode,
   } : null;
   const canCancel = Boolean(
     mayDelete && doc && doc.status !== 'cancelled' && doc.sourceType !== 'purchaseReturn' && doc.physicalStockViaRdc

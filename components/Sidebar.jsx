@@ -1614,6 +1614,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                             onClick={(event) => guardPurchaseClick(event, c.href)}
                             className={
                               'sb-sub-link ' +
+                              (c.tone === 'red' ? 'sb-sub-link-red ' : '') +
                               (childActive ? 'sb-sub-link-active' : '')
                             }
                           >
@@ -1685,6 +1686,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile
                           onClick={(event) => guardPurchaseClick(event, c.href, hideFlyout)}
                           className={
                             'sb-fly-link ' +
+                            (c.tone === 'red' ? 'sb-fly-link-red ' : '') +
                             (childActive ? 'sb-fly-link-active' : '')
                           }
                         >

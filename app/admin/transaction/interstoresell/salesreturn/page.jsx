@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import Icon from '@/components/Icon';
 import NumberedPager from '@/components/NumberedPager';
-import SalesReturnEwayBillDialog from '@/components/SalesReturnEwayBillDialog';
+import SalesReturnStatutoryActions from '@/components/SalesReturnStatutoryActions';
 import { useScope } from '@/components/ScopeContext';
 import { fmt } from '@/lib/format';
 
@@ -25,8 +25,6 @@ export default function StoreSalesReturnListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [einvoiceBusyId, setEinvoiceBusyId] = useState('');
-  const [ewbDialogRow, setEwbDialogRow] = useState(null);
   const [cancelBusyId, setCancelBusyId] = useState('');
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -71,29 +69,6 @@ export default function StoreSalesReturnListPage() {
   }, [scopePending, business, location, finYear, page, perPage, search, startDate, endDate]);
 
   useEffect(() => { load(); }, [load]);
-
-  async function generateEinvoice(row) {
-    if (einvoiceBusyId) return;
-    setEinvoiceBusyId(row._id);
-    setError('');
-    setNotice('');
-    try {
-      const res = await fetch(`/api/is-sales-return/${row._id}/einvoice`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'invoice' }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Could not generate Credit Note E-Invoice.');
-      setNotice(`E-Invoice IRN generated for ${row.returnNo}.`);
-      await load();
-    } catch (err) {
-      setError(err.message || 'Could not generate Credit Note E-Invoice.');
-      await load();
-    } finally {
-      setEinvoiceBusyId('');
-    }
-  }
 
   async function cancelReturn(row) {
     if (cancelBusyId) return;
@@ -186,6 +161,7 @@ export default function StoreSalesReturnListPage() {
               <thead>
                 <tr>
                   <th>Action</th>
+                  <th>Statutory Docs</th>
                   <th>Sales Return No.</th>
                   <th>Return Date</th>
                   <th>RDC No.</th>
@@ -202,10 +178,10 @@ export default function StoreSalesReturnListPage() {
               </thead>
               <tbody>
                 {loading && (
-                  <tr><td colSpan={13} className="dt-empty"><span className="spin" /></td></tr>
+                  <tr><td colSpan={14} className="dt-empty"><span className="spin" /></td></tr>
                 )}
                 {!loading && rows.length === 0 && (
-                  <tr><td colSpan={13} className="dt-empty">NO INTER STORE SALES RETURNS FOUND.</td></tr>
+                  <tr><td colSpan={14} className="dt-empty">NO INTER STORE SALES RETURNS FOUND.</td></tr>
                 )}
                 {!loading && rows.map((row) => {
                   const gstAmt = Number(((row.igstTotal || 0) + (row.cgstTotal || 0) + (row.sgstTotal || 0)).toFixed(2));
@@ -219,21 +195,10 @@ export default function StoreSalesReturnListPage() {
                   const irnBlocksDelete = hasIrn || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(eiStatus);
                   const ewbBlocksDelete = Boolean(ewb.ewbNo) || ['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(ewbStatus);
                   const statutoryBlocksDelete = irnBlocksDelete || ewbBlocksDelete;
-                  const canGenRow = mayGenerateEinvoice
-                    && !isCancelled
-                    && row.status === 'confirmed'
-                    && row.sourceType !== 'purchaseReturn'
-                    && !hasIrn
-                    && (!eiStatus || ['PENDING', 'FAILED'].includes(eiStatus));
-                  const canGenEwbRow = mayGenerateEwayBill
-                    && !isCancelled
-                    && row.status === 'confirmed'
-                    && row.sourceType !== 'purchaseReturn';
                   const canCancelRow = mayDelete
                     && !isCancelled
                     && row.sourceType !== 'purchaseReturn'
                     && Boolean(row.physicalStockViaRdc);
-                  const busyThis = einvoiceBusyId === row._id;
                   const cancelBusyThis = cancelBusyId === row._id;
                   const invNosText = Array.isArray(row.salesInvoiceNos) && row.salesInvoiceNos.length
                     ? row.salesInvoiceNos.join(', ')
@@ -241,7 +206,7 @@ export default function StoreSalesReturnListPage() {
                   return (
                     <tr key={row._id} className={isCancelled ? 'opacity-65' : undefined}>
                       <td>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="inline-flex flex-nowrap items-center gap-1.5">
                           <button
                             type="button"
                             className="act-btn act-blue"
@@ -252,52 +217,12 @@ export default function StoreSalesReturnListPage() {
                           </button>
                           <button
                             type="button"
-                            className="btn btn-sm"
+                            className="act-btn act-green"
                             title="Print Sales Return"
                             onClick={() => router.push(`${SCREEN}/print/${row._id}`)}
                           >
-                            <Icon name="file" size={13} /> Print
+                            <Icon name="file" size={12} />
                           </button>
-                          {hasIrn ? (
-                            <button
-                              type="button"
-                              className="btn btn-outline btn-sm border-emerald-300 bg-emerald-50 text-emerald-800"
-                              title="View E-Invoice IRN and QR Code"
-                              onClick={() => router.push(`${SCREEN}/${row._id}#einvoice`)}
-                            >
-                              E-Invoice Generated
-                            </button>
-                          ) : canGenRow ? (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={Boolean(einvoiceBusyId)}
-                              title={eiStatus === 'FAILED' ? (ei.errorMessage || 'Retry E-Invoice') : 'Generate Credit Note E-Invoice'}
-                              onClick={() => generateEinvoice(row)}
-                            >
-                              {busyThis ? <span className="spin" /> : null}
-                              {eiStatus === 'FAILED' ? 'Retry E-Invoice' : 'Generate E-Invoice'}
-                            </button>
-                          ) : null}
-                          {hasEwb ? (
-                            <button
-                              type="button"
-                              className="btn btn-outline btn-sm border-emerald-300 bg-emerald-50 text-emerald-800"
-                              title={`View / Print E-Way Bill ${ewb.ewbNo}`}
-                              onClick={() => setEwbDialogRow(row)}
-                            >
-                              E-Way Bill Generated
-                            </button>
-                          ) : canGenEwbRow ? (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              title={ewbStatus === 'FAILED' ? (ewb.errorMessage || 'Retry E-Way Bill') : 'Generate Sales Return E-Way Bill'}
-                              onClick={() => setEwbDialogRow(row)}
-                            >
-                              {ewbStatus === 'FAILED' ? 'Retry E-Way Bill' : 'Generate E-Way Bill'}
-                            </button>
-                          ) : null}
                           {canCancelRow && (
                             <button
                               type="button"
@@ -314,6 +239,17 @@ export default function StoreSalesReturnListPage() {
                             </button>
                           )}
                         </div>
+                      </td>
+                      <td>
+                        <SalesReturnStatutoryActions
+                          row={row}
+                          mayGenerateEinvoice={mayGenerateEinvoice}
+                          mayGenerateEwayBill={mayGenerateEwayBill}
+                          onChange={load}
+                          onError={setError}
+                          onNotice={setNotice}
+                          compact
+                        />
                       </td>
                       <td className="font-semibold">{row.returnNo}</td>
                       <td>{fmt('date', row.returnDate)}</td>
@@ -409,15 +345,6 @@ export default function StoreSalesReturnListPage() {
           />
         </div>
       </div>
-
-      {ewbDialogRow && (
-        <SalesReturnEwayBillDialog
-          id={ewbDialogRow._id}
-          returnNo={ewbDialogRow.returnNo || ''}
-          onClose={() => setEwbDialogRow(null)}
-          onChange={load}
-        />
-      )}
     </div>
   );
 }

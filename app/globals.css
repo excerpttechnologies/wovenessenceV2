@@ -205,6 +205,14 @@ select {
     background: rgba(18, 197, 107, 0.14);
     box-shadow: inset 2px 0 0 #12c56b;
   }
+  .sb-sub-link-red {
+    @apply font-semibold text-red-400 hover:bg-red-500/15 hover:text-red-300;
+  }
+  .sb-sub-link-red.sb-sub-link-active {
+    @apply font-bold text-white;
+    background: rgba(239, 68, 68, 0.2);
+    box-shadow: inset 2px 0 0 #ef4444;
+  }
 
   /* ---------------------------------------------------- mini rail --- */
   /* Desktop only. Below lg the panel is a full width drawer that slides in
@@ -262,6 +270,13 @@ select {
   .sb-fly-link-active {
     @apply font-bold text-white;
     background: rgba(18, 197, 107, 0.16);
+  }
+  .sb-fly-link-red {
+    @apply text-red-400 hover:bg-red-500/15 hover:text-red-300;
+  }
+  .sb-fly-link-red.sb-fly-link-active {
+    @apply font-bold text-white;
+    background: rgba(239, 68, 68, 0.2);
   }
 
   /* --------------------------------------------------------- topbar --- */
