@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import PrintOrientationControl, { usePrintOrientation } from './PrintOrientationControl';
 
 /* ==========================================================================
    Print view for the four Inter Store Sell documents.
@@ -34,6 +35,7 @@ export default function StoreDocPrintView({ kind, id }) {
   const [toStore, setToStore] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => {
     let off = false;
@@ -89,11 +91,12 @@ export default function StoreDocPrintView({ kind, id }) {
 
   return (
     <div className="card">
-      <div className="card-head print:hidden">
+      <div className="card-head flex-wrap gap-2 print:hidden">
         <span className="card-title">{meta.title}</span>
         <span className="flex-1" />
+        <PrintOrientationControl value={orientation} onChange={setOrientation} />
+        <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print / Download PDF</button>
         <button type="button" className="btn btn-ghost" onClick={() => router.back()}>Back</button>
-        <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print</button>
       </div>
 
       <div className="p-6 text-[13px] text-ink">

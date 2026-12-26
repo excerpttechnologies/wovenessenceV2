@@ -4,6 +4,7 @@ import { use, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import StoreSalesReturnSheet from '@/components/StoreSalesReturnSheet';
+import PrintOrientationControl, { usePrintOrientation } from '@/components/PrintOrientationControl';
 import styles from '@/components/StoreTradeDocument.module.css';
 
 export default function StoreSalesReturnPrintPage({ params }) {
@@ -11,6 +12,7 @@ export default function StoreSalesReturnPrintPage({ params }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [mounted, setMounted] = useState(false);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -35,10 +37,11 @@ export default function StoreSalesReturnPrintPage({ params }) {
 
   return (
     <section className="card">
-      <div className="card-head print:hidden">
+      <div className="card-head flex-wrap gap-2 print:hidden">
         <span className="card-title">Print Sales Return</span>
         <span className="flex-1" />
-        <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print</button>
+        <PrintOrientationControl value={orientation} onChange={setOrientation} />
+        <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print / Download PDF</button>
         <Link className="btn btn-ghost" href="/admin/transaction/interstoresell/salesreturn">Back</Link>
       </div>
       <div className="card-body">
@@ -48,6 +51,7 @@ export default function StoreSalesReturnPrintPage({ params }) {
             parties={data.parties}
             acknowledgement={data.acknowledgement}
             einvoiceEnvironment={data.einvoiceEnvironment}
+            orientation={orientation}
           />
         ) : <p>{error || 'Loading…'}</p>}
       </div>
@@ -58,6 +62,7 @@ export default function StoreSalesReturnPrintPage({ params }) {
             parties={data.parties}
             acknowledgement={data.acknowledgement}
             einvoiceEnvironment={data.einvoiceEnvironment}
+            orientation={orientation}
           />
         </div>,
         document.body

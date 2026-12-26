@@ -6,12 +6,14 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { amountInWords } from '@/lib/amountWords';
 import { returnReasonLabel, savedReturnReason } from '@/lib/purchaseReturnReasons';
+import PrintOrientationControl, { usePrintOrientation } from '@/components/PrintOrientationControl';
 import styles from '@/components/StoreTradeDocument.module.css';
 
 const inr = (v) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(v || 0));
 const dateStr = (v) => (v ? new Date(v).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—');
 
-function PurchaseReturnSheet({ doc, parties }) {
+function PurchaseReturnSheet({ doc, parties, orientation = 'portrait' }) {
+  const isLandscape = orientation === 'landscape';
   const items = doc.items || [];
   const showIgst = Number(doc.igstTotal || 0) > 0 || doc.gstMode === 'igst';
   const showLocal = !showIgst;
@@ -19,7 +21,7 @@ function PurchaseReturnSheet({ doc, parties }) {
   const whBiz = parties?.warehouseBusiness?.businessPrintName || parties?.warehouseBusiness?.name || '';
 
   return (
-    <article className={styles.sheet}>
+    <article className={`${styles.sheet}${isLandscape ? ' ' + styles.landscape : ''}`}>
       <header className="border border-line p-3 text-center">
         <h2 className="text-base font-bold uppercase">Purchase Return / Debit Note</h2>
         <div className="mt-1 font-bold">{retBiz}</div>
@@ -75,14 +77,14 @@ function PurchaseReturnSheet({ doc, parties }) {
           <tbody>
             {items.map((l, idx) => (
               <tr key={l.lineId || idx}>
-                <td>{idx + 1}</td>
-                <td className="font-semibold">{l.barcodeNo || '—'}</td>
+                <td className={styles.nowrapCol}>{idx + 1}</td>
+                <td className={`font-semibold ${styles.nowrapCol}`}>{l.barcodeNo || '—'}</td>
                 <td>{l.printDescription || l.itemName || l.itemCode || '—'}</td>
                 <td>{returnReasonLabel(savedReturnReason(l, doc.reason)) || '—'}</td>
                 <td className="whitespace-normal">{l.remarks || '—'}</td>
-                <td>{l.hsn || '—'}</td>
+                <td className={styles.nowrapCol}>{l.hsn || '—'}</td>
                 <td className={styles.number}>{l.qty}</td>
-                <td>{l.uom || '—'}</td>
+                <td className={styles.nowrapCol}>{l.uom || '—'}</td>
                 <td className={styles.number}>{inr(l.unitRate)}</td>
                 <td className={styles.number}>{inr(l.beforeTax)}</td>
                 <td className={styles.number}>{l.gstPct}%</td>
@@ -129,6 +131,7 @@ function InterStorePurchaseReturnDetailInner({ id }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [mounted, setMounted] = useState(false);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -157,18 +160,21 @@ function InterStorePurchaseReturnDetailInner({ id }) {
         <span className="card-title">Interstore Purchase Return</span>
         <span className="flex-1" />
         {data && (
-          <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print</button>
+          <>
+            <PrintOrientationControl value={orientation} onChange={setOrientation} />
+            <button type="button" className="btn btn-primary" onClick={() => window.print()}>Print / Download PDF</button>
+          </>
         )}
         {data?.doc.returnDeliveryChallanId && <Link className="btn btn-ghost" href={'/admin/transaction/interstoresell/dcreturn/' + data.doc.returnDeliveryChallanId}>View RDC / Return DC</Link>}
         {data?.doc.linkedSalesReturnId && <Link className="btn btn-ghost" href={'/admin/transaction/interstoresell/salesreturn/' + data.doc.linkedSalesReturnId}>View Sales Return</Link>}
         <Link className="btn btn-ghost" href="/admin/transaction/interstoresell/purchasereturn">Back</Link>
       </div>
       <div className="card-body">
-        {data ? <PurchaseReturnSheet doc={data.doc} parties={data.parties} /> : <p>{error || 'Loading Purchase Return…'}</p>}
+        {data ? <PurchaseReturnSheet doc={data.doc} parties={data.parties} orientation={orientation} /> : <p>{error || 'Loading Purchase Return…'}</p>}
       </div>
       {mounted && data && createPortal(
         <div className={'print-doc ' + styles.printCopy}>
-          <PurchaseReturnSheet doc={data.doc} parties={data.parties} />
+          <PurchaseReturnSheet doc={data.doc} parties={data.parties} orientation={orientation} />
         </div>,
         document.body
       )}

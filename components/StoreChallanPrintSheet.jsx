@@ -7,7 +7,9 @@ const formatQty = new Intl.NumberFormat('en-IN', { useGrouping: false, maximumFr
 const displayUom = (uom) => /^pc(?:s|\(s\))?$/i.test(uom || '') ? 'Pc(s)' : uom;
 const docDate = (date) => date ? new Date(date).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '';
 const widths = [5.5, 13.5, 8, 8, 13, 34, 18];
+const landscapeWidths = [4, 12, 6, 6, 9, 39, 24];
 const returnWidths = [5.5, 13.5, 8, 8, 11, 23, 15, 15.5];
+const landscapeReturnWidths = [4, 11, 5.5, 5.5, 8, 28, 18, 20];
 
 function addressParts(location, business) {
   const place = location || business;
@@ -22,7 +24,8 @@ function addressParts(location, business) {
   };
 }
 
-export default function StoreChallanPrintSheet({ doc, parties, preview = false }) {
+export default function StoreChallanPrintSheet({ doc, parties, preview = false, orientation = 'portrait' }) {
+  const isLandscape = orientation === 'landscape';
   const items = doc.items || [];
   const isReturn = doc.dcType === 'return';
   const seller = companyName(parties.seller) || parties.source?.name || '';
@@ -35,8 +38,11 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
   const destination = addressParts(parties.destination, parties.buyer);
   const destinationName = parties.destination?.name || doc.toLocationName || companyName(parties.buyer);
   const quantities = quantityByUom(items.map(line => ({ ...line, uom: displayUom(line.uom) })));
+  const colWidths = isReturn
+    ? (isLandscape ? landscapeReturnWidths : returnWidths)
+    : (isLandscape ? landscapeWidths : widths);
 
-  return <article className={styles.document + (preview ? ' ' + styles.preview : '')}>
+  return <article className={styles.document + (preview ? ' ' + styles.preview : '') + (isLandscape ? ' ' + styles.landscape : '')}>
     <h1 className={styles.title}>{isReturn ? 'Return Delivery Challan' : 'Delivery Challan'}</h1>
     <div className={styles.frame}>
       <div className={styles.letterhead}>
@@ -76,7 +82,7 @@ export default function StoreChallanPrintSheet({ doc, parties, preview = false }
       </div>
       <div className={styles.tableInset}>
         <table className={styles.items} aria-label="Printable Delivery Challan items">
-          <colgroup>{(isReturn ? returnWidths : widths).map((width, index) => <col key={index} style={{ width: width + '%' }} />)}</colgroup>
+          <colgroup>{colWidths.map((width, index) => <col key={index} style={{ width: width + '%' }} />)}</colgroup>
           <thead><tr>
             <th scope="col">Sl<br />No.</th>
             <th scope="col">Barcode</th><th scope="col">Qty</th><th scope="col">UOM</th>

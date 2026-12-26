@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from './Icon';
+import PrintOrientationControl, { usePrintOrientation } from './PrintOrientationControl';
 import { amountInWords } from '@/lib/amountWords';
 import { downloadPurchaseInvoicePdf, printPurchaseInvoice } from '@/lib/purchaseInvoicePdf';
 import './purchaseInvoicePrint.css';
@@ -48,13 +49,13 @@ function Money({ label, value, strong = false }) {
   );
 }
 
-function InvoiceDocument({ data, paperRef }) {
+function InvoiceDocument({ data, paperRef, orientation = 'portrait' }) {
   const { business: b, supplier: s, invoice, totals, items } = data;
   const hsn = hsnSummary(items);
   const headDiscount = totals.taxableValue * (totals.discountPercent / 100);
   const subtotal = totals.taxableValue - headDiscount - totals.roundOffDiscount;
   return (
-    <article className="pi-paper" ref={paperRef}>
+    <article className={'pi-paper' + (orientation === 'landscape' ? ' pi-landscape' : '')} ref={paperRef}>
       <h2 className="pi-title">PURCHASE INVOICE</h2>
       <header className="pi-letterhead">
         <div className="pi-company">{b?.locationName || b?.printName || b?.name}</div>
@@ -175,6 +176,7 @@ export default function PurchaseInvoicePrintView({ id, onClose }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [downloading, setDownloading] = useState(false);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => {
     if (!id) return;
@@ -207,8 +209,8 @@ export default function PurchaseInvoicePrintView({ id, onClose }) {
     try {
       await document.fonts.ready;
       if (!paper.current) return;
-      if (download) await downloadPurchaseInvoicePdf(paper.current, data.invoice.purchaseInvoiceNo);
-      else printPurchaseInvoice(paper.current);
+      if (download) await downloadPurchaseInvoicePdf(paper.current, data.invoice.purchaseInvoiceNo, orientation);
+      else printPurchaseInvoice(paper.current, orientation);
     } catch (failure) {
       setError(failure.message || 'Could not prepare the invoice.');
     } finally {
@@ -222,6 +224,7 @@ export default function PurchaseInvoicePrintView({ id, onClose }) {
       <div className="no-print sticky top-0 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-white px-5 py-3">
         <span className="text-[15px] font-semibold">Purchase Invoice {data?.invoice.purchaseInvoiceNo}</span>
         <div className="flex flex-wrap items-center gap-2">
+          <PrintOrientationControl value={orientation} onChange={setOrientation} />
           <button type="button" className="btn" onClick={() => output(false)} disabled={!data || downloading}>
             <Icon name="printer" size={15} /> Print
           </button>
@@ -231,10 +234,10 @@ export default function PurchaseInvoicePrintView({ id, onClose }) {
           <button type="button" className="btn" onClick={onClose}>Close</button>
         </div>
       </div>
-      <div className="pi-screen-padding px-5 py-4">
+      <div className="pi-screen-padding overflow-x-auto px-5 py-4">
         {error && <div role="alert" className="no-print flash flash-err">{error}</div>}
         {!data && !error && <div className="py-10 text-center"><span className="spin" /></div>}
-        {data && <InvoiceDocument data={data} paperRef={paper} />}
+        {data && <InvoiceDocument data={data} paperRef={paper} orientation={orientation} />}
       </div>
     </div>
   ), document.body);

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import Icon from './Icon';
 import StockTransferChallanSheet from './StockTransferChallanSheet';
+import PrintOrientationControl, { usePrintOrientation } from './PrintOrientationControl';
 
 /* Delivery Challan for a stock transfer.
 
@@ -21,6 +22,7 @@ export default function TransferChallanView({ id }) {
   const [mounted, setMounted] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState('');
+  const [orientation, setOrientation] = usePrintOrientation();
   const previewRef = useRef(null);
 
   useEffect(() => {
@@ -59,7 +61,7 @@ export default function TransferChallanView({ id }) {
         filename: 'Delivery_Challan_' + String(doc.transferNo || id).replace(/[^\w.-]+/g, '_') + '.pdf',
         html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' },
         pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+        jsPDF: { unit: 'mm', format: 'a4', orientation },
       }).from(previewRef.current).save();
     } catch {
       setPdfError('Could not download the Delivery Challan PDF. Please try again.');
@@ -80,6 +82,7 @@ export default function TransferChallanView({ id }) {
         <div className="card-body flex flex-wrap items-center gap-3">
           <span className="text-[13px] font-semibold">Delivery Challan · {doc.transferNo}</span>
           <span className="flex-1" />
+          <PrintOrientationControl value={orientation} onChange={setOrientation} />
           <button type="button" className="btn btn-primary" onClick={() => window.print()}>
             <Icon name="printer" size={14} /> Print
           </button>
@@ -101,14 +104,14 @@ export default function TransferChallanView({ id }) {
       {pdfError && <p role="alert" className="no-print mb-3 text-danger">{pdfError}</p>}
 
       <div className="overflow-x-auto bg-white">
-        <div ref={previewRef} className="mx-auto" style={{ width: '210mm' }}>
-          <StockTransferChallanSheet doc={doc} preview />
+        <div ref={previewRef} className="mx-auto" style={{ width: orientation === 'landscape' ? '297mm' : '210mm' }}>
+          <StockTransferChallanSheet doc={doc} preview orientation={orientation} />
         </div>
       </div>
 
       {mounted && createPortal(
         <div className="print-doc stock-transfer-challan-copy">
-          <StockTransferChallanSheet doc={doc} />
+          <StockTransferChallanSheet doc={doc} orientation={orientation} />
         </div>,
         document.body,
       )}

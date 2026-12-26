@@ -2,6 +2,23 @@
   color: #111827;
   background: white;
   font-size: 13px;
+  max-width: 100%;
+}
+.landscape {
+  max-width: 297mm;
+  margin-inline: auto;
+  font-size: 12px;
+}
+.landscape .table {
+  font-size: 11.5px;
+}
+.landscape .table th,
+.landscape .table td {
+  padding: 5px 6px;
+}
+.landscape .nowrapCol {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 .details {
   display: grid;
@@ -40,7 +57,7 @@
     background: white;
     color: black;
   }
-  .printCopy .sheet { font-size: 9.5px; line-height: 1.25; color: black; }
+  .printCopy .sheet { font-size: 9.5px; line-height: 1.25; color: black; max-width: 100%; }
   .printCopy .table { table-layout: auto; font-size: 9.5px; }
   .printCopy .table th, .printCopy .table td {
     border-color: #606060;
@@ -48,7 +65,31 @@
   }
   .printCopy .table td.number { white-space: normal; }
   .printCopy .table thead { display: table-header-group; }
-  .printCopy .table tr { break-inside: avoid; }
+  .printCopy .table tr { break-inside: avoid; page-break-inside: avoid; }
   .printCopy .scrollTable { overflow: visible; break-inside: auto; }
   .printCopy .details { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); break-inside: avoid; gap: 4px 16px; }
+  /* Landscape adaptive print tuning — keeps barcode/HSN/UOM/numbers on single lines */
+  .printCopy .landscape,
+  :global(body[data-print-orientation='landscape']) .printCopy .sheet {
+    font-size: 9.5px;
+    line-height: 1.28;
+    max-width: none;
+  }
+  .printCopy .landscape .table,
+  :global(body[data-print-orientation='landscape']) .printCopy .table {
+    font-size: 9px;
+  }
+  .printCopy .landscape .table th,
+  .printCopy .landscape .table td,
+  :global(body[data-print-orientation='landscape']) .printCopy .table th,
+  :global(body[data-print-orientation='landscape']) .printCopy .table td {
+    padding: 3px 5px;
+  }
+  .printCopy .landscape .table td.number,
+  .printCopy .landscape .nowrapCol,
+  :global(body[data-print-orientation='landscape']) .printCopy .table td.number,
+  :global(body[data-print-orientation='landscape']) .printCopy .nowrapCol {
+    white-space: nowrap !important;
+    overflow-wrap: normal !important;
+  }
 }

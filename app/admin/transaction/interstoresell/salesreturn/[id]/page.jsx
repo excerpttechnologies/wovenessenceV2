@@ -6,6 +6,7 @@ import Link from 'next/link';
 import Icon from '@/components/Icon';
 import StoreSalesReturnSheet from '@/components/StoreSalesReturnSheet';
 import SalesReturnEinvoiceStatus from '@/components/SalesReturnEinvoiceStatus';
+import PrintOrientationControl, { usePrintOrientation } from '@/components/PrintOrientationControl';
 import { useScope } from '@/components/ScopeContext';
 import styles from '@/components/StoreTradeDocument.module.css';
 
@@ -20,6 +21,7 @@ export default function StoreSalesReturnDetailPage({ params }) {
   const [notice, setNotice] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -87,9 +89,12 @@ export default function StoreSalesReturnDetailPage({ params }) {
         {doc?.status === 'cancelled' && <span className="pill pill-grey">Cancelled</span>}
         <span className="flex-1" />
         {data && (
-          <button type="button" className="btn btn-primary" onClick={() => window.print()}>
-            <Icon name="file" size={14} /> Print / Download PDF
-          </button>
+          <>
+            <PrintOrientationControl value={orientation} onChange={setOrientation} />
+            <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+              <Icon name="file" size={14} /> Print / Download PDF
+            </button>
+          </>
         )}
         {rdcIds.map((rdcId, idx) => (
           <Link
@@ -132,6 +137,7 @@ export default function StoreSalesReturnDetailPage({ params }) {
             parties={data.parties}
             acknowledgement={data.acknowledgement}
             einvoiceEnvironment={data.einvoiceEnvironment}
+            orientation={orientation}
           />
         ) : <p>{error || 'Loading Sales Return…'}</p>}
       </div>
@@ -142,6 +148,7 @@ export default function StoreSalesReturnDetailPage({ params }) {
             parties={data.parties}
             acknowledgement={data.acknowledgement}
             einvoiceEnvironment={data.einvoiceEnvironment}
+            orientation={orientation}
           />
         </div>,
         document.body

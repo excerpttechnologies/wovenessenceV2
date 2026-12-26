@@ -5,7 +5,8 @@ import styles from '@/components/StoreTradeDocument.module.css';
 const inr = (v) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(v || 0));
 const dateStr = (v) => (v ? new Date(v).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }) : '—');
 
-export default function StoreSalesReturnSheet({ doc, parties, acknowledgement = null, einvoiceEnvironment = '' }) {
+export default function StoreSalesReturnSheet({ doc, parties, acknowledgement = null, einvoiceEnvironment = '', orientation = 'portrait' }) {
+  const isLandscape = orientation === 'landscape';
   const items = doc.items || [];
   const showIgst = Number(doc.igstTotal || 0) > 0 || doc.gstMode === 'igst';
   const showLocal = !showIgst;
@@ -16,7 +17,7 @@ export default function StoreSalesReturnSheet({ doc, parties, acknowledgement = 
   const ackDateStr = (v) => (v ? new Date(v).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '—');
 
   return (
-    <article className={styles.sheet}>
+    <article className={`${styles.sheet}${isLandscape ? ' ' + styles.landscape : ''}`}>
       <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
         <div>
           <h2 className="text-base font-bold uppercase">
@@ -88,14 +89,14 @@ export default function StoreSalesReturnSheet({ doc, parties, acknowledgement = 
           <tbody>
             {items.map((l, idx) => (
               <tr key={l.lineId || idx}>
-                <td>{idx + 1}</td>
-                <td className="font-semibold">{l.barcodeNo || '—'}</td>
+                <td className={styles.nowrapCol}>{idx + 1}</td>
+                <td className={`font-semibold ${styles.nowrapCol}`}>{l.barcodeNo || '—'}</td>
                 <td>{l.printDescription || l.itemName || l.itemCode || '—'}</td>
                 <td>{returnReasonLabel(savedReturnReason(l, doc.reason)) || '—'}</td>
                 <td className="whitespace-normal">{l.remarks || '—'}</td>
-                <td>{l.hsn || '—'}</td>
+                <td className={styles.nowrapCol}>{l.hsn || '—'}</td>
                 <td className={styles.number}>{l.qty}</td>
-                <td>{l.uom || '—'}</td>
+                <td className={styles.nowrapCol}>{l.uom || '—'}</td>
                 <td className={styles.number}>{inr(l.unitRate)}</td>
                 <td className={styles.number}>{inr(l.beforeTax)}</td>
                 <td className={styles.number}>{l.gstPct}%</td>

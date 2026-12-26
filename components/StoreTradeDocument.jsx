@@ -11,6 +11,7 @@ import { isConsolidatedCompatibleWithSigned, storeInvoicePresentation } from '@/
 import { finalPayableRounding, GST_MODE, num, r2 } from '@/lib/storeSell';
 import GstzenInvoiceStatus from './GstzenInvoiceStatus';
 import InterStoreStatutoryActions from './InterStoreStatutoryActions';
+import PrintOrientationControl, { usePrintOrientation } from './PrintOrientationControl';
 import styles from './StoreTradeDocument.module.css';
 
 const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
@@ -44,7 +45,8 @@ function Party({ business, location, billingAddress, gstin }) {
   </>;
 }
 
-export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, consolidated = false }) {
+export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, consolidated = false, orientation = 'portrait' }) {
+  const isLandscape = orientation === 'landscape';
   const { rows, taxRows, showIgst, showLocal, gross, discount } = model;
   const amountColumns = [...(showLocal ? ['CGST', 'SGST'] : []), ...(showIgst ? ['IGST'] : [])];
   const qrCode = acknowledgement?.qrCode;
@@ -57,7 +59,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
   const finalRounding = consolidated
     ? r2(netDisplay - num(doc.taxableValue) - num(doc.igstTotal) - num(doc.cgstTotal) - num(doc.sgstTotal))
     : null;
-  return <article className={styles.sheet}>
+  return <article className={`${styles.sheet}${isLandscape ? ' ' + styles.landscape : ''}`}>
     <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
       <div>
       <h2 className="text-base font-bold uppercase">Tax Invoice</h2>
@@ -96,8 +98,8 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
           ...(showDiscount ? ['Discount'] : []), 'Taxable Amount', 'Tax %', ...amountColumns, 'Amount']} />
         <tbody>{rows.map((row, index) => (
           <tr key={row.key}>
-            <td>{row.serialNumber ?? index + 1}</td><td>{row.hsn || '—'}</td><td>{row.itemName || '—'}</td>
-            <td className={styles.number}>{quantity.format(row.qty)}</td><td>{row.uom || '—'}</td>
+            <td className={styles.nowrapCol}>{row.serialNumber ?? index + 1}</td><td className={styles.nowrapCol}>{row.hsn || '—'}</td><td>{row.itemName || '—'}</td>
+            <td className={styles.number}>{quantity.format(row.qty)}</td><td className={styles.nowrapCol}>{row.uom || '—'}</td>
             <td className={styles.number}>{inr(consolidated ? row.averageRate : row.unitRate)}</td>
             {showDiscount && <td className={styles.number}>{inr(row.discount)}</td>}
             <td className={styles.number}>{inr(row.beforeTax)}</td>
@@ -189,10 +191,11 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
   </article>;
 }
 
-function InwardSummary({ doc, preview = false }) {
+function InwardSummary({ doc, preview = false, orientation = 'portrait' }) {
+  const isLandscape = orientation === 'landscape';
   const status = { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected' }[doc.receivingStatus];
   const isReturn = doc.dcType === 'return';
-  return <article className={styles.sheet}>
+  return <article className={`${styles.sheet}${isLandscape ? ' ' + styles.landscape : ''}`}>
     <h2 className="mb-2 text-center text-lg font-bold">Delivery Challan Inward Summary</h2>
     <div className="mb-3 grid grid-cols-2 gap-x-4 text-sm">
       <div><strong>DC No.</strong> {doc.dcNo}</div>
@@ -209,14 +212,14 @@ function InwardSummary({ doc, preview = false }) {
           ...(isReturn ? ['REASON FOR RETURN', 'REMARKS'] : ['RSP']),
           ...(preview ? ['RECEIVING STATUS'] : [])]} />
         <tbody>{doc.items.map((item, index) => <tr key={index}>
-          <td>{index + 1}</td>
-          <td>{item.barcodeNo}</td>
-          <td>{item.itemCode}</td>
+          <td className={styles.nowrapCol}>{index + 1}</td>
+          <td className={styles.nowrapCol}>{item.barcodeNo}</td>
+          <td className={styles.nowrapCol}>{item.itemCode}</td>
           <td>{item.itemName}</td>
           {preview && <td>{item.printDescription}</td>}
           {preview && <td><ProductImage src={item.image} name={item.itemName || item.itemCode} size={34} /></td>}
-          <td>{item.hsn}</td>
-          <td>{item.uom}</td>
+          <td className={styles.nowrapCol}>{item.hsn}</td>
+          <td className={styles.nowrapCol}>{item.uom}</td>
           <td className={styles.number}>{quantity.format(item.qty ?? 0)}</td>
           {isReturn ? <><td>{returnReasonLabel(savedReturnReason(item, doc.returnReason))}</td><td>{item.remarks}</td></>
             : <td className={styles.number}>{item.rsp == null ? '?' : inr(item.rsp)}</td>}
@@ -237,6 +240,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
   const [expanded, setExpanded] = useState(false);
   const [revision, setRevision] = useState(0);
   const [mounted, setMounted] = useState(false);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => {
     setMounted(true);
@@ -299,15 +303,16 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       doc={useConsolidatedOnPrint ? data.doc : statutoryDoc}
       model={useConsolidatedOnPrint ? model : (statutoryModel || model)}
       consolidated={useConsolidatedOnPrint}
+      orientation={orientation}
     />
   );
-  const printSheet = data && (data.inwardSummary ? (data.mayPrint && <InwardSummary doc={data.doc} />)
-    : challan ? <StoreChallanPrintSheet {...data} /> : invoiceSheet);
+  const printSheet = data && (data.inwardSummary ? (data.mayPrint && <InwardSummary doc={data.doc} orientation={orientation} />)
+    : challan ? <StoreChallanPrintSheet {...data} orientation={orientation} /> : invoiceSheet);
   /* The challan has ONE document design: the print sheet. The list's View
      popup and the print page both render it (preview styling on screen), so
      what the operator sees is exactly what comes out of the printer. */
-  const screenSheet = data && (data.inwardSummary ? <InwardSummary doc={data.doc} preview /> : challan
-    ? <StoreChallanPrintSheet {...data} preview />
+  const screenSheet = data && (data.inwardSummary ? <InwardSummary doc={data.doc} preview orientation={orientation} /> : challan
+    ? <StoreChallanPrintSheet {...data} preview orientation={orientation} />
     : invoiceSheet);
   const title = challan ? 'Delivery Challan' : 'Sales Invoice';
   const printHref = '/admin/transaction/interstoresell/salesinvoice/print/' + id;
@@ -329,7 +334,12 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
           onChange={() => setRevision(value => value + 1)}
         />
       )}
-      {data && (!data.inwardSummary || data.mayPrint) && <button type="button" className="btn btn-primary" disabled={!challan && Boolean(data.dispatchHold)} onClick={print}>Print</button>}
+      {data && (!data.inwardSummary || data.mayPrint) && (
+        <>
+          <PrintOrientationControl value={orientation} onChange={setOrientation} />
+          <button type="button" className="btn btn-primary" disabled={!challan && Boolean(data.dispatchHold)} onClick={print}>Print / Download PDF</button>
+        </>
+      )}
       {onClose
         ? <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
         : <Link className="btn btn-ghost" href={'/admin/transaction/' + (sales ? 'sell/' : 'interstoresell/') + route}>Back</Link>}

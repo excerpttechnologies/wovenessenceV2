@@ -45,11 +45,15 @@
 .pi-money-row { display: grid; grid-template-columns: 1fr 72px; column-gap: 8px; text-align: right; margin-bottom: 2px; }
 .pi-footer { padding-top: 2px; }
 .pi-authorization { text-align: right; }
+.pi-paper.pi-landscape { width: 279mm; }
 .pi-pdf-stage { position: fixed; top: 0; left: -200vw; width: 192mm; }
+.pi-pdf-stage.pi-landscape { width: 279mm; }
 
 @page purchase-invoice { size: A4 portrait; margin: 9mm; }
 @media print {
   body.printing-purchase-invoice .pi-paper { page: purchase-invoice; width: 192mm; }
+  body.printing-purchase-invoice .pi-paper.pi-landscape,
+  body.printing-purchase-invoice[data-print-orientation='landscape'] .pi-paper { width: 279mm; }
   body.printing-purchase-invoice .pi-screen-padding { padding: 0 !important; }
   body.printing-purchase-invoice.pi-printing-pages .pi-preview { display: none !important; }
   .pi-print-root .pi-paper + .pi-paper { break-before: page; }

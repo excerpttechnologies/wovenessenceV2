@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Icon from './Icon';
+import PrintOrientationControl, { usePrintOrientation } from './PrintOrientationControl';
 import {
   qtyByUom, hsnSummary, invoiceTotals, money,
 } from '@/app/admin/transaction/intercompanysell/salesinvoice/fields';
@@ -61,6 +62,7 @@ export default function IcTaxInvoiceView({
   const [error, setError] = useState('');
   /* bumped after an IRN is generated / cancelled to re-read the document */
   const [reload, setReload] = useState(0);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => {
     fetch(endpoint || '/api/ic-sales-invoice/' + id + '/print')
@@ -88,11 +90,12 @@ export default function IcTaxInvoiceView({
 
   return (
     <>
-      <div className="no-print mb-3 flex items-center">
+      <div className="no-print mb-3 flex flex-wrap items-center gap-2">
         <span className="text-[15px] font-bold text-brand-link">{einvoice ? 'Print E-Invoice' : 'Print Tax Invoice'}</span>
         <span className="flex-1" />
+        <PrintOrientationControl value={orientation} onChange={setOrientation} />
         <button type="button" className="btn btn-primary" onClick={() => window.print()}>
-          <Icon name="printer" size={14} /> Print
+          <Icon name="printer" size={14} /> Print / Download PDF
         </button>
         <button
           type="button"
@@ -107,7 +110,7 @@ export default function IcTaxInvoiceView({
         <EinvoicePanel endpoint={einvoiceEndpoint} onChange={() => setReload((n) => n + 1)} />
       )}
 
-      <div className="print-doc mx-auto max-w-[980px] bg-white text-[13px]">
+      <div className={`print-doc mx-auto bg-white ${orientation === 'landscape' ? 'max-w-[297mm] text-[12px]' : 'max-w-[980px] text-[13px]'}`}>
         <div className="mb-1 text-center text-[15px] font-bold">{einvoice ? 'e-Invoice' : 'Tax Invoice'}</div>
 
         {/* a mock IRN must never pass for a real one - this prints */}

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import Icon from './Icon';
+import PrintOrientationControl, { usePrintOrientation } from './PrintOrientationControl';
 import { STOCK_TRANSFER_PACKET_PRINT_CSS, renderStockTransferPacketPrintBody } from '@/lib/stockTransferPacketPrintLayout';
 
 /* Print preview for one Stock Transfer Packet.
@@ -32,6 +33,7 @@ export default function StockTransferPacketPrintView({ id }) {
   const [payload, setPayload] = useState(null);
   const [error, setError] = useState('');
   const [mounted, setMounted] = useState(false);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => setMounted(true), []);
 
@@ -58,24 +60,30 @@ export default function StockTransferPacketPrintView({ id }) {
 
   if (!mounted) return null;
 
+  const maxPaperWidth = orientation === 'landscape' ? '297mm' : '210mm';
+
   return createPortal(
     <div className="stp-print-page fixed inset-0 z-[60] overflow-auto">
-      <style>{STOCK_TRANSFER_PACKET_PRINT_CSS + PAGE_CSS}</style>
+      <style>{STOCK_TRANSFER_PACKET_PRINT_CSS + PAGE_CSS + `
+        .stp-print-page .stp-doc-paper { max-width: ${maxPaperWidth}; }
+        @media print { @page { size: A4 ${orientation}; } }
+      `}</style>
 
-      <div className="no-print mx-auto mb-3 flex max-w-[210mm] flex-wrap items-center justify-between gap-2 px-1">
+      <div className="no-print mx-auto mb-3 flex flex-wrap items-center justify-between gap-2 px-1" style={{ maxWidth: maxPaperWidth }}>
         <button type="button" className="btn" onClick={() => router.push(back)}>
           <Icon name="back" size={14} /> Back
         </button>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <PrintOrientationControl value={orientation} onChange={setOrientation} />
           <button type="button" className="btn" onClick={() => window.print()}>Print</button>
           <button
             type="button"
             className="btn"
-            onClick={() => window.open('/api/stock-transfer/' + encodeURIComponent(id) + '/packet-download', '_blank')}
+            onClick={() => window.open('/api/stock-transfer/' + encodeURIComponent(id) + '/packet-download?orientation=' + orientation, '_blank')}
           >
             Download PDF
           </button>
-          <button type="button" className="btn" onClick={() => window.open('/api/stock-transfer/' + encodeURIComponent(id) + '/packet-document', '_blank')}>
+          <button type="button" className="btn" onClick={() => window.open('/api/stock-transfer/' + encodeURIComponent(id) + '/packet-document?orientation=' + orientation, '_blank')}>
             Open standalone
           </button>
           <button

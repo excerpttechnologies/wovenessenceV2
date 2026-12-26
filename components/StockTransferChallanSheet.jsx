@@ -17,6 +17,7 @@ const cleanPart = (value) => {
 };
 const formatQty = new Intl.NumberFormat('en-IN', { useGrouping: false, maximumFractionDigits: 3 });
 const widths = [5.5, 13.5, 8, 8, 13, 34, 18];
+const landscapeWidths = [4, 12, 6, 6, 9, 39, 24];
 
 const docDate = (date) => {
   if (!date) return '';
@@ -59,7 +60,9 @@ const descriptionOf = (line) => {
   return text === '-' ? '' : text;
 };
 
-export default function StockTransferChallanSheet({ doc, preview = false }) {
+export default function StockTransferChallanSheet({ doc, preview = false, orientation = 'portrait' }) {
+  const isLandscape = orientation === 'landscape';
+  const colWidths = isLandscape ? landscapeWidths : widths;
   const lines = Array.isArray(doc?.lines) ? doc.lines : [];
   const totals = summarise(lines);
   const quantities = [
@@ -81,7 +84,7 @@ export default function StockTransferChallanSheet({ doc, preview = false }) {
   ].filter(Boolean).join(', ');
   const referenceNo = clean(doc?.referenceNo) === '-' ? '' : clean(doc?.referenceNo);
 
-  return <article className={styles.document + (preview ? ' ' + styles.preview : '')}>
+  return <article className={styles.document + (preview ? ' ' + styles.preview : '') + (isLandscape ? ' ' + styles.landscape : '')}>
     <h1 className={styles.title}>Delivery Challan</h1>
     <div className={styles.frame}>
       <div className={styles.letterhead}>
@@ -106,7 +109,7 @@ export default function StockTransferChallanSheet({ doc, preview = false }) {
       </div>
       <div className={styles.tableInset}>
         <table className={styles.items} aria-label="Printable Delivery Challan items">
-          <colgroup>{widths.map(width => <col key={width} style={{ width: width + '%' }} />)}</colgroup>
+          <colgroup>{colWidths.map((width, index) => <col key={index} style={{ width: width + '%' }} />)}</colgroup>
           <thead><tr>
             <th scope="col">Sl<br />No.</th>
             <th scope="col">Barcode</th><th scope="col">Qty</th><th scope="col">UOM</th>

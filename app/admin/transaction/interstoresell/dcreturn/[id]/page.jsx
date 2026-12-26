@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import Icon from '@/components/Icon';
 import StoreChallanPrintSheet from '@/components/StoreChallanPrintSheet';
+import PrintOrientationControl, { usePrintOrientation } from '@/components/PrintOrientationControl';
 import styles from '@/components/StoreTradeDocument.module.css';
 
 function DcReturnViewInner({ id }) {
@@ -15,6 +16,7 @@ function DcReturnViewInner({ id }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [mounted, setMounted] = useState(false);
+  const [orientation, setOrientation] = usePrintOrientation();
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -46,9 +48,12 @@ function DcReturnViewInner({ id }) {
           <span className="card-title">Return Delivery Challan {doc?.dcNo ? `— ${doc.dcNo}` : ''}</span>
           <span className="flex-1" />
           {doc && (
-            <button type="button" className="btn btn-primary" onClick={() => window.print()}>
-              <Icon name="file" size={14} /> Print / Download PDF
-            </button>
+            <>
+              <PrintOrientationControl value={orientation} onChange={setOrientation} />
+              <button type="button" className="btn btn-primary" onClick={() => window.print()}>
+                <Icon name="file" size={14} /> Print / Download PDF
+              </button>
+            </>
           )}
           <Link className="btn btn-ghost" href="/admin/transaction/interstoresell/dcreturn">
             <Icon name="back" size={14} /> Back
@@ -84,14 +89,14 @@ function DcReturnViewInner({ id }) {
           </div>
         )}
 
-        <div className="card-body">
-          {data ? <StoreChallanPrintSheet doc={data.doc} parties={data.parties} preview /> : <p className="text-sm">{error || 'Loading Return Delivery Challan…'}</p>}
+        <div className="card-body overflow-x-auto">
+          {data ? <StoreChallanPrintSheet doc={data.doc} parties={data.parties} preview orientation={orientation} /> : <p className="text-sm">{error || 'Loading Return Delivery Challan…'}</p>}
         </div>
       </div>
 
       {mounted && data && createPortal(
         <div className={'print-doc ' + styles.printCopy}>
-          <StoreChallanPrintSheet doc={data.doc} parties={data.parties} />
+          <StoreChallanPrintSheet doc={data.doc} parties={data.parties} orientation={orientation} />
         </div>,
         document.body
       )}

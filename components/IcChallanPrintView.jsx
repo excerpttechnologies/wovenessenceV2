@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import Icon from './Icon';
+import PrintOrientationControl, { usePrintOrientation } from './PrintOrientationControl';
 import { uomTypeOf } from '@/lib/barcodeUnits';
 
 /* Printable Inter Company Delivery Challan.
@@ -78,6 +79,7 @@ export default function IcChallanPrintView({ id }) {
   const [error, setError] = useState('');
   /* the print-only copy is portalled under <body> once mounted (30-10-2026) */
   const [mounted, setMounted] = useState(false);
+  const [orientation, setOrientation] = usePrintOrientation();
   useEffect(() => { setMounted(true); }, []);
 
   useEffect(() => {
@@ -118,11 +120,12 @@ export default function IcChallanPrintView({ id }) {
 
   return (
     <>
-      <div className="no-print mb-3 flex items-center">
+      <div className="no-print mb-3 flex flex-wrap items-center gap-2">
         <span className="text-[15px] font-bold text-brand-link">Print Delivery Challan</span>
         <span className="flex-1" />
+        <PrintOrientationControl value={orientation} onChange={setOrientation} />
         <button type="button" className="btn btn-primary" onClick={() => window.print()}>
-          <Icon name="printer" size={14} /> Print
+          <Icon name="printer" size={14} /> Print / Download PDF
         </button>
         <button
           type="button"
@@ -141,7 +144,7 @@ export default function IcChallanPrintView({ id }) {
           (rules at the end of app/globals.css). */}
       {(() => {
         const challan = (
-      <div className="ic-dc-doc mx-auto max-w-[980px] bg-white text-[13px]">
+      <div className={`ic-dc-doc mx-auto bg-white ${orientation === 'landscape' ? 'max-w-[297mm] text-[12px]' : 'max-w-[980px] text-[13px]'}`}>
         <div className="mb-1 text-center text-[15px] font-bold">{doc.transactionType === 'consignment' ? 'Consignment Delivery Challan' : 'Delivery Challan'}</div>
 
         <div className="border border-black">
