@@ -8,6 +8,23 @@ import EWayBillSheet from '@/components/EWayBillSheet';
 import PrintOrientationControl, { usePrintOrientation } from '@/components/PrintOrientationControl';
 import styles from '@/components/StoreTradeDocument.module.css';
 
+function ewbBarcodeRows(items = []) {
+  return (Array.isArray(items) ? items : []).map((line, index) => {
+    const qty = Number(line.qty ?? line.quantity) || 0;
+    const beforeTax = Number(line.beforeTax ?? line.taxableAmount ?? line.taxableValue ?? 0);
+    const rate = qty > 0 ? Math.round((beforeTax / qty) * 100) / 100 : Number(line.unitRate || 0);
+    return {
+      key: String(line.lineId || index),
+      barcodeNo: String(line.barcodeNo || '').trim(),
+      hsn: String(line.hsn || line.hsnCode || '').trim(),
+      qty,
+      uom: String(line.uom || line.unit || '').trim(),
+      averageRate: rate,
+      beforeTax,
+    };
+  });
+}
+
 function ewbSheetParties(parties) {
   const fmt = (biz, loc, gstin) => ({
     name: loc?.name || biz?.businessPrintName || biz?.name || '',
@@ -63,6 +80,7 @@ export default function StoreSalesReturnPrintPage({ params }) {
       customerGstn: data?.parties?.warehouseGstin,
     },
     parties: ewbSheetParties(data?.parties),
+    itemRows: ewbBarcodeRows(data?.doc?.items),
     ewayBill: data.ewayBill,
     transport: data.transport || {},
     generatedBy: data.ewayBill.generatedBy || '',
@@ -70,6 +88,9 @@ export default function StoreSalesReturnPrintPage({ params }) {
     environment: data.einvoiceEnvironment || '',
     docTypeLabel: 'Delivery Challan (Sales Return · CHL)',
     itemSummaryTitle: 'Returned Item Summary',
+    itemColumnLabel: 'Barcode',
+    showBarcode: true,
+    orientation,
   } : null;
 
   return (

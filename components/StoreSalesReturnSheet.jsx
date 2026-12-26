@@ -99,7 +99,7 @@ export default function StoreSalesReturnSheet({
     : doc.salesInvoiceNo) || '';
 
   return (
-    <article className={`${styles.sheet}${isLandscape ? ' ' + styles.landscape : ''}`}>
+    <article className={`${styles.sheet} ${styles.previewFrame} ${isLandscape ? `${styles.landscape} ${styles.landscapePreview}` : styles.portraitPreview}`}>
       <header className={`border border-line p-3 text-center ${showEinvoiceCorner ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
         <div>
           <h2 className="text-base font-bold uppercase">

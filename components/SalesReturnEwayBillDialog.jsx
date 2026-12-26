@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import EWayBillSheet from './EWayBillSheet';
+import StoreSalesReturnSheet from './StoreSalesReturnSheet';
+import { usePrintOrientation } from './PrintOrientationControl';
 import styles from './StoreTradeDocument.module.css';
 
 const PRINT_SCOPE = '@media print { body > .print-doc:not(.sr-ewb-print-target) { display: none !important; } }';
@@ -67,7 +69,11 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
   const [cancelReason, setCancelReason] = useState('');
   const [reconcileNo, setReconcileNo] = useState('');
   const [printing, setPrinting] = useState(false);
+  const [printingBoth, setPrintingBoth] = useState(false);
+  const [printBothData, setPrintBothData] = useState(null);
+  const [orientation, setOrientation] = usePrintOrientation();
   const printRef = useRef(null);
+  const bothPrintRef = useRef(null);
 
   const url = `/api/is-sales-return/${id}/ewaybill`;
 
@@ -145,15 +151,48 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
     }
   }
 
+  function triggerPortalPrint(ref, onDone) {
+    const cleanup = () => onDone();
+    window.addEventListener('afterprint', cleanup, { once: true });
+    const imgs = Array.from(ref.current?.querySelectorAll('img') || []);
+    Promise.race([
+      Promise.allSettled(imgs.map((img) => (img.complete ? Promise.resolve() : img.decode().catch(() => {})))),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]).finally(() => {
+      window.print();
+      setTimeout(cleanup, 600);
+    });
+  }
+
   function printSheet() {
     setPrinting(true);
-    setTimeout(() => {
-      const cleanup = () => setPrinting(false);
-      window.addEventListener('afterprint', cleanup, { once: true });
-      const imgs = Array.from(printRef.current?.querySelectorAll('img') || []);
-      Promise.allSettled(imgs.map((img) => (img.complete ? Promise.resolve() : img.decode().catch(() => {}))))
-        .finally(() => { window.print(); setTimeout(cleanup, 600); });
-    }, 60);
+    setTimeout(() => triggerPortalPrint(printRef, () => setPrinting(false)), 60);
+  }
+
+  /* Combined print (same flow as InterStoreStatutoryActions.printCombined):
+     Page 1+: Sales Return with E-Invoice QR & IRN, followed by a page break
+     and the barcode-wise E-Way Bill sheet — one single browser print dialog,
+     never regenerating any statutory document. */
+  async function printBoth() {
+    if (busy || !generated) return;
+    setBusy(true);
+    setError('');
+    try {
+      let fullDoc = printBothData;
+      if (!fullDoc?.doc) {
+        const res = await fetch(`/api/is-sales-return/${id}`, { cache: 'no-store' });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Could not load Sales Return for combined printing.');
+        fullDoc = json;
+        setPrintBothData(json);
+      }
+      setPrintingBoth(true);
+      setTimeout(() => triggerPortalPrint(bothPrintRef, () => setPrintingBoth(false)), 80);
+    } catch (err) {
+      setError(err?.message || 'Unable to load documents for combined printing.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   const ewb = data?.ewayBill;
@@ -165,6 +204,8 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
   const within24h = Boolean(ewb?.generatedAt && Date.now() - Date.parse(ewb.generatedAt) < 86400000);
   const doc = data?.doc;
   const isRoad = String(transport.mode || '1') === '1';
+  const isLandscape = orientation === 'landscape';
+  const pageRule = `${PRINT_SCOPE} @media print { @page { size: A4 ${orientation}; margin: 9mm; } }`;
 
   const sheetProps = {
     doc: {
@@ -182,17 +223,20 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
     environment: data?.environment || '',
     docTypeLabel: 'Delivery Challan (Sales Return · CHL)',
     itemSummaryTitle: 'Returned Item Summary',
+    itemColumnLabel: 'Barcode',
+    showBarcode: true,
+    orientation,
   };
 
   const modal = mounted ? createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 print:hidden"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 print:hidden"
       role="dialog"
       aria-modal="true"
       aria-label="Sales Return E-Way Bill"
       onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}
     >
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-line bg-white shadow-xl">
+      <div className={`flex max-h-[94vh] w-full flex-col overflow-hidden rounded-lg border border-line bg-white shadow-xl transition-[max-width] duration-150 ${isLandscape ? 'max-w-[96vw]' : 'max-w-4xl'}`}>
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
           <h2 className="text-[15px] font-bold">
             E-Way Bill · Sales Return {doc?.returnNo || returnNo}
@@ -207,8 +251,29 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
           <span className="flex-1" />
           {generated && (
             <>
+              <div className="inline-flex overflow-hidden rounded border border-line" role="group" aria-label="Print Orientation">
+                <button
+                  type="button"
+                  aria-pressed={!isLandscape}
+                  className={`px-2.5 py-1 text-[12px] font-semibold ${!isLandscape ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-slate-50'}`}
+                  onClick={() => setOrientation('portrait')}
+                >
+                  Portrait
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={isLandscape}
+                  className={`border-l border-line px-2.5 py-1 text-[12px] font-semibold ${isLandscape ? 'bg-brand text-white' : 'bg-white text-ink hover:bg-slate-50'}`}
+                  onClick={() => setOrientation('landscape')}
+                >
+                  Landscape
+                </button>
+              </div>
               <button type="button" className="btn btn-primary btn-sm" onClick={printSheet} disabled={busy}>
                 Print E-Way Bill
+              </button>
+              <button type="button" className="btn btn-outline btn-sm" onClick={printBoth} disabled={busy}>
+                {busy && !printing ? 'Loading…' : 'Print Both'}
               </button>
               {ewb?.hasPdf && (
                 <a
@@ -305,7 +370,7 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
                   Reused from linked RDC <b>{ewb.reusedFromRdcNo}</b>.
                 </p>
               )}
-              <div className="mx-auto max-w-3xl">
+              <div className="overflow-x-auto bg-slate-100/70 p-3">
                 <EWayBillSheet {...sheetProps} />
               </div>
               {data?.canGenerate && !ewb?.reusedFromRdcNo && within24h && !cancelOpen && (
@@ -517,8 +582,27 @@ export default function SalesReturnEwayBillDialog({ id, returnNo = '', onClose, 
       {modal}
       {mounted && printing && data?.parties && createPortal(
         <div className={'print-doc sr-ewb-print-target ' + styles.printCopy} ref={printRef}>
-          <style>{PRINT_SCOPE}</style>
+          <style>{pageRule}</style>
           <EWayBillSheet {...sheetProps} />
+        </div>,
+        document.body,
+      )}
+      {mounted && printingBoth && printBothData?.doc && data?.parties && createPortal(
+        <div className={'print-doc sr-ewb-print-target ' + styles.printCopy} ref={bothPrintRef}>
+          <style>{pageRule}</style>
+          <StoreSalesReturnSheet
+            doc={printBothData.doc}
+            parties={printBothData.parties}
+            acknowledgement={printBothData.acknowledgement}
+            einvoiceEnvironment={printBothData.einvoiceEnvironment}
+            ewayBill={ewb}
+            transport={data?.transport || printBothData.transport}
+            orientation={orientation}
+            viewMode="summary"
+          />
+          <div style={{ breakBefore: 'page', pageBreakBefore: 'always' }}>
+            <EWayBillSheet {...sheetProps} />
+          </div>
         </div>,
         document.body,
       )}

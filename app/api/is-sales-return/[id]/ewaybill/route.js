@@ -4,6 +4,7 @@ import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { screenDenial, SCREENS, ACTIONS } from '@/lib/screenPermission';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
+import StoreDeliveryChallan from '@/models/StoreDeliveryChallan';
 import { fetchEwayBillPdf, fetchEwayBillQr } from '@/lib/gstzen/client';
 import {
   loadSalesReturnEwbContext,
@@ -32,17 +33,48 @@ function sheetParty(site) {
   };
 }
 
-function itemRows(sr) {
-  return (Array.isArray(sr.items) ? sr.items : []).map((line, index) => {
+/* Barcode-wise presentation rows for ERP E-Way Bill preview & print ONLY.
+   Never replaces statutory product descriptions in GSTZen/NIC payloads.
+   Resolves missing barcodeNo on historical Sales Returns from linked RDC lines
+   via lineId — never fabricates or falls back to print/item descriptions. */
+async function buildBarcodeItemRows(sr) {
+  const items = Array.isArray(sr.items) ? sr.items : [];
+  const needFallback = items.some((line) => !String(line?.barcodeNo || '').trim());
+  const rdcBarcodeByLineId = new Map();
+  if (needFallback) {
+    const rdcIds = [...new Set([
+      ...(sr?.returnDeliveryChallanId ? [String(sr.returnDeliveryChallanId)] : []),
+      ...(Array.isArray(sr?.returnDeliveryChallanIds) ? sr.returnDeliveryChallanIds.map(String) : []),
+      ...items.map((l) => String(l?.rdcId || '')),
+    ].filter(isValidObjectId))];
+    if (rdcIds.length) {
+      const rdcs = await StoreDeliveryChallan.find({ _id: { $in: rdcIds } })
+        .select('items.lineId items.barcodeNo')
+        .lean();
+      for (const rdc of rdcs) {
+        for (const rl of (rdc.items || [])) {
+          const lid = String(rl?.lineId || '').trim();
+          const bc = String(rl?.barcodeNo || '').trim();
+          if (lid && bc && !rdcBarcodeByLineId.has(lid)) rdcBarcodeByLineId.set(lid, bc);
+        }
+      }
+    }
+  }
+  return items.map((line, index) => {
     const qty = Number(line.qty ?? line.quantity) || 0;
     const beforeTax = r2(Number(line.beforeTax ?? line.taxableAmount ?? line.taxableValue ?? 0));
     const rate = qty > 0 ? r2(beforeTax / qty) : Number(line.unitRate || 0);
+    const barcodeNo = String(
+      line?.barcodeNo
+      || (line?.lineId ? rdcBarcodeByLineId.get(String(line.lineId)) : '')
+      || ''
+    ).trim();
     return {
       key: String(line.lineId || index),
-      itemName: line.printDescription || line.itemName || line.itemCode || line.barcodeNo || 'Item',
-      hsn: line.hsn || line.hsnCode || '',
+      barcodeNo,
+      hsn: String(line.hsn || line.hsnCode || '').trim(),
       qty,
-      uom: gstUqc(line.uom || line.unit) || line.uom || '',
+      uom: gstUqc(line.uom || line.unit) || String(line.uom || '').trim(),
       averageRate: rate,
       beforeTax,
     };
@@ -144,9 +176,10 @@ export async function GET(req, { params }) {
     contextError = err.message || 'Could not load dispatch and warehouse addresses.';
   }
 
-  const [summary, readiness] = await Promise.all([
+  const [summary, readiness, rows] = await Promise.all([
     salesReturnEwbSummary(doc),
     Promise.resolve(salesReturnEwbReadiness(doc, ctx)),
+    buildBarcodeItemRows(doc),
   ]);
   const applicability = ctx
     ? salesReturnEwbApplicability(doc, ctx.parties, ctx.rdcInfo)
@@ -193,7 +226,7 @@ export async function GET(req, { params }) {
       dispatchFrom: savedTransport.dispatchFrom || fromParty || {},
       shipTo: savedTransport.shipTo || toParty || {},
     },
-    itemRows: itemRows(doc),
+    itemRows: rows,
   });
 }
 

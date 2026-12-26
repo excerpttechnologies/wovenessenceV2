@@ -30,13 +30,29 @@ function PartyBlock({ title, name, gstin, lines }) {
 /* Compact statutory E-Way Bill summary. This is a presentation of the saved
    GSTZen record - it never regenerates anything and never replaces the
    official detailed PDF, which stays available via the pdf endpoint. */
-export default function EWayBillSheet({ doc, parties, itemRows = [], ewayBill, transport = {}, generatedBy = '', qrSrc = '', environment = '', docTypeLabel = 'Tax Invoice', itemSummaryTitle = 'Invoice Item Summary' }) {
+export default function EWayBillSheet({
+  doc,
+  parties,
+  itemRows = [],
+  ewayBill,
+  transport = {},
+  generatedBy = '',
+  qrSrc = '',
+  environment = '',
+  docTypeLabel = 'Tax Invoice',
+  itemSummaryTitle = 'Invoice Item Summary',
+  itemColumnLabel = 'Item',
+  showBarcode = false,
+  orientation = 'portrait',
+}) {
   const sellerGstin = parties?.source?.gstin || parties?.seller?.gstin || '';
   const buyerGstin = doc?.customerGstn || parties?.destination?.gstin || parties?.buyer?.gstin || '';
   const distance = ewayBill?.distance ?? transport?.distance;
   const expired = ewayBill?.validTill && Date.parse(ewayBill.validTill) <= Date.now();
+  const isLandscape = orientation === 'landscape';
+  const sheetClass = `${styles.sheet} ${styles.previewFrame} ${isLandscape ? `${styles.landscape} ${styles.landscapePreview}` : styles.portraitPreview}`;
 
-  return <article className={styles.sheet} aria-label="Compact E-Way Bill">
+  return <article className={sheetClass} aria-label="Compact E-Way Bill">
     <header className="flex items-start justify-between gap-3 border border-line p-3">
       <div className="min-w-0">
         <h2 className="text-base font-bold uppercase">E-Way Bill</h2>
@@ -92,16 +108,34 @@ export default function EWayBillSheet({ doc, parties, itemRows = [], ewayBill, t
 
     {itemRows.length > 0 && <section className="mt-3">
       <h3 className="mb-1 font-semibold">{itemSummaryTitle}</h3>
-      <table className={styles.table} aria-label="E-Way Bill invoice item summary">
-        <thead><tr>{['Sl No', 'Item', 'HSN', 'Qty', 'UOM', 'Avg. Rate', 'Taxable Amount'].map(label =>
-          <th key={label} scope="col">{label}</th>)}</tr></thead>
-        <tbody>{itemRows.map((row, index) => <tr key={row.key}>
-          <td>{index + 1}</td><td>{row.itemName || '—'}</td><td>{row.hsn || '—'}</td>
-          <td className={styles.number}>{qtyFmt.format(row.qty)}</td><td>{row.uom || '—'}</td>
-          <td className={styles.number}>{row.averageRate == null ? '—' : moneyFmt.format(row.averageRate)}</td>
-          <td className={styles.number}>{moneyFmt.format(row.beforeTax)}</td>
-        </tr>)}</tbody>
-      </table>
+      <div className={styles.scrollTable}>
+        <table className={`${styles.table} ${showBarcode ? styles.ewbBarcodeTable : ''}`} aria-label={showBarcode ? 'E-Way Bill returned barcode summary' : 'E-Way Bill invoice item summary'}>
+          <thead>
+            <tr>
+              <th scope="col" className={styles.srNowrap}>Sl No</th>
+              <th scope="col" className={showBarcode ? styles.srNowrap : undefined}>{itemColumnLabel}</th>
+              <th scope="col" className={styles.srNowrap}>HSN</th>
+              <th scope="col" className={`${styles.number} ${styles.srNowrap}`}>Qty</th>
+              <th scope="col" className={styles.srNowrap}>UOM</th>
+              <th scope="col" className={`${styles.number} ${styles.srNowrap}`}>Avg. Rate</th>
+              <th scope="col" className={`${styles.number} ${styles.srNowrap}`}>Taxable Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            {itemRows.map((row, index) => <tr key={row.key || index}>
+              <td className={styles.srNowrap}>{index + 1}</td>
+              <td className={showBarcode ? `font-semibold ${styles.srNowrap}` : undefined}>
+                {showBarcode ? (row.barcodeNo || '—') : (row.itemName || '—')}
+              </td>
+              <td className={styles.srNowrap}>{row.hsn || '—'}</td>
+              <td className={`${styles.number} ${styles.srNowrap}`}>{qtyFmt.format(row.qty)}</td>
+              <td className={styles.srNowrap}>{row.uom || '—'}</td>
+              <td className={`${styles.number} ${styles.srNowrap}`}>{row.averageRate == null ? '—' : moneyFmt.format(row.averageRate)}</td>
+              <td className={`${styles.number} ${styles.srNowrap}`}>{moneyFmt.format(row.beforeTax)}</td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
     </section>}
 
     <footer className="mt-2 flex items-center justify-between text-[10px] text-inkmuted print:text-neutral-600">
