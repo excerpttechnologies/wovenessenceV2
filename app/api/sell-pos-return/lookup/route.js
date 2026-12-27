@@ -1,6 +1,6 @@
 import { cashierBarcode, cashierCustomerSnapshot, cashierImage } from '@/lib/cashierData';
 import { isCashierRole } from '@/lib/roles';
-import { cashierOwnerId, cashierOwnershipFilter } from '@/lib/posOwnership';
+import { cashierOwnerId } from '@/lib/posOwnership';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
@@ -12,9 +12,13 @@ import { BarcodeLabel } from '@/lib/barcodeLabel';
 import { imageUrl, barcodeCandidates, lineBarcodeSpellings } from '@/lib/inventory';
 import { barcodeKey } from '@/lib/barcodeValue';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
+import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { returnedQtyByBarcode, computeReturnLineAmounts, openSaleQtyForBarcode, round2, round3, soldReturnLines } from '@/lib/posReturn';
 import { activePosTransaction, proratedReturnValue } from '@/lib/posFinancials';
+
+import { assertCashierHistoryAccess } from '@/lib/posHistory';
+import { originalPosInvoiceFilter, originalPosInvoiceSearch } from '@/lib/posReturnScope';
+import PosCounter from '@/models/PosCounter';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
 
@@ -41,44 +45,39 @@ export const GET = handler(async (req) => {
   const authScope = await resolveAuthorizedScope(session, {
     businessId: sp.get('business'),
     locationId: sp.get('location'),
+    requireLocation: cashier,
   });
   if (!authScope.ok) return scopeErrorResponse(authScope);
   const business = authScope.businessId || sp.get('business');
 
-  /* Create OR read, not read alone: this is the counter's own lookup, used
-     while a refund is being taken. A role allowed to process returns but not
-     to browse past ones would otherwise be unable to find the sale it is
-     allowed to refund against. */
   let gate = await screenDenial({
-    session, ...POS_RETURN, action: PERM.READ, businessId: business,
+    session, ...POS_RETURN, action: PERM.CREATE, businessId: business,
   });
-  if (gate) {
+  if (gate && !cashier) {
     gate = await screenDenial({
-      session, ...POS_RETURN, action: PERM.CREATE, businessId: business,
+      session, ...POS_RETURN, action: PERM.READ, businessId: business,
     });
   }
   if (gate) return json({ error: gate.message, code: gate.code }, 403);
   const invoiceRef = (sp.get('invoice') || '').trim();
   const barcode = (sp.get('barcode') || '').trim();
 
-  const scopeFilter = {
-    ...cashierOwnershipFilter(session),
-    ...activePosTransaction,
-    ...(authScope.businessFilter ? { businessId: authScope.businessFilter } : {}),
-    ...(authScope.locationFilter ? { locationId: authScope.locationFilter } : {}),
-  };
+  const scopeFilter = originalPosInvoiceFilter(authScope);
+  const search = originalPosInvoiceSearch(sp);
 
   /* A THIRD WAY IN: the customer. The till passes the customer it has
      selected, and the return screen lists that customer's bills for the
      operator to tick one - no invoice number needed. Answers with the bills
      only; ticking one then comes back through ?invoice= for its lines. */
   const customer = (sp.get('customer') || '').trim();
-  if (customer && !invoiceRef && !barcode) {
-    if (!isValidObjectId(customer)) return json({ error: 'Unknown customer.', code: 'BAD_INPUT' }, 400);
-    const bills = await PosInvoice.find({ customerId: customer, ...scopeFilter })
+  if ((customer || Object.keys(search).length) && !invoiceRef && !barcode) {
+    if (customer && !isValidObjectId(customer)) return json({ error: 'Unknown customer.', code: 'BAD_INPUT' }, 400);
+    const bills = await PosInvoice.find({
+      ...scopeFilter, ...search, ...(customer ? { customerId: customer } : {}),
+    })
       .sort({ date: -1, createdAt: -1 })
       .limit(50)
-      .select('invoiceNo date createdAt totalAmount paid items customerSnapshot customerContact')
+      .select('invoiceNo date createdAt totalAmount paid items customerSnapshot customerContact createdByName')
       .lean();
 
     /* how much on each bill has already come back (quantity-aware for partial returns) */
@@ -95,19 +94,19 @@ export const GET = handler(async (req) => {
       returnsByBill.set(key, list);
     });
 
-    const snap = bills[0]?.customerSnapshot || null;
+    const snap = customer ? bills[0]?.customerSnapshot : null;
     return json({
       ok: true,
-      customer: {
+      customer: customer ? {
         _id: customer,
         name: snap?.businessName
           || [snap?.firstName, snap?.middleName, snap?.lastName].filter(Boolean).join(' ') || '',
         contact: bills[0]?.customerContact || snap?.billingMobile || '',
-      },
+      } : null,
       bills: bills.map((b) => {
         const billReturns = returnsByBill.get(String(b._id)) || [];
         const { qtyByKey } = returnedQtyByBarcode(billReturns);
-        const soldLines = (b.items || []).filter((l) => l.barcodeNo && !l.isReturn);
+        const soldLines = soldReturnLines(b).filter((l) => l.barcodeNo);
         let returnedLines = 0;
         let returnableLines = 0;
         soldLines.forEach((l) => {
@@ -120,6 +119,9 @@ export const GET = handler(async (req) => {
           _id: String(b._id),
           invoiceNo: b.invoiceNo || '',
           date: b.date || b.createdAt,
+          cashierName: b.createdByName || '',
+          customerName: b.customerSnapshot?.businessName
+            || [b.customerSnapshot?.firstName, b.customerSnapshot?.lastName].filter(Boolean).join(' '),
           itemCount: soldLines.length,
           totalAmount: Number(b.totalAmount || 0),
           paid: Number(b.paid || 0),
@@ -190,8 +192,13 @@ export const GET = handler(async (req) => {
     }, 404);
   }
 
-  const invLocDenied = await assertDocumentLocationAccess(session, invoice);
-  if (invLocDenied) return invLocDenied;
+  const counter = !invoice.createdByName && invoice.counterId
+    ? await PosCounter.findOne({ _id: invoice.counterId, businessId: invoice.businessId, locationId: invoice.locationId })
+      .select('counterName').lean()
+    : null;
+
+  const canViewOriginal = !(await assertCashierHistoryAccess(session, invoice)
+    || await screenDenial({ session, screen: SCREENS.POS, action: PERM.READ, businessId: invoice.businessId }));
 
   /* what earlier credits already took back (quantity-aware per barcode) */
   const priorReturns = await PosReturn.find({ parentInvoiceId: invoice._id, ...activePosTransaction })
@@ -267,6 +274,7 @@ export const GET = handler(async (req) => {
       rate: fullAmounts.rate,
       rsp: Number(l.rsp ?? fullAmounts.rate) || 0,
       discountPct: fullAmounts.discountPct,
+      discountAmt: fullAmounts.discountAmt,
       netAmount: fullAmounts.netAmount,
       creditValue: l.creditValue,
       unitRefundValue,
@@ -286,7 +294,9 @@ export const GET = handler(async (req) => {
     invoice: {
       _id: String(invoice._id),
       invoiceNo: invoice.invoiceNo,
-      date: invoice.date,
+      date: invoice.date || invoice.createdAt,
+      cashierName: invoice.createdByName || counter?.counterName || '',
+      canViewOriginal,
       customerId: invoice.customerId ? String(invoice.customerId) : '',
       customerContact: invoice.customerContact || '',
       customerSnapshot: cashier ? cashierCustomerSnapshot(invoice.customerSnapshot) : invoice.customerSnapshot || null,

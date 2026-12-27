@@ -232,7 +232,8 @@
 
 import { cashierScanUnit, cashierBarcode } from '@/lib/cashierData';
 import { isCashierRole } from '@/lib/roles';
-import { cashierHistoryOwnershipFilter } from '@/lib/posHistory';
+import { originalPosInvoiceFilter } from '@/lib/posReturnScope';
+import { activePosTransaction } from '@/lib/posFinancials';
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
@@ -336,8 +337,7 @@ export const POST = handler(async (req) => {
 
   let allowInvoiceReturn = false;
   let verifiedReturnableQty = null;
-  let returnInvoice = null;
-  if (intent === 'POS_RETURN' && cashier) {
+  if (intent === 'POS_RETURN' && (cashier || invoiceId)) {
     const denied = await screenDenial({
       session, screen: SCREENS.POS_RETURN, action: PERM.CREATE,
       businessId: scope.businessId, label: 'POS returns',
@@ -350,40 +350,38 @@ export const POST = handler(async (req) => {
     return json({ error: 'Select a POS invoice before scanning the return.' }, 422);
   }
   if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId)) {
-    returnInvoice = await PosInvoice.findOne({
+    const inv = await PosInvoice.findOne({
       _id: invoiceId,
-      ...cashierHistoryOwnershipFilter(session),
-      ...(cashier ? { businessId: scope.businessId, locationId: scope.locationId } : {}),
+      ...originalPosInvoiceFilter(scope),
     }).select('businessId items').lean();
-    const inv = returnInvoice;
-    if (cashier && !inv) return json({ error: 'The POS invoice is unavailable at this location.' }, 404);
-    if (inv) {
-      const soldLinesList = (inv.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
-      const candidates = await barcodeCandidates([code], {
-        businessId: scope.businessId || business || inv.businessId,
-        lines: soldLinesList,
-      });
-      const matchedLines = linesAnswering(soldLinesList, code, candidates);
-      if (matchedLines.length > 0) {
-        const canonicalKey = barcodeKey(matchedLines[0].barcodeNo);
-        const soldQty = soldLinesList.reduce((sum, l) => (
-          barcodeKey(l.barcodeNo) === canonicalKey ? sum + (Number(l.qty) || 0) : sum
-        ), 0);
-        const prior = await PosReturn.find({ parentInvoiceId: inv._id }).select('items invoiceNo').lean();
-        const { qtyByKey, docsByKey } = returnedQtyByBarcode(prior);
-        const returned = canonicalKey ? (qtyByKey.get(canonicalKey) || 0) : 0;
-        const avail = Math.max(0, Math.round((soldQty - returned) * 1000) / 1000);
-        if (avail <= 0.0005) {
-          const priorNos = (docsByKey.get(canonicalKey) || []).join(', ');
-          throw new InventoryError(
-            SCAN_ERRORS.ALREADY_RETURNED,
-            cashier ? 'This barcode was already returned in full.' : `Already returned in full: ${code}${priorNos ? ` (on ${priorNos})` : ''}.`,
-            { status: 409, barcodeNo: cashier ? cashierBarcode(matchedLines[0].barcodeNo) : code }
-          );
-        }
-        allowInvoiceReturn = true;
-        verifiedReturnableQty = avail;
+    if (!inv) return json({ error: 'The POS invoice is unavailable at this location.' }, 404);
+    const soldLinesList = (inv.items || []).filter((l) => l && !l.isReturn && l.barcodeNo);
+    const candidates = await barcodeCandidates([code], {
+      businessId: scope.businessId || business || inv.businessId,
+      lines: soldLinesList,
+    });
+    const matchedLines = linesAnswering(soldLinesList, code, candidates);
+    if (matchedLines.length > 0) {
+      const canonicalKey = barcodeKey(matchedLines[0].barcodeNo);
+      const soldQty = soldLinesList.reduce((sum, l) => (
+        barcodeKey(l.barcodeNo) === canonicalKey ? sum + (Number(l.qty) || 0) : sum
+      ), 0);
+      const prior = await PosReturn.find({ parentInvoiceId: inv._id, ...activePosTransaction }).select('items invoiceNo').lean();
+      const { qtyByKey, docsByKey } = returnedQtyByBarcode(prior);
+      const returned = canonicalKey ? (qtyByKey.get(canonicalKey) || 0) : 0;
+      const avail = Math.max(0, Math.round((soldQty - returned) * 1000) / 1000);
+      if (avail <= 0.0005) {
+        const priorNos = (docsByKey.get(canonicalKey) || []).join(', ');
+        throw new InventoryError(
+          SCAN_ERRORS.ALREADY_RETURNED,
+          cashier ? 'This barcode was already returned in full.' : `Already returned in full: ${code}${priorNos ? ` (on ${priorNos})` : ''}.`,
+          { status: 409, barcodeNo: cashier ? cashierBarcode(matchedLines[0].barcodeNo) : code }
+        );
       }
+      allowInvoiceReturn = true;
+      verifiedReturnableQty = avail;
+    } else {
+      return json({ error: 'This barcode was not sold on the selected invoice.', code: SCAN_ERRORS.NOT_ON_INVOICE }, 422);
     }
   }
 
@@ -403,31 +401,7 @@ export const POST = handler(async (req) => {
     });
   });
 
-  /* POS_RETURN scans resolve the unit's STOCK quantity - but what caps a
-     return is the INVOICE's remaining returnable qty (sold on this bill
-     minus already returned), which can be larger or smaller than what the
-     stock row still holds. Attach it so the till's qty cap is correct. */
-  if (intent === 'POS_RETURN' && invoiceId && isValidObjectId(invoiceId) && unit) {
-    if (verifiedReturnableQty !== null) {
-      unit.returnableQty = verifiedReturnableQty;
-    } else {
-      const inv = returnInvoice;
-      if (inv) {
-        const unitCode = String(unit.barcodeNo || unit.barcodeGenerated || '').trim();
-        const key = unitCode ? barcodeKey(unitCode) : '';
-        let soldQty = 0;
-        (inv.items || []).forEach((l) => {
-          if (l && !l.isReturn && l.barcodeNo && barcodeKey(l.barcodeNo) === key) {
-            soldQty += Number(l.qty) || 0;
-          }
-        });
-        const prior = await PosReturn.find({ parentInvoiceId: inv._id }).select('items').lean();
-        const { qtyByKey } = returnedQtyByBarcode(prior);
-        const returned = key ? (qtyByKey.get(key) || 0) : 0;
-        unit.returnableQty = Math.max(0, Math.round((soldQty - returned) * 1000) / 1000);
-      }
-    }
-  }
+  if (verifiedReturnableQty !== null) unit.returnableQty = verifiedReturnableQty;
 
   void session;
   const fullUnit = shape(unit);

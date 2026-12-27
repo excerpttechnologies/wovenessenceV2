@@ -18053,6 +18053,8 @@ function PosTillSession() {
      the piece and picks which of its past sales it came from. */
   const [exchangePick, setExchangePick] = useState(null);   // { code, rows }
   const [exchangeBusy, setExchangeBusy] = useState(false);
+  const [exchangeCustomerSearch, setExchangeCustomerSearch] = useState('');
+  const [exchangeInvoiceDate, setExchangeInvoiceDate] = useState('');
   const scanRef = useRef(null);
   /* THE CASHIER'S OWN COUNTER (22-10-2026): set on Roles & Permissions ->
      Add User. When it is one of this location's counters it is picked for
@@ -18715,7 +18717,7 @@ function PosTillSession() {
         if (!res.ok) { setMsg(res.error); beep('err'); return; }
         let matchedRow = null;
         try {
-          const qs = new URLSearchParams({ code: res.unit.barcodeNo || query, business, location: location || '' });
+          const qs = new URLSearchParams({ code: res.unit.barcodeNo || query, invoiceId: exchangeInvoiceId, business, location });
           const recentRes = await fetch('/api/sell-pos/recent?' + qs, { cache: 'no-store' }).then((r) => r.json());
           matchedRow = (recentRes.rows || []).find((r) => String(r._id) === String(exchangeInvoiceId)) || null;
         } catch { /* The return requires pricing from the original invoice. */ }
@@ -18745,24 +18747,11 @@ function PosTillSession() {
     if (isReturnLeg) {
       setExchangeBusy(true);
       try {
-        const qs = new URLSearchParams({ code: query, business, location: location || '' });
-        const r = await fetch('/api/sell-pos/recent?' + qs, { cache: 'no-store' });
-        const d = await r.json().catch(() => ({}));
-        if (!r.ok) {
-          setMsg(d.error || 'Could not look up past sales.');
-          beep('err');
-          return;
-        }
-        const rows = d.rows || [];
-        if (!rows.length) {
-          setMsg(`No past sale found for "${query}".`);
-          beep('err');
-          return;
-        }
+        const rows = await searchExchangeSales({ code: query, business, location });
         setExchangePick({ code: query, rows });
         setCode('');
-      } catch {
-        setMsg('Could not look up past sales.');
+      } catch (error) {
+        setMsg(error.message);
         beep('err');
       } finally {
         setExchangeBusy(false);
@@ -18823,6 +18812,22 @@ function PosTillSession() {
 
   /* Kept as the name the search box and the suggestion list already call. */
   function scan() { return addScanned(code); }
+
+  async function searchExchangeByCustomer(event) {
+    event.preventDefault();
+    setExchangeBusy(true);
+    try {
+      const rows = await searchExchangeSales({
+        customerSearch: exchangeCustomerSearch, invoiceDate: exchangeInvoiceDate, business, location,
+      });
+      setExchangePick({ code: exchangeCustomerSearch || exchangeInvoiceDate, rows });
+    } catch (error) {
+      setMsg(error.message);
+      beep('err');
+    } finally {
+      setExchangeBusy(false);
+    }
+  }
 
   /* The operator has chosen which sale the piece is coming back from. The scan
      runs now, against THAT invoice, so the engine still refuses a piece that
@@ -19049,6 +19054,9 @@ function PosTillSession() {
      place so a new till field cannot be added to one and forgotten in the
      other - which is how a "cleared" screen keeps the last customer. */
   function clearTill() {
+    exchangeRequestId.current = '';
+    setExchangeCustomerSearch('');
+    setExchangeInvoiceDate('');
     setItems([]);
     scannedRef.current = [];
     scannedReturnRef.current = [];
@@ -19760,6 +19768,19 @@ function PosTillSession() {
           )}
         </div>
       )}
+      {!editId && isExchange && !exchangeInvoiceId && !exchangeReturnId && (
+        <form className="mx-4 mt-2 flex flex-wrap items-center gap-2" onSubmit={searchExchangeByCustomer}>
+          <input className="f-input max-w-60" aria-label="Customer name or mobile"
+            placeholder="Customer name or mobile" value={exchangeCustomerSearch}
+            onChange={event => setExchangeCustomerSearch(event.target.value)} />
+          <input className="f-input w-auto" type="date" aria-label="Original invoice date"
+            value={exchangeInvoiceDate} onChange={event => setExchangeInvoiceDate(event.target.value)} />
+          <button type="submit" className="btn" disabled={exchangeBusy || !business || !location || !(exchangeCustomerSearch.trim() || exchangeInvoiceDate)}>
+            Find original bills
+          </button>
+        </form>
+      )}
+
       {!editId && (isExchange || exchangeReturnId) && (exchangeParentNo || exchangeReturnNo) && (
         <div className="mx-4 mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-[#fde68a] bg-[#fffbeb] px-3 py-2 text-[12.5px] text-[#92400e]">
           <div>
@@ -20085,8 +20106,9 @@ function PosTillSession() {
             </div>
             <div className="max-h-[60vh] overflow-y-auto p-4">
               <table className="dt">
-                <thead><tr>{['', 'Invoice No', 'Date', 'Customer', 'Item', 'Sold / Open', 'Amount'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+                <thead><tr>{['', 'Invoice No', 'Date', 'Billing Cashier', 'Customer', 'Item / Barcode', 'Sold / Returned / Available', 'Available Credit'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
                 <tbody>
+                  {!exchangePick.rows.length && <tr><td colSpan={8} className="dt-empty">No matching original bills.</td></tr>}
                   {exchangePick.rows.map((row) => {
                     const returnedFull = Number(row.availableQty ?? 1) <= 0.0005;
                     return (
@@ -20098,10 +20120,11 @@ function PosTillSession() {
                       </td>
                       <td className="font-semibold">{row.invoiceNo || '-'}</td>
                       <td>{row.date ? new Date(row.date).toLocaleDateString('en-GB') : '-'}</td>
+                      <td>{row.cashierName || '-'}</td>
                       <td>{row.customerName}</td>
-                      <td>{row.itemName || row.itemCode || '-'}</td>
-                      <td>{row.soldQty ?? row.qty} / {row.availableQty ?? row.qty}</td>
-                      <td>{money(row.netAmount)}</td>
+                      <td>{row.itemName || row.itemCode || '-'}<div>{row.barcodeNo}</div></td>
+                      <td>{row.soldQty} / {row.returnedQty} / {row.availableQty}</td>
+                      <td>{money(row.refundValue)}</td>
                     </tr>
                     );
                   })}
@@ -20204,3 +20227,11 @@ function PosTillSession() {
 
 
 
+
+
+async function searchExchangeSales(params) {
+  const response = await fetch('/api/sell-pos/recent?' + new URLSearchParams(params), { cache: 'no-store' });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || 'Could not look up original POS bills.');
+  return result.rows || [];
+}

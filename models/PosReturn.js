@@ -114,6 +114,12 @@ const PosReturnSchema = new mongoose.Schema(
     /* what is being credited, and any linked replacement exchange invoice */
     parentInvoice: { type: String, default: '', index: true },
     parentInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'posInvoice', default: null },
+    parentInvoiceDate: Date,
+    parentLocationId: { type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation' },
+    parentCashierId: { type: mongoose.Schema.Types.ObjectId, ref: 'user' },
+    parentCashierName: String,
+    parentCounterId: { type: mongoose.Schema.Types.ObjectId, ref: 'posCounter' },
+    processedCounterId: { type: mongoose.Schema.Types.ObjectId, ref: 'posCounter' },
     exchangeInvoiceId: { type: mongoose.Schema.Types.ObjectId, ref: 'posInvoice', default: null, index: true },
     exchangeInvoiceNo: { type: String, default: '' },
 

@@ -209,6 +209,7 @@ const PosInvoiceSchema = new mongoose.Schema(
     exchangeRefundPayments: { type: [mongoose.Schema.Types.Mixed], default: undefined },
     exchangeRefundAmount: Number,
     exchangeRequestId: String,
+    returnRevision: Number,
 
     /* GSTR-1 B2BA (amendments) - set by PUT /api/sell-pos/<id> when a bill is
        edited. originalDate / originalTotalAmount keep the bill as first

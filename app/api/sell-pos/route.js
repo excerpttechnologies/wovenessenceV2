@@ -1207,7 +1207,8 @@ import {
 import { checkLoyaltyOtpToken, markLoyaltyOtpUsed } from '@/lib/loyaltyOtp';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
 import { assertCashierDocumentAccess, cashierOwnerId } from '@/lib/posOwnership';
-import { assertCashierHistoryAccess, cashierHasBranchHistory, cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
+import { originalPosInvoiceFilter } from '@/lib/posReturnScope';
+import { cashierHasBranchHistory, cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
 import { istDateRange, istDateString } from '@/lib/stockAge';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
 import { round2, roundRupee } from '@/lib/posRounding';
@@ -1668,7 +1669,7 @@ export const POST = handler(async (req) => {
   }
   doc.customerId = body.data?.customerId && isValidObjectId(body.data.customerId) ? body.data.customerId : null;
   doc.customerContact = String(body.data?.customerContact || '');
-  doc.counterId = body.data?.counterId && isValidObjectId(body.data.counterId) ? body.data.counterId : null;
+  doc.counterId = cashier && isValidObjectId(session.counterId) ? session.counterId : body.data?.counterId && isValidObjectId(body.data.counterId) ? body.data.counterId : null;
   doc.createdByUserId = cashierOwnerId(session);
   doc.createdByName = String(session.name || session.email || '').trim();
   delete doc.updatedByUserId;
@@ -1942,6 +1943,7 @@ export const POST = handler(async (req) => {
 
   let parentInv = null;
   let existingCredit = null;
+  let exchangeRetryFilter = null;
   if (returnLines.length > 0 || exchangeInvoiceId || exchangeReturnId) {
     if (!saleLines.length || (!exchangeReturnId && !returnLines.length)) {
       return json({ error: 'An exchange needs a valid return and at least one replacement item.' }, 422);
@@ -1960,10 +1962,12 @@ export const POST = handler(async (req) => {
     if (retDenied) return json({ error: retDenied.message, code: retDenied.code }, 403);
     if (validPosRequestId(body.data?.exchangeRequestId)) {
       doc.exchangeRequestId = body.data.exchangeRequestId;
-      const prior = await PosInvoice.findOne({
+      exchangeRetryFilter = {
         exchangeRequestId: doc.exchangeRequestId, businessId: doc.businessId, locationId: doc.locationId,
         createdByUserId: doc.createdByUserId, ...activePosTransaction,
-      }).select('invoiceNo exchangeReturnId exchangeReturnNo').lean();
+      };
+      const prior = await PosInvoice.findOne(exchangeRetryFilter)
+        .select('invoiceNo exchangeReturnId exchangeReturnNo').lean();
       if (prior) return json(posSaveResult(prior));
     }
 
@@ -2010,9 +2014,12 @@ export const POST = handler(async (req) => {
           code: 'BARCODE_REQUIRED',
         }, 422);
       }
-      parentInv = await PosInvoice.findOne({ _id: exchangeInvoiceId, ...activePosTransaction }).lean();
+      parentInv = await PosInvoice.findOne({
+        _id: exchangeInvoiceId,
+        ...(cashier ? originalPosInvoiceFilter(scope) : activePosTransaction),
+      }).lean();
       if (!parentInv) {
-        return json({ error: 'Original POS invoice was not found for this exchange.', code: 'NOT_FOUND' }, 422);
+        return json({ error: 'Original POS invoice is unavailable for exchange at the selected location.', code: 'NOT_FOUND' }, 422);
       }
       const parentLocDenied = await assertDocumentLocationAccess(session, parentInv);
       if (parentLocDenied) return parentLocDenied;
@@ -2022,14 +2029,14 @@ export const POST = handler(async (req) => {
     }
 
     if (parentInv) {
-      const isBarcodeExchange = !existingCredit && returnLines.length > 0;
-      if (isBarcodeExchange && isCashierRole(session.role) && String(parentInv.locationId) !== String(scope.locationId)) {
+      // A cashier can reuse their own credit even when its original sale was
+      // billed by a colleague. Credit ownership is checked above.
+      if (existingCredit && cashier && (
+        String(parentInv.businessId) !== String(doc.businessId)
+        || String(parentInv.locationId) !== String(doc.locationId)
+      )) {
         return json({ error: 'Original invoice is unavailable at the selected location.', code: 'WRONG_LOCATION' }, 403);
       }
-      const parentOwnerDenied = isBarcodeExchange
-        ? await assertCashierHistoryAccess(session, parentInv)
-        : assertCashierDocumentAccess(session, parentInv);
-      if (parentOwnerDenied) return parentOwnerDenied;
       doc.exchangeParentInvoiceId = parentInv._id;
       doc.exchangeParentInvoiceNo = parentInv.invoiceNo || '';
     }
@@ -2043,6 +2050,11 @@ export const POST = handler(async (req) => {
   const created = await withTransaction(async (dbSession) => {
     if ((existingCredit || returnLines.length) && !dbSession) {
       throw new InventoryError('TRANSACTION_REQUIRED', 'Exchange checkout is temporarily unavailable.', { status: 503 });
+    }
+    if (exchangeRetryFilter) {
+      const prior = await PosInvoice.findOne(exchangeRetryFilter)
+        .select('invoiceNo exchangeReturnId exchangeReturnNo').session(dbSession).lean();
+      if (prior) return prior;
     }
     if (cashier) await priceCashierSaleLines(saleLines, { ...priceScope, session: dbSession });
     if (!doc.invoiceNo) {
@@ -2102,7 +2114,8 @@ export const POST = handler(async (req) => {
         requestedItems: returnLines.map((r) => ({ barcodeNo: r.barcodeNo, qty: r.qty })),
         businessId: doc.businessId,
         locationId: doc.locationId,
-        stockPointId: doc.stockPointId || parentInv.stockPointId || null,
+        stockPointId: doc.stockPointId
+          || (String(doc.locationId) === String(parentInv.locationId) ? parentInv.stockPointId : null) || null,
         finYear: doc.finYear || parentInv.finYear || '',
         date: doc.date,
         reason: String(body.data?.exchangeReason || 'Exchange'),
@@ -2114,6 +2127,7 @@ export const POST = handler(async (req) => {
         customerName: '',
         processedBy: session.name || session.email || '',
         user: session,
+        processedCounterId: doc.counterId,
         exchangeInvoiceId: invoice._id,
         exchangeInvoiceNo: invoice.invoiceNo,
       });
@@ -2386,7 +2400,7 @@ export const POST = handler(async (req) => {
         action: PERM.ADJUST_STOCK,
         businessId: doc.businessId || scope.businessId || body.business,
       });
-      if (stockDenied) return json({ error: stockDenied.message, code: stockDenied.code }, 403);
+      if (stockDenied) throw new InventoryError(stockDenied.code, stockDenied.message, { status: 403 });
     }
 
     /* Each tick files its own document, so a bill carrying both produces one

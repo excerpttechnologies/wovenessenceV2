@@ -14,7 +14,7 @@ import { InventoryError, withTransaction } from '@/lib/inventory';
 import { parseRequestedReturnItems, executePosReturnInTransaction } from '@/lib/posReturn';
 import { sortedPage } from '@/lib/listSort';
 import { resolveAuthorizedScope, scopeErrorResponse, assertDocumentLocationAccess } from '@/lib/locationAccess';
-import { assertCashierDocumentAccess } from '@/lib/posOwnership';
+import { originalPosInvoiceFilter } from '@/lib/posReturnScope';
 import { cashierHistoryOwnershipFilter, cashierHistoryReturnOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
 
 const POS_RETURN = { screen: SCREENS.POS_RETURN, label: 'POS returns' };
@@ -161,12 +161,13 @@ export const POST = handler(async (req) => {
   const reason = String(data.reason || '').trim();
   if (!reason) return json({ errors: { reason: 'Give a reason for the return.' } }, 422);
 
-  const invoice = await PosInvoice.findOne({ _id: parentId, ...activePosTransaction }).lean();
-  if (!invoice) return json({ errors: { parentInvoiceId: 'That invoice was not found.' } }, 422);
+  const invoice = await PosInvoice.findOne({
+    _id: parentId,
+    ...(isCashierRole(session.role) ? originalPosInvoiceFilter(scope) : activePosTransaction),
+  }).lean();
+  if (!invoice) return json({ errors: { parentInvoiceId: 'That invoice is unavailable for return at the selected location.' } }, 422);
   const invDenied = await assertDocumentLocationAccess(session, invoice);
   if (invDenied) return invDenied;
-  const ownerDenied = assertCashierDocumentAccess(session, invoice);
-  if (ownerDenied) return ownerDenied;
   if (businessId && String(invoice.businessId) !== String(businessId)) {
     return json({ errors: { parentInvoiceId: 'That invoice belongs to a different business.' } }, 422);
   }
@@ -188,7 +189,7 @@ export const POST = handler(async (req) => {
       requestedItems,
       businessId: businessId || invoice.businessId,
       locationId: locationId || invoice.locationId,
-      stockPointId: data.stockPointId || invoice.stockPointId || null,
+      stockPointId: data.stockPointId || (String(locationId || invoice.locationId) === String(invoice.locationId) ? invoice.stockPointId : null) || null,
       finYear: body.finYear || invoice.finYear || '',
       date: data.date || null,
       reason,

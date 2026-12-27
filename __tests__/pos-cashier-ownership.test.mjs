@@ -140,8 +140,8 @@ test('POS invoice reads use both branch scope and authenticated creator ownershi
     ['app/api/pos-hold/route.js', /cashierOwnershipFilter/, /cashierOwnerId/],
     ['app/api/pos-hold/[id]/route.js', /assertCashierDocumentAccess/],
     ['app/api/reports/pos-credit-note/route.js', /cashierHistoryOwnershipFilter/],
-    ['app/api/sell-pos-return/route.js', /cashierHistoryOwnershipFilter/, /assertCashierDocumentAccess/],
-    ['app/api/barcode/scan/route.js', /cashierHistoryOwnershipFilter/, /locationId: scope.locationId/],
+    ['app/api/sell-pos-return/route.js', /cashierHistoryOwnershipFilter/, /originalPosInvoiceFilter\(scope\)/],
+    ['app/api/barcode/scan/route.js', /originalPosInvoiceFilter\(scope\)/, /locationId: scope.locationId/],
     ['app/api/sell-pos-return/[id]/route.js', /assertCashierDocumentAccess/],
   ];
 
@@ -160,11 +160,11 @@ test('POS invoice reads use both branch scope and authenticated creator ownershi
   // Customer return/exchange lookup stays functional without leaking supplier/cost
   const recentSrc = fs.readFileSync('app/api/sell-pos/recent/route.js', 'utf8');
   assert.match(recentSrc, /cashierBarcode/);
-  assert.match(recentSrc, /cashierHistoryOwnershipFilter\(session\)/);
-  assert.match(recentSrc, /findInvoices\(\{ \.\.\.historyScope, invoiceNo: exact \}\)/);
+  assert.match(recentSrc, /originalPosInvoiceFilter\(scope\)/);
+  assert.match(recentSrc, /invoiceNo: exact/);
   const lookupSrc = fs.readFileSync('app/api/sell-pos-return/lookup/route.js', 'utf8');
   assert.match(lookupSrc, /cashierBarcode/);
-  assert.match(lookupSrc, /const scopeFilter = \{\s*\.\.\.cashierOwnershipFilter\(session\)/);
+  assert.match(lookupSrc, /originalPosInvoiceFilter\(authScope\)/);
 });
 
 

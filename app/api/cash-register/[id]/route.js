@@ -4,6 +4,8 @@ import dbConnect from '@/lib/db';
 import CashRegister, { OPEN, CLOSED } from '@/models/CashRegister';
 import PosInvoice from '@/models/PosInvoice';
 import PosReturn from '@/models/PosReturn';
+import { returnDateFilter, summarizePosTransactions } from '@/lib/posCombinedListing';
+import { activePosTransaction } from '@/lib/posFinancials';
 import { requireSession } from '@/lib/session';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
 
@@ -73,10 +75,22 @@ export async function PUT(req, { params }) {
     ...(reg.locationId ? { locationId: reg.locationId } : {}),
   };
 
-  const [cashSales, cashReturns] = await Promise.all([
-    sumInWindow(PosInvoice, scope, from, to, 'totalAmount'),
-    sumInWindow(PosReturn, scope, from, to, 'totalAmount'),
-  ]);
+  let cashSales;
+  let cashReturns;
+  if (reg.posCounterId) {
+    const window = { ...scope, ...activePosTransaction, ...returnDateFilter({ $gte: from, $lte: to }) };
+    const settlement = await summarizePosTransactions(
+      { ...window, counterId: reg.posCounterId },
+      { ...window, processedCounterId: reg.posCounterId },
+    );
+    cashReturns = settlement.refundedBy.find(row => row.label === 'Cash')?.amount || 0;
+    cashSales = r2(settlement.cashCollection + cashReturns);
+  } else {
+    [cashSales, cashReturns] = await Promise.all([
+      sumInWindow(PosInvoice, scope, from, to, 'totalAmount'),
+      sumInWindow(PosReturn, scope, from, to, 'totalAmount'),
+    ]);
+  }
 
   const expected = r2(num(reg.openingBalance) + cashSales - cashReturns);
   const closing = r2(body.closingBalance);

@@ -56,6 +56,8 @@ export default function PosReturnForm() {
   const barcodeParam = sp.get('barcode') || '';
 
   const [query, setQuery] = useState(invoiceParam);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [invoiceDate, setInvoiceDate] = useState('');
   const [sale, setSale] = useState(null);
   const [pickedQtys, setPickedQtys] = useState({});
   const [reason, setReason] = useState(REASONS[0]);
@@ -134,10 +136,10 @@ export default function PosReturnForm() {
 
   /* Auto-load the invoice when navigated from /admin/pos/add?invoice=<id> */
   useEffect(() => {
-    if (!invoiceParam || autoLoadedRef.current) return;
+    if (!invoiceParam || !business || !location || autoLoadedRef.current) return;
     autoLoadedRef.current = true;
     find(invoiceParam, false, !barcodeParam, barcodeParam);
-  }, [invoiceParam, barcodeParam, find]);
+  }, [invoiceParam, barcodeParam, business, location, find]);
 
   /* The customer's bills, loaded once when the screen opens from the till
      with a customer selected. */
@@ -159,6 +161,23 @@ export default function PosReturnForm() {
   /* Ticking a bill opens it for return exactly as typing its number and
      pressing Find does. One bill at a time - a return is against one
      invoice - so ticking another switches to it, and unticking clears it. */
+  async function searchBills(event) {
+    event.preventDefault();
+    setLoading(true);
+    setHistoryError('');
+    try {
+      const params = new URLSearchParams({ business, location, customerSearch, invoiceDate });
+      const response = await fetch('/api/sell-pos-return/lookup?' + params, { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not search original bills.');
+      setHistory(data);
+    } catch (error) {
+      setHistoryError(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function tickBill(bill) {
     if (pickedBill === bill._id) {
       setPickedBill('');
@@ -167,7 +186,7 @@ export default function PosReturnForm() {
       return;
     }
     setPickedBill(bill._id);
-    find(bill.invoiceNo, false, true);
+    find(bill._id, false, true);
   }
 
   /* A scan either finds the sale (nothing loaded yet) or ticks a line on the
@@ -307,7 +326,11 @@ export default function PosReturnForm() {
             <button type="button" className="btn" onClick={() => router.push('/admin/transaction/sell/pos-return')}>
               View POS Returns
             </button>
-            {sale?.invoice?._id && (
+            <button type="button" className="btn btn-primary"
+              onClick={() => router.push(`/admin/transaction/sell/pos-return/print/${done.id}?source=return`)}>
+              Print Credit Note
+            </button>
+            {sale?.invoice?.canViewOriginal && (
               <button type="button" className="btn" onClick={() => router.push(`/admin/transaction/sell/pos/view/${sale.invoice._id}`)}>
                 View Original Invoice
               </button>
@@ -316,6 +339,7 @@ export default function PosReturnForm() {
               type="button"
               className="btn"
               onClick={() => {
+                returnRequestId.current = '';
                 setDone(null);
                 setSale(null);
                 setPickedQtys({});
@@ -361,10 +385,20 @@ export default function PosReturnForm() {
         {flash && <div className={'flash ' + (flash.type === 'err' ? 'flash-err' : 'flash-ok')}>{flash.msg}</div>}
 
         {/* --------------------------------------- customer's bills ---- */}
-        {customerId && (
+        <form className="form-section flex flex-wrap items-center gap-2" onSubmit={searchBills}>
+          <input className="f-input max-w-64" aria-label="Customer name or mobile"
+            placeholder="Customer name or mobile" value={customerSearch}
+            onChange={event => setCustomerSearch(event.target.value)} />
+          <input type="date" className="f-input w-auto" aria-label="Original invoice date"
+            value={invoiceDate} onChange={event => setInvoiceDate(event.target.value)} />
+          <button type="submit" className="btn" disabled={loading || !(customerSearch.trim() || invoiceDate)}>
+            Find original bills
+          </button>
+        </form>
+        {(customerId || history || historyError) && (
           <div className="form-section">
             <div className="form-section-title">
-              Bills of {history?.customer?.name || 'this customer'}
+              {history?.customer?.name ? 'Bills for ' + history.customer.name : 'Original bills'}
               {history?.customer?.contact ? ' - ' + history.customer.contact : ''}
             </div>
             {historyError && <div className="flash flash-err">{historyError}</div>}
@@ -377,6 +411,7 @@ export default function PosReturnForm() {
                       <th style={{ width: 44 }} />
                       <th>Invoice No</th>
                       <th>Date</th>
+                      <th>Customer</th>
                       <th className="text-right">Items</th>
                       <th className="text-right">Bill Value</th>
                       <th className="text-right">Paid</th>
@@ -385,7 +420,7 @@ export default function PosReturnForm() {
                   </thead>
                   <tbody>
                     {history.bills.length === 0 && (
-                      <tr><td colSpan="7" className="dt-empty">No bills for this customer.</td></tr>
+                      <tr><td colSpan="8" className="dt-empty">No matching original bills.</td></tr>
                     )}
                     {history.bills.map((b) => {
                       const nothingLeft = b.returnableCount === 0;
@@ -406,6 +441,7 @@ export default function PosReturnForm() {
                           </td>
                           <td className="font-semibold">{b.invoiceNo || '-'}</td>
                           <td>{dateText(b.date)}</td>
+                          <td>{b.customerName || '-'}</td>
                           <td className="text-right">{b.itemCount}</td>
                           <td className="text-right">{money(b.totalAmount)}</td>
                           <td className="text-right">{money(b.paid)}</td>
@@ -452,6 +488,7 @@ export default function PosReturnForm() {
               <div className="form-section-title">Invoice {sale.invoice.invoiceNo}</div>
               <div className="grid gap-x-6 gap-y-1 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
                 <Info label="Sold on" value={dateText(sale.invoice.date)} />
+                <Info label="Billing cashier" value={sale.invoice.cashierName || '-'} />
                 <Info label="Bill Value" value={money(sale.invoice.totalAmount)} />
                 <Info label="Contact" value={sale.invoice.customerContact || '-'} />
                 <Info label="Returnable items" value={sale.summary.returnableCount + ' of ' + sale.summary.soldCount} />

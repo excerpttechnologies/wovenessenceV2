@@ -4,6 +4,7 @@ import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
 import PosInvoice from '@/models/PosInvoice';
 import PosReturn from '@/models/PosReturn';
+import PosCounter from '@/models/PosCounter';
 import { requireSession } from '@/lib/session';
 import { escapeRegex } from '@/lib/validate';
 import { barcodeCandidates, lineBarcodeSpellings } from '@/lib/inventory';
@@ -11,9 +12,9 @@ import { openSaleQtyForBarcode } from '@/lib/posReturn';
 import { barcodeKey } from '@/lib/barcodeValue';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
-import { cashierHistoryOwnershipFilter } from '@/lib/posHistory';
+import { originalPosInvoiceFilter, originalPosInvoiceSearch } from '@/lib/posReturnScope';
 import { can, PERMISSIONS } from '@/lib/rbac';
-import { activePosTransaction } from '@/lib/posFinancials';
+import { activePosTransaction, proratedReturnValue } from '@/lib/posFinancials';
 
 const POS = { screen: SCREENS.POS, label: 'POS bills' };
 
@@ -41,16 +42,20 @@ export async function GET(req) {
 
   const sp = new URL(req.url).searchParams;
   const code = (sp.get('code') || '').trim();
+  const invoiceId = sp.get('invoiceId');
+  const cashier = isCashierRole(session.role);
+  const search = originalPosInvoiceSearch(sp);
 
   await dbConnect();
 
   const scope = await resolveAuthorizedScope(session, {
     businessId: sp.get('business'),
     locationId: sp.get('location'),
+    requireLocation: cashier,
   });
   if (!scope.ok) return scopeErrorResponse(scope);
 
-  if (!code) return json({ rows: [] });
+  if ((!code && !Object.keys(search).length) || (invoiceId && !isValidObjectId(invoiceId))) return json({ rows: [] });
 
   /* Read OR create, not read alone: this is the till's exchange lookup, used
      while a sale is being rung up. A role allowed to bill but not to browse
@@ -67,14 +72,11 @@ export async function GET(req) {
   if (gate) return json({ error: gate.message, code: gate.code }, 403);
 
   const b = scope.businessId || sp.get('business');
-  const cashier = isCashierRole(session.role);
-  if (cashier) {
-    const returnDenied = await screenDenial({
-      session, screen: SCREENS.POS_RETURN, action: PERM.CREATE, businessId: b, label: 'POS returns',
-    });
-    if (returnDenied || !can(session, PERMISSIONS.POS_RETURN)) {
-      return json({ error: returnDenied?.message || 'You do not have permission to process POS exchanges.', code: returnDenied?.code || 'FORBIDDEN' }, 403);
-    }
+  const returnDenied = await screenDenial({
+    session, screen: SCREENS.POS_RETURN, action: PERM.CREATE, businessId: b, label: 'POS returns',
+  });
+  if (returnDenied || !can(session, PERMISSIONS.POS_RETURN)) {
+    return json({ error: returnDenied?.message || 'You do not have permission to process POS exchanges.', code: returnDenied?.code || 'FORBIDDEN' }, 403);
   }
 
   /* The line stores the unit's own number; the label in hand may carry its
@@ -82,13 +84,12 @@ export async function GET(req) {
      it may mean first, and the lines are matched on every exact spelling of
      the code and of those units' values - as well as, as before, on the code
      itself ignoring case. */
-  const candidates = await barcodeCandidates([code], { businessId: b && isValidObjectId(b) ? b : null });
+  const candidates = code ? await barcodeCandidates([code], { businessId: b && isValidObjectId(b) ? b : null }) : [];
   const exact = { $regex: '^' + escapeRegex(code) + '$', $options: 'i' };
   const historyScope = {
-    ...activePosTransaction,
-    ...cashierHistoryOwnershipFilter(session),
-    ...(scope.businessFilter ? { businessId: scope.businessFilter } : {}),
-    ...(scope.locationFilter ? { locationId: scope.locationFilter } : {}),
+    ...originalPosInvoiceFilter(scope),
+    ...search,
+    ...(invoiceId ? { _id: invoiceId } : {}),
   };
   const filter = {
     ...historyScope,
@@ -108,10 +109,10 @@ export async function GET(req) {
     .sort({ date: -1, createdAt: -1 })
     .limit(LIMIT)
     .lean();
-  const itemMatches = await findInvoices(filter);
+  const itemMatches = code ? await findInvoices(filter) : [];
   const byInvoiceNumber = itemMatches.length === 0;
   const invoices = byInvoiceNumber
-    ? await findInvoices({ ...historyScope, invoiceNo: exact })
+    ? await findInvoices(code ? { ...historyScope, invoiceNo: exact } : historyScope)
     : itemMatches;
 
   const returns = invoices.length
@@ -120,6 +121,11 @@ export async function GET(req) {
       parentInvoiceId: { $in: invoices.map((i) => i._id) },
     }).select('parentInvoiceId items').lean()
     : [];
+  const legacyCounters = invoices.filter(inv => !inv.createdByName && inv.counterId).map(inv => inv.counterId);
+  const counters = legacyCounters.length
+    ? await PosCounter.find({ _id: { $in: legacyCounters } }).select('counterName locationId businessId').lean()
+    : [];
+  const counterById = new Map(counters.map(counter => [String(counter._id), counter]));
   const returnsByParent = new Map();
   returns.forEach((r) => {
     const pid = String(r.parentInvoiceId || '');
@@ -132,6 +138,9 @@ export async function GET(req) {
   const rows = invoices
     .flatMap((inv) => {
       const prior = returnsByParent.get(String(inv._id)) || [];
+      const counter = counterById.get(String(inv.counterId));
+      const counterName = counter && String(counter.businessId) === String(inv.businessId)
+        && String(counter.locationId) === String(inv.locationId) ? counter.counterName : '';
       const codes = byInvoiceNumber
         ? new Map((inv.items || []).filter((line) => line?.barcodeNo && !line.isReturn)
           .map((line) => [barcodeKey(line.barcodeNo), line.barcodeNo])).values()
@@ -142,12 +151,13 @@ export async function GET(req) {
         );
         if (!line) return [];
         const barcodeNo = cashier ? cashierBarcode(line.barcodeNo) : line.barcodeNo || '';
-        if (byInvoiceNumber && !barcodeNo) return [];
+        if (!barcodeNo) return [];
 
         return [{
           _id: String(inv._id),
           invoiceNo: inv.invoiceNo || '',
-          date: inv.date,
+          date: inv.date || inv.createdAt,
+          cashierName: inv.createdByName || counterName,
           customerName: inv.customerSnapshot?.businessName
             || [inv.customerSnapshot?.firstName, inv.customerSnapshot?.lastName].filter(Boolean).join(' ')
             || 'Walk-in Customer',
@@ -166,6 +176,7 @@ export async function GET(req) {
           discountAmt: line.discountAmt,
           netAmount: Number(line.netAmount || 0),
           creditValue: line.creditValue,
+          refundValue: proratedReturnValue(line.creditValue, soldQty, availableQty, returnedQty),
           salesPerson: line.salesPerson ? String(line.salesPerson) : '',
         }];
       });
