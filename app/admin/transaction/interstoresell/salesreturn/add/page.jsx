@@ -20,6 +20,9 @@ function SalesReturnAddInner() {
   const isWarehouse = perms?.capabilities?.interStoreMenuMode === 'warehouse_group';
 
   const [acceptedRdcs, setAcceptedRdcs] = useState([]);
+  const [rdcOptions, setRdcOptions] = useState(null);
+  const [pendingInfo, setPendingInfo] = useState({ count: 0, byLocation: [] });
+  const [listError, setListError] = useState('');
   const [selectedRdcIds, setSelectedRdcIds] = useState([]);
   const [returnDate, setReturnDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [preview, setPreview] = useState(null);
@@ -33,11 +36,25 @@ function SalesReturnAddInner() {
   const loadRdcs = useCallback(async () => {
     if (scopePending || !business || !location || !isWarehouse) return;
     setLoadingList(true);
+    setListError('');
     try {
       const qs = new URLSearchParams({ mode: 'acceptedRdcs', business, location, includeCompleted: '0' });
       const res = await fetch('/api/is-sales-return?' + qs, { cache: 'no-store' });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) setAcceptedRdcs(data.rows || []);
+      if (!res.ok) {
+        setAcceptedRdcs([]);
+        setListError(data.error || 'Could not load eligible Return Delivery Challans.');
+        return;
+      }
+      setAcceptedRdcs(data.rows || []);
+      if (data.options) setRdcOptions(data.options);
+      setPendingInfo({
+        count: Number(data.pendingAcceptanceCount) || 0,
+        byLocation: Array.isArray(data.pendingAcceptanceByLocation) ? data.pendingAcceptanceByLocation : [],
+      });
+    } catch {
+      setAcceptedRdcs([]);
+      setListError('Could not reach the server to load eligible Return Delivery Challans.');
     } finally {
       setLoadingList(false);
     }
@@ -212,6 +229,12 @@ function SalesReturnAddInner() {
             <div className="flex flex-wrap items-center gap-2">
               <StoreReturnChallanImport
                 rows={acceptedRdcs}
+                business={business}
+                location={location}
+                options={rdcOptions}
+                pendingAcceptanceCount={pendingInfo.count}
+                pendingAcceptanceByLocation={pendingInfo.byLocation}
+                loadError={listError}
                 disabled={saving || loadingList || Boolean(result)}
                 importedIds={selectedRdcIds}
                 importedNumbers={importedNumbers}

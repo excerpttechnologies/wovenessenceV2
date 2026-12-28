@@ -10,13 +10,56 @@ import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { returnStoreStock, StoreStockError } from '@/lib/storeStock';
 import { postStoreShareAdjustment } from '@/lib/storeProfitSharing';
 import { listStoreDocs } from '@/lib/storeDocList';
-import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
+import { resolveAuthorizedScope, scopeErrorResponse, getSessionLocationAccess } from '@/lib/locationAccess';
 import { withTransaction } from '@/lib/inventory';
-import { createSalesReturnsFromRdcs, previewSalesReturnForRdcs } from '@/lib/interStoreRdc';
+import { createSalesReturnsFromRdcs, previewSalesReturnForRdcs, rdcDispatchModeQuery } from '@/lib/interStoreRdc';
 import { InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
+import { uomBucketOf } from '@/lib/barcodeUnits';
+import { escapeRegex } from '@/lib/validate';
 import StoreDeliveryChallan from '@/models/StoreDeliveryChallan';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
+
+const idMatch = (val) => {
+  const s = String(val || '').trim();
+  if (!s) return null;
+  const list = [s];
+  if (isValidObjectId(s)) list.push(new Types.ObjectId(s));
+  return list.length === 1 ? s : { $in: list };
+};
+
+function computeRdcQtySummary(items = []) {
+  let totalPcs = 0;
+  let totalMtr = 0;
+  let pendingPcs = 0;
+  let pendingMtr = 0;
+  let missingInvoiceLink = false;
+  for (const l of items) {
+    const qty = Number(l?.qty) || 0;
+    const returned = Number(l?.returnedQty) || 0;
+    const rem = Math.max(0, r2(qty - returned));
+    const bucket = uomBucketOf({ uomType: l?.uomType, uom: l?.uom });
+    if (bucket === 'MTR') {
+      totalMtr += qty;
+      pendingMtr += rem;
+    } else {
+      totalPcs += qty;
+      pendingPcs += rem;
+    }
+    if (!l?.salesInvoiceId || !l?.purchaseInvoiceId) {
+      missingInvoiceLink = true;
+    }
+  }
+  return {
+    totalPcs: r2(totalPcs),
+    totalMtr: r2(totalMtr),
+    totalQty: r2(totalPcs + totalMtr),
+    pendingPcs: r2(pendingPcs),
+    pendingMtr: r2(pendingMtr),
+    pendingQty: r2(pendingPcs + pendingMtr),
+    missingInvoiceLink,
+  };
+}
 
 /* /api/is-sales-return - Inter Store Sell Sales Returns.
 
@@ -74,72 +117,251 @@ export async function GET(req) {
       }
     }
 
-    // List accepted RDCs awaiting Warehouse Sales Return (never normal forward DCs, cancelled, rejected, or completed)
+    // Independent modal filters (never restrict source RDCs to the receiving warehouse's own businessId)
+    const access = await getSessionLocationAccess(session);
+    const hasExplicitDestBiz = sp.has('destinationBusinessId');
+    const hasExplicitDestLoc = sp.has('destinationLocationId');
+    const destBizParam = (sp.get('destinationBusinessId') || '').trim();
+    const destLocParam = (sp.get('destinationLocationId') || '').trim();
+    const srcBizParam = (sp.get('sourceBusinessId') || '').trim();
+    const srcLocParam = (sp.get('sourceLocationId') || '').trim();
+    const searchParam = (sp.get('search') || '').trim();
+    const fromParam = (sp.get('from') || '').trim();
+    const toParam = (sp.get('to') || '').trim();
+    const statusParam = (sp.get('status') || '').trim();
+
+    if (destBizParam && !isValidObjectId(destBizParam)) return json({ error: 'Invalid destination company filter.' }, 400);
+    if (destLocParam && !isValidObjectId(destLocParam)) return json({ error: 'Invalid destination location filter.' }, 400);
+    if (srcBizParam && !isValidObjectId(srcBizParam)) return json({ error: 'Invalid source company filter.' }, 400);
+    if (srcLocParam && !isValidObjectId(srcLocParam)) return json({ error: 'Invalid source location filter.' }, 400);
+
+    // Authorize destination scope strictly
+    if (!access.unrestricted) {
+      if (destBizParam && !access.allowedBusinessIdSet.has(destBizParam)) {
+        return json({ error: 'You are not authorized for that destination company.', code: 'FORBIDDEN_COMPANY' }, 403);
+      }
+      if (destLocParam && !access.allowedLocationIdSet.has(destLocParam)) {
+        return json({ error: 'You are not authorized for that destination location.', code: 'FORBIDDEN_LOCATION' }, 403);
+      }
+    }
+
+    const effectiveDestBiz = hasExplicitDestBiz ? destBizParam : (scope.businessId || '');
+    const effectiveDestLoc = hasExplicitDestLoc ? destLocParam : (scope.locationId || '');
+
+    const andFilters = [rdcDispatchModeQuery];
+    if (effectiveDestLoc) {
+      andFilters.push({ toLocationId: idMatch(effectiveDestLoc) });
+    } else if (!access.unrestricted && access.allowedLocationIds?.length) {
+      andFilters.push({ toLocationId: { $in: access.allowedLocationIds.flatMap((id) => [id, new Types.ObjectId(id)]) } });
+    }
+    if (effectiveDestBiz) {
+      andFilters.push({ toBusinessId: idMatch(effectiveDestBiz) });
+    } else if (!access.unrestricted && access.allowedBusinessIds?.length) {
+      andFilters.push({ toBusinessId: { $in: access.allowedBusinessIds.flatMap((id) => [id, new Types.ObjectId(id)]) } });
+    }
+
+    // Source branch filters (NEVER restricted to destination businessId)
+    if (srcBizParam) andFilters.push({ businessId: idMatch(srcBizParam) });
+    if (srcLocParam) andFilters.push({ locationId: idMatch(srcLocParam) });
+
+    if (fromParam || toParam) {
+      const dateBounds = {};
+      if (fromParam) {
+        const start = new Date(`${fromParam}T00:00:00.000Z`);
+        if (Number.isNaN(start.getTime())) return json({ error: 'Invalid From date.' }, 400);
+        dateBounds.$gte = start;
+      }
+      if (toParam) {
+        const end = new Date(`${toParam}T23:59:59.999Z`);
+        if (Number.isNaN(end.getTime())) return json({ error: 'Invalid To date.' }, 400);
+        dateBounds.$lte = end;
+      }
+      andFilters.push({ dcDate: dateBounds });
+    }
+
+    if (searchParam) {
+      const rx = { $regex: escapeRegex(searchParam), $options: 'i' };
+      andFilters.push({
+        $or: [
+          { dcNo: rx },
+          { originalDcNos: rx },
+          { 'items.barcodeNo': rx },
+          { 'items.itemCode': rx },
+          { 'items.originalDcNo': rx },
+        ],
+      });
+    }
+
+    // Eligible accepted RDCs awaiting Warehouse Sales Return (never normal forward DCs, cancelled, rejected, or completed)
     const filter = {
       module: MODULE,
       dcType: 'return',
-      returnDispatchMode: 'rdc',
       receivingStatus: 'accepted',
       status: { $ne: 'cancelled' },
+      $and: andFilters,
     };
-    if (scope.locationFilter) filter.toLocationId = scope.locationFilter;
-    else if (scope.businessFilter) filter.toBusinessId = scope.businessFilter;
 
     if (sp.get('includeCompleted') !== '1') {
       filter.financialStatus = { $nin: ['completed', 'cancelled'] };
     }
+    if (statusParam === 'pending') {
+      filter.$and.push({
+        $or: [
+          { financialStatus: 'sales_return_pending' },
+          { financialStatus: { $exists: false } },
+          { financialStatus: null },
+          { financialStatus: '' },
+        ],
+      });
+    } else if (statusParam === 'partial') {
+      filter.financialStatus = { $in: ['sales_return_generated', 'purchase_return_generated'] };
+    }
 
-    const rdcs = await StoreDeliveryChallan.find(filter)
-      .sort({ acceptedAt: -1, _id: -1 })
-      .limit(500)
-      .lean();
-    const bizIds = [...new Set(rdcs.flatMap((d) => [d.businessId, d.toBusinessId]).filter(Boolean).map(String))];
-    const locIds = [...new Set(rdcs.flatMap((d) => [d.locationId, d.toLocationId]).filter(Boolean).map(String))];
-    const [bizs, locs] = await Promise.all([
-      bizIds.length ? Business.find({ _id: { $in: bizIds } }).select('name businessPrintName').lean() : [],
-      locIds.length ? CompanyLocation.find({ _id: { $in: locIds } }).select('name').lean() : [],
+    // Pending-acceptance diagnostic filter (same source/destination scope, purely informational — never bypasses acceptance)
+    const pendingAnd = [
+      {
+        $or: [
+          { receivingStatus: 'pending' },
+          { receivingStatus: { $exists: false } },
+          { receivingStatus: null },
+        ],
+      },
+      { status: { $nin: ['cancelled', 'received'] } },
+    ];
+    if (effectiveDestLoc) {
+      pendingAnd.push({ toLocationId: idMatch(effectiveDestLoc) });
+    } else if (!access.unrestricted && access.allowedLocationIds?.length) {
+      pendingAnd.push({ toLocationId: { $in: access.allowedLocationIds.flatMap((id) => [id, new Types.ObjectId(id)]) } });
+    }
+    if (effectiveDestBiz) {
+      pendingAnd.push({ toBusinessId: idMatch(effectiveDestBiz) });
+    } else if (!access.unrestricted && access.allowedBusinessIds?.length) {
+      pendingAnd.push({ toBusinessId: { $in: access.allowedBusinessIds.flatMap((id) => [id, new Types.ObjectId(id)]) } });
+    }
+    if (srcBizParam) pendingAnd.push({ businessId: idMatch(srcBizParam) });
+    if (srcLocParam) pendingAnd.push({ locationId: idMatch(srcLocParam) });
+
+    const [rdcs, pendingAcceptanceDocs, allBizs, allLocs] = await Promise.all([
+      StoreDeliveryChallan.find(filter)
+        .sort({ acceptedAt: -1, dcDate: -1, _id: -1 })
+        .limit(500)
+        .lean(),
+      StoreDeliveryChallan.find({
+        module: MODULE,
+        dcType: 'return',
+        $and: pendingAnd,
+      }).select('locationId dcNo').lean(),
+      Business.find({}).select('name businessPrintName gstin').sort({ name: 1 }).lean(),
+      CompanyLocation.find({}).select('name businessId gstin').sort({ name: 1 }).lean(),
     ]);
-    const bizMap = new Map(bizs.map((b) => [String(b._id), b.businessPrintName || b.name || '']));
-    const locMap = new Map(locs.map((l) => [String(l._id), l.name || '']));
+
+    const bizMap = new Map(allBizs.map((b) => [String(b._id), b]));
+    const locMap = new Map(allLocs.map((l) => [String(l._id), l]));
+    const bizLabel = (b) => b ? (b.businessPrintName || b.name || '') : '';
+
+    // Build dynamic option lists from actual DB records (zero hardcoded IDs)
+    const locBizIds = new Set(allLocs.map((l) => String(l.businessId || '')).filter(Boolean));
+    const sourceCompanies = allBizs
+      .filter((b) => locBizIds.has(String(b._id)))
+      .map((b) => ({ _id: String(b._id), name: bizLabel(b), gstin: b.gstin || '' }));
+    const sourceLocations = allLocs.map((l) => ({
+      _id: String(l._id),
+      name: l.name || '',
+      businessId: l.businessId ? String(l.businessId) : '',
+      gstin: l.gstin || bizMap.get(String(l.businessId || ''))?.gstin || '',
+    }));
+    const destinationLocations = access.unrestricted
+      ? sourceLocations
+      : sourceLocations.filter((l) => access.allowedLocationIdSet.has(l._id));
+    const destBizSet = access.unrestricted
+      ? new Set(sourceCompanies.map((b) => b._id))
+      : access.allowedBusinessIdSet;
+    const destinationCompanies = sourceCompanies.filter((b) => destBizSet.has(b._id));
+
+    // Pending-acceptance summary by source location
+    const pendingByLocMap = new Map();
+    for (const p of pendingAcceptanceDocs) {
+      const lid = String(p.locationId || '');
+      const existing = pendingByLocMap.get(lid) || {
+        locationId: lid,
+        locationName: locMap.get(lid)?.name || 'Unknown Branch',
+        count: 0,
+      };
+      existing.count += 1;
+      pendingByLocMap.set(lid, existing);
+    }
+
+    const mappedRows = [];
+    for (const d of rdcs) {
+      const items = Array.isArray(d.items) ? d.items : [];
+      const qtyInfo = computeRdcQtySummary(items);
+      if (qtyInfo.pendingQty <= 0 && sp.get('includeCompleted') !== '1') continue;
+
+      const srcBiz = bizMap.get(String(d.businessId || ''));
+      const srcLoc = locMap.get(String(d.locationId || ''));
+      const dstBiz = bizMap.get(String(d.toBusinessId || ''));
+      const dstLoc = locMap.get(String(d.toLocationId || ''));
+      const finStatus = d.financialStatus || 'sales_return_pending';
+
+      mappedRows.push({
+        _id: String(d._id),
+        dcNo: d.dcNo,
+        dcDate: d.dcDate,
+        acceptedAt: d.acceptedAt,
+        finYear: d.finYear || '',
+        gstMode: d.gstMode || 'cgst_sgst',
+        returnDispatchMode: d.returnDispatchMode || 'legacy',
+        businessId: d.businessId ? String(d.businessId) : '',
+        locationId: d.locationId ? String(d.locationId) : '',
+        toBusinessId: d.toBusinessId ? String(d.toBusinessId) : '',
+        toLocationId: d.toLocationId ? String(d.toLocationId) : '',
+        fromBusinessName: bizLabel(srcBiz),
+        fromBusinessGstin: srcLoc?.gstin || srcBiz?.gstin || '',
+        fromLocationName: srcLoc?.name || '',
+        toBusinessName: bizLabel(dstBiz),
+        toLocationName: d.toLocationName || dstLoc?.name || '',
+        customerGstn: d.customerGstn || dstLoc?.gstin || dstBiz?.gstin || '',
+        originalDcNos: d.originalDcNos || [],
+        itemCount: items.length,
+        totalPcs: Number(d.totalPcs) || qtyInfo.totalPcs,
+        totalMtr: Number(d.totalMtr) || qtyInfo.totalMtr,
+        totalQty: Number(d.totalQty) || qtyInfo.totalQty,
+        pendingPcs: qtyInfo.pendingPcs,
+        pendingMtr: qtyInfo.pendingMtr,
+        pendingQty: qtyInfo.pendingQty,
+        returnReason: d.returnReason || '',
+        financialStatus: finStatus,
+        salesReturnNo: d.salesReturnNo || '',
+        purchaseReturnNo: d.purchaseReturnNo || '',
+        legacyMissingInvoiceLink: qtyInfo.missingInvoiceLink,
+        legacyNote: qtyInfo.missingInvoiceLink
+          ? 'Legacy RDC is missing original Sales/Purchase Invoice references on line items and cannot be imported until linked.'
+          : '',
+        items: items.map((l) => ({
+          barcodeNo: l.barcodeNo || '',
+          itemCode: l.itemCode || '',
+          uom: l.uom || '',
+          uomType: l.uomType || '',
+          qty: Number(l.qty) || 0,
+          returnedQty: Number(l.returnedQty) || 0,
+          pendingQty: Math.max(0, r2((Number(l.qty) || 0) - (Number(l.returnedQty) || 0))),
+          originalDcNo: l.originalDcNo || '',
+          salesInvoiceId: l.salesInvoiceId ? String(l.salesInvoiceId) : '',
+          purchaseInvoiceId: l.purchaseInvoiceId ? String(l.purchaseInvoiceId) : '',
+        })),
+      });
+    }
 
     return json({
-      rows: rdcs.map((d) => {
-        const items = Array.isArray(d.items) ? d.items : [];
-        return {
-          _id: String(d._id),
-          dcNo: d.dcNo,
-          dcDate: d.dcDate,
-          acceptedAt: d.acceptedAt,
-          finYear: d.finYear || '',
-          gstMode: d.gstMode || 'cgst_sgst',
-          businessId: d.businessId ? String(d.businessId) : '',
-          locationId: d.locationId ? String(d.locationId) : '',
-          toBusinessId: d.toBusinessId ? String(d.toBusinessId) : '',
-          toLocationId: d.toLocationId ? String(d.toLocationId) : '',
-          fromBusinessName: bizMap.get(String(d.businessId || '')) || '',
-          fromLocationName: locMap.get(String(d.locationId || '')) || '',
-          toLocationName: d.toLocationName || locMap.get(String(d.toLocationId || '')) || '',
-          originalDcNos: d.originalDcNos || [],
-          itemCount: items.length,
-          totalPcs: Number(d.totalPcs) || 0,
-          totalMtr: Number(d.totalMtr) || 0,
-          totalQty: Number(d.totalQty) || 0,
-          returnReason: d.returnReason || '',
-          financialStatus: d.financialStatus || 'sales_return_pending',
-          salesReturnNo: d.salesReturnNo || '',
-          purchaseReturnNo: d.purchaseReturnNo || '',
-          items: items.map((l) => ({
-            barcodeNo: l.barcodeNo || '',
-            itemCode: l.itemCode || '',
-            uom: l.uom || '',
-            uomType: l.uomType || '',
-            qty: Number(l.qty) || 0,
-            originalDcNo: l.originalDcNo || '',
-            salesInvoiceId: l.salesInvoiceId ? String(l.salesInvoiceId) : '',
-            purchaseInvoiceId: l.purchaseInvoiceId ? String(l.purchaseInvoiceId) : '',
-          })),
-        };
-      }),
+      rows: mappedRows,
+      pendingAcceptanceCount: pendingAcceptanceDocs.length,
+      pendingAcceptanceByLocation: [...pendingByLocMap.values()].sort((a, b) => b.count - a.count),
+      options: {
+        sourceCompanies,
+        sourceLocations,
+        destinationCompanies,
+        destinationLocations,
+      },
     });
   }
 
