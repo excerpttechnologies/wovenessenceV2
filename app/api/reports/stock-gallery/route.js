@@ -9,13 +9,16 @@ import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
 import { imageUrl } from '@/lib/inventory';
 import { requireSession } from '@/lib/session';
 import { getSessionLocationAccess } from '@/lib/locationAccess';
-import { ROLES } from '@/lib/roles';
+import { isCashierRole, ROLES } from '@/lib/roles';
 import { json, num, r2, requireReportScope, pageOf, barcodeLocationFilter } from '@/lib/reports';
 import { supplierKeysForFilters, loadSupplierMap, idVariants, resolveGroupHierarchy } from '@/lib/stockPosition';
 import { resolveAgeDays } from '@/lib/stockAge';
 import { Supplier } from '@/lib/contacts';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { escapeRegex } from '@/lib/validate';
+import Grc from '@/models/Grc';
+import { barcodeSearchPattern } from '@/lib/barcodeValue';
+import { cashierImage } from '@/lib/cashierData';
 import { galleryBarcodeLookups, stockGalleryImageResolver } from './images';
 
 /* /api/reports/stock-gallery
@@ -57,6 +60,19 @@ const toNum = (input) => ({
 });
 
 const UNIT_QTY = { $cond: [{ $gt: [toNum('$qtyNum'), 0] }, toNum('$qtyNum'), toNum('$qty')] };
+const UNIT_QTY_WITH_ZERO = {
+  $cond: [
+    { $eq: ['$status', BARCODE_STATUS.SOLD] },
+    0,
+    {
+      $cond: [
+        { $eq: ['$qtyNum', 0] },
+        0,
+        UNIT_QTY,
+      ],
+    },
+  ],
+};
 const UNIT_COST = {
   $let: {
     vars: { fn: toNum('$finalNet'), pr: toNum('$purRate') },
@@ -207,7 +223,10 @@ const isAdminPricingRole = (role) => {
   return r === ROLES.SUPER_ADMIN || r === ROLES.ADMIN;
 };
 
-const PRICE_FILTER_PARAMS = ['rspMin', 'rspMax', 'rateMin', 'rateMax'];
+const PRICE_FILTER_PARAMS = ['rateMin', 'rateMax'];
+const hasPhotoReference = (field) => ({
+  $ne: [{ $trim: { input: { $convert: { input: field, to: 'string', onError: '', onNull: '' } } } }, ''],
+});
 
 export async function GET(req) {
   const session = await requireSession();
@@ -215,7 +234,13 @@ export async function GET(req) {
 
   const sp = new URL(req.url).searchParams;
   const stockImageReport = sp.get('screen') === 'stock-image';
+  const cashier = isCashierRole(session.role);
   const canViewPurchasePricing = isAdminPricingRole(session.role);
+  const canViewSupplierDescription = !stockImageReport && canViewPurchasePricing;
+  const visibleBarcode = (value) => {
+    const barcode = s(value);
+    return cashier && barcode.includes('*') ? '' : barcode;
+  };
   await dbConnect();
 
   /* Local Business Company & Location metadata for the Library filters.
@@ -251,6 +276,7 @@ export async function GET(req) {
         businessId: l.businessId ? String(l.businessId) : '',
       })),
       canViewPurchasePricing,
+      canViewSupplierDescription,
     });
   }
 
@@ -336,7 +362,7 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  /* Reject unauthorized RSP / Purchase Rate filter params on Library backend. */
+  /* Purchase-rate filters are restricted. RSP is a selling price. */
   if (!stockImageReport && !canViewPurchasePricing) {
     const hasRestrictedFilter = PRICE_FILTER_PARAMS.some((k) => s(sp.get(k)) !== '');
     if (hasRestrictedFilter) {
@@ -348,7 +374,17 @@ export async function GET(req) {
   }
 
   /* ------------------------------------------------------------- scope --- */
-  const filter = { status: BARCODE_STATUS.IN_STOCK };
+  const noImageOnly = !stockImageReport && sp.get('noImage') === '1';
+  const includeZeroStock = !stockImageReport && sp.get('zeroStock') === '1';
+  const barcodeQuery = !stockImageReport && sp.get('units') !== '1' ? s(sp.get('barcodeNo')) : '';
+  const grcNoQuery = !stockImageReport ? s(sp.get('grcNo')) : '';
+  const unitQtyExpr = includeZeroStock ? UNIT_QTY_WITH_ZERO : UNIT_QTY;
+
+  const filter = {
+    status: includeZeroStock
+      ? { $in: [BARCODE_STATUS.IN_STOCK, BARCODE_STATUS.SOLD] }
+      : BARCODE_STATUS.IN_STOCK,
+  };
   /* barcodeLabel keeps its scope as plain strings; location-aware stock views
      use the current location, falling back to the origin for legacy rows. */
   if (stockImageReport) {
@@ -382,9 +418,11 @@ export async function GET(req) {
   const supplierKeys = await supplierKeysForFilters({
     businessId: scope.businessId,
     supplierPicks: many(sp, 'supplierId'),
-    city: s(sp.get('city')),
-    cityGroupIds: many(sp, 'cityGroupId'),
-    agentPicks: many(sp, 'agentId'),
+    ...(!cashier ? {
+      city: s(sp.get('city')),
+      cityGroupIds: many(sp, 'cityGroupId'),
+      agentPicks: many(sp, 'agentId'),
+    } : {}),
   });
   if (supplierKeys) and.push({ supplierId: { $in: supplierKeys } });
 
@@ -433,7 +471,7 @@ export async function GET(req) {
     });
   }
 
-  const supplierDescQuery = !stockImageReport ? s(sp.get('supplierDescription')) : '';
+  const supplierDescQuery = canViewSupplierDescription ? s(sp.get('supplierDescription')) : '';
   if (supplierDescQuery) {
     and.push({ supplierDescription: { $regex: escapeRegex(supplierDescQuery), $options: 'i' } });
   }
@@ -443,9 +481,49 @@ export async function GET(req) {
     and.push({ designNo: { $regex: escapeRegex(designNoQuery), $options: 'i' } });
   }
 
+  if (barcodeQuery) {
+    const barcodeRx = {
+      $regex: barcodeSearchPattern(barcodeQuery),
+      $options: 'i',
+      ...(cashier ? { $not: /\*/ } : {}),
+    };
+    and.push({
+      $or: [
+        { barcodeNo: barcodeRx },
+        { barcodeGenerated: barcodeRx },
+        { oldBarcode: barcodeRx },
+      ],
+    });
+  }
+
+  if (grcNoQuery) {
+    const strippedGrc = grcNoQuery.replace(/^GRC\s*/i, '').trim();
+    const grcRx = { $regex: escapeRegex(grcNoQuery), $options: 'i' };
+    const strippedRx = strippedGrc && strippedGrc.toLowerCase() !== grcNoQuery.toLowerCase()
+      ? { $regex: escapeRegex(strippedGrc), $options: 'i' }
+      : null;
+    const grcFilter = {
+      ...(effectiveBizIds.length ? { businessId: { $in: idVariants(effectiveBizIds) } } : {}),
+      $or: [
+        { grcNumber: grcRx },
+        ...(strippedRx ? [{ grcNumber: strippedRx }] : []),
+      ],
+    };
+    const matchedGrcs = await Grc.find(grcFilter).select('_id').lean();
+    const matchedGrcVars = matchedGrcs.length ? idVariants(matchedGrcs.map((g) => g._id)) : [];
+    and.push({
+      $or: [
+        { grcNo: grcRx },
+        ...(strippedRx ? [{ grcNo: strippedRx }] : []),
+        ...(matchedGrcVars.length ? [{ grcId: { $in: matchedGrcVars } }] : []),
+      ],
+    });
+  }
+
   const search = s(sp.get('search'));
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
+    const barcodeRx = cashier ? { ...rx, $not: /\*/ } : rx;
     const supplierMatches = canViewPurchasePricing ? await Supplier.find({
       ...(scope.businessId ? { businessId: scope.businessId } : {}),
       $or: [
@@ -464,8 +542,8 @@ export async function GET(req) {
       $or: [
         { itemCode: rx },
         { itemName: rx },
-        { barcodeNo: rx },
-        { barcodeGenerated: rx },
+        { barcodeNo: barcodeRx },
+        { barcodeGenerated: barcodeRx },
         ...(canViewPurchasePricing ? [{ supplierId: rx }] : []),
         ...(supplierSearchKeys.length ? [{ supplierId: { $in: supplierSearchKeys } }] : []),
       ],
@@ -491,6 +569,9 @@ export async function GET(req) {
     const uFilter = { ...filter };
     const unitClauses = [...(filter.$and || [])];
     if (!stockImageReport && barcodeNo) {
+      if (!visibleBarcode(barcodeNo)) {
+        return json({ error: 'Use the unit barcode number.', code: 'INVALID_BARCODE' }, 422);
+      }
       unitClauses.push({
         $expr: {
           $eq: [
@@ -541,7 +622,7 @@ export async function GET(req) {
       .sort({ stockDate: -1, _id: -1 });
     if (stockImageReport) unitQuery.limit(200);
     const units = await unitQuery
-      .select('_id barcodeNo itemCode itemName qty qtyNum purRate finalNet retailPrice stockAge stockDate imageUrl filePath locationId currentLocationId supplierId batchNo uom uomType')
+      .select('_id barcodeNo itemCode itemName qty qtyNum purRate finalNet retailPrice stockAge stockDate imageUrl filePath locationId currentLocationId supplierId batchNo uom uomType status grcId grcNo')
       .lean();
     const unitLocationIds = stockImageReport
       ? []
@@ -552,12 +633,21 @@ export async function GET(req) {
       ? await CompanyLocation.find({ _id: { $in: unitLocationIds } }).select('name').lean()
       : [];
     const unitLocationNames = new Map(unitLocations.map((location) => [String(location._id), s(location.name)]));
+    const unitGrcIds = stockImageReport
+      ? []
+      : [...new Set(units.map((u) => s(u.grcId)).filter(isValidObjectId))];
+    const unitGrcs = unitGrcIds.length
+      ? await Grc.find({ _id: { $in: unitGrcIds } }).select('grcNumber').lean()
+      : [];
+    const unitGrcNumbers = new Map(unitGrcs.map((g) => [String(g._id), s(g.grcNumber)]));
     return json({
       units: units.map((u) => {
         const qtyNum = num(u.qtyNum);
-        const qty = stockImageReport
-          ? (qtyNum || num(u.qty))
-          : (qtyNum > 0 ? qtyNum : num(u.qty));
+        const qty = !stockImageReport && (u.status === BARCODE_STATUS.SOLD || u.qtyNum === 0)
+          ? 0
+          : stockImageReport
+            ? (qtyNum || num(u.qty))
+            : (qtyNum > 0 ? qtyNum : num(u.qty));
         const cost = stockImageReport
           ? (num(u.finalNet) || num(u.purRate))
           : (num(u.finalNet) > 0 ? num(u.finalNet) : num(u.purRate));
@@ -566,7 +656,7 @@ export async function GET(req) {
         const locationId = s(u.currentLocationId || u.locationId);
         return {
           id: String(u._id),
-          barcodeNo: s(u.barcodeNo),
+          barcodeNo: visibleBarcode(u.barcodeNo),
           itemCode: s(u.itemCode),
           itemName: s(u.itemName),
           qty,
@@ -578,13 +668,17 @@ export async function GET(req) {
           stockDate,
           batchNo: s(u.batchNo),
           uom: s(u.uom) || s(u.uomType) || 'PC',
+          status: s(u.status),
+          grcNo: stockImageReport ? '' : (s(u.grcNo) || unitGrcNumbers.get(s(u.grcId)) || ''),
           locationId,
           locationName: unitLocationNames.get(locationId) || '',
-          imageUrl: imageUrl(u.imageUrl || u.filePath || '', u.barcodeNo),
+          imageUrl: cashier
+            ? cashierImage(imageUrl(u.imageUrl || u.filePath || '', visibleBarcode(u.barcodeNo)))
+            : imageUrl(u.imageUrl || u.filePath || '', u.barcodeNo),
         };
       }),
       note: stockImageReport && units.length === 200 ? 'Showing the first 200 units.' : '',
-      permissions: { canViewPurchasePricing },
+      permissions: { canViewPurchasePricing, canViewSupplierDescription },
     });
   }
 
@@ -604,8 +698,8 @@ export async function GET(req) {
     if (hasHi) exprs.push({ $lte: [field, hi] });
   };
   range('$qoh', 'qohMin', 'qohMax');
+  range('$rsp', 'rspMin', 'rspMax');
   if (stockImageReport || canViewPurchasePricing) {
-    range('$rsp', 'rspMin', 'rspMax');
     range('$avgRate', 'rateMin', 'rateMax');
   }
   const ageCat = !stockImageReport ? AGE_CATEGORIES[s(sp.get('ageCategory') || sp.get('age')).toLowerCase()] : null;
@@ -619,11 +713,12 @@ export async function GET(req) {
 
   const isExport = sp.get('export') === '1';
   const galleryPhotos = !stockImageReport && !isExport;
+  const needPhotoCheck = galleryPhotos || noImageOnly;
   const EXPORT_CAP = 20000;
   const EXPORT_PAGE_MAX = 20000;
   const allowed = perPage;
   const requestedSort = s(sp.get('sort'));
-  const safeSortKey = (!stockImageReport && !canViewPurchasePricing && ['value', 'rsp', 'rate'].includes(requestedSort))
+  const safeSortKey = (!stockImageReport && !canViewPurchasePricing && ['value', 'rate'].includes(requestedSort))
     ? 'qoh'
     : requestedSort;
   const sort = SORTS[safeSortKey] || (!stockImageReport && !canViewPurchasePricing ? SORTS.qoh : SORTS.value);
@@ -654,10 +749,10 @@ export async function GET(req) {
 
   const pipeline = [
     { $match: filter },
-    ...(galleryPhotos ? [{ $set: {
+    ...(needPhotoCheck ? [{ $set: {
       _hasGalleryPhoto: { $or: [
-        { $ne: [{ $ifNull: ['$imageUrl', ''] }, ''] },
-        { $ne: [{ $ifNull: ['$filePath', ''] }, ''] },
+        hasPhotoReference('$imageUrl'),
+        hasPhotoReference('$filePath'),
       ] },
     } }] : []),
     {
@@ -678,8 +773,8 @@ export async function GET(req) {
         uomType: { $first: '$uomType' },
         uom: { $max: '$uom' },
         unit: { $first: stockImageReport ? { $ifNull: ['$uomType', 'PC'] } : UNIT_KEY },
-        qoh: { $sum: UNIT_QTY },
-        value: { $sum: { $multiply: [UNIT_QTY, UNIT_COST] } },
+        qoh: { $sum: unitQtyExpr },
+        value: { $sum: { $multiply: [unitQtyExpr, UNIT_COST] } },
         rate: { $max: UNIT_COST },
         rsp: { $max: toNum('$retailPrice') },
         age: { $max: UNIT_AGE },
@@ -687,14 +782,21 @@ export async function GET(req) {
         ...(!stockImageReport ? {
           offerPrice: { $max: toNum('$offerPrice') },
           designNo: { $max: '$designNo' },
-          supplierDescription: { $max: '$supplierDescription' },
           printDescription: { $max: '$printDescription' },
+          grcId: { $max: '$grcId' },
+          grcNo: { $max: '$grcNo' },
+          ...(canViewSupplierDescription ? { supplierDescription: { $max: '$supplierDescription' } } : {}),
           ...(canViewPurchasePricing ? { encodedPurRate: { $max: '$encodedPurRate' } } : {}),
         } : {}),
         ...(stockImageReport && !isExport ? {
           image: { $max: '$imageUrl' },
           filePath: { $max: '$filePath' },
         } : {}),
+        ...(needPhotoCheck ? {
+          hasLabelPhoto: { $max: '$_hasGalleryPhoto' },
+          galleryBarcodes: { $addToSet: '$barcodeGenerated' },
+        } : {}),
+        ...(noImageOnly ? { galleryUnitNumbers: { $addToSet: '$barcodeNo' } } : {}),
         ...(galleryPhotos ? {
           galleryPhoto: { $top: {
             sortBy: { _hasGalleryPhoto: -1, updatedAt: -1, _id: 1 },
@@ -705,7 +807,6 @@ export async function GET(req) {
           } },
           galleryItemIds: { $addToSet: '$itemId' },
           galleryItemCodes: { $addToSet: '$itemCode' },
-          galleryBarcodes: { $addToSet: '$barcodeGenerated' },
         } : {}),
         barcodeNo: { $first: '$barcodeNo' },
         barcodeGenerated: { $first: '$barcodeGenerated' },
@@ -720,6 +821,75 @@ export async function GET(req) {
       },
     },
     ...(exprs.length ? [{ $match: { $expr: exprs.length === 1 ? exprs[0] : { $and: exprs } } }] : []),
+    ...(noImageOnly ? [
+      { $match: { hasLabelPhoto: { $ne: true } } },
+      {
+        $set: {
+          _piLookupKeys: {
+            $reduce: {
+              input: { $setUnion: ['$galleryBarcodes', '$galleryUnitNumbers'] },
+              initialValue: [],
+              in: {
+                $let: {
+                  vars: {
+                    raw: { $trim: { input: { $convert: { input: { $ifNull: ['$$this', ''] }, to: 'string', onError: '', onNull: '' } } } },
+                  },
+                  in: {
+                    $cond: [
+                      { $eq: ['$$raw', ''] },
+                      '$$value',
+                      {
+                        $setUnion: [
+                          '$$value',
+                          ['$$raw', { $replaceAll: { input: '$$raw', find: ' ', replacement: '' } }],
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      {
+        $lookup: {
+          from: 'productImage',
+          localField: '_piLookupKeys',
+          foreignField: 'barcodeGenerated',
+          let: { cardBiz: '$_id.business', cardLoc: '$_id.location' },
+          pipeline: [
+            {
+              $match: {
+                $and: [
+                  {
+                    $expr: { $or: [hasPhotoReference('$imageUrl'), hasPhotoReference('$filePath')] },
+                  },
+                  {
+                    $expr: {
+                      $and: [
+                        { $or: [
+                          { $eq: [{ $convert: { input: { $ifNull: ['$businessId', ''] }, to: 'string', onError: '', onNull: '' } }, ''] },
+                          { $eq: [{ $convert: { input: { $ifNull: ['$businessId', ''] }, to: 'string', onError: '', onNull: '' } }, '$$cardBiz'] },
+                        ] },
+                        { $or: [
+                          { $eq: [{ $convert: { input: { $ifNull: ['$locationId', ''] }, to: 'string', onError: '', onNull: '' } }, ''] },
+                          { $eq: [{ $convert: { input: { $ifNull: ['$locationId', ''] }, to: 'string', onError: '', onNull: '' } }, '$$cardLoc'] },
+                        ] },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+            { $limit: 1 },
+            { $project: { _id: 1 } },
+          ],
+          as: '_piMatch',
+        },
+      },
+      { $match: { '_piMatch.0': { $exists: false } } },
+    ] : []),
     {
       $facet: {
         rows: rowsStage,
@@ -835,6 +1005,14 @@ export async function GET(req) {
     : [];
   const cardLocationNames = new Map(cardLocations.map((location) => [String(location._id), s(location.name)]));
 
+  const cardGrcIds = stockImageReport
+    ? []
+    : [...new Set(raw.map((row) => s(row.grcId)).filter(isValidObjectId))];
+  const cardGrcs = cardGrcIds.length
+    ? await Grc.find({ _id: { $in: cardGrcIds } }).select('grcNumber').lean()
+    : [];
+  const cardGrcNumbers = new Map(cardGrcs.map((g) => [String(g._id), s(g.grcNumber)]));
+
   const cards = raw.map((r) => {
     const item = (r.itemId && itemById.get(String(r.itemId)))
       || (s(r.itemCode) && itemByCode.get(s(r.itemCode)))
@@ -847,14 +1025,15 @@ export async function GET(req) {
     const qoh = r2(r.qoh);
     const value = r2(r.value);
     const rowBarcodeImage = stockImageReport && !isExport ? imageUrl(s(r.image) || s(r.filePath), s(r.barcodeNo)) : '';
-    const imageCandidates = galleryImages?.(r) || [];
+    const rawImageCandidates = galleryImages?.(r) || [];
+    const imageCandidates = cashier ? rawImageCandidates.map(cashierImage).filter(Boolean) : rawImageCandidates;
     const age = r.age === null || r.age === undefined ? null : Math.max(0, Math.round(r.age));
     const showPricing = stockImageReport || canViewPurchasePricing;
     const rawOffer = num(r.offerPrice);
     return {
       cardKey: stockImageReport
         ? ''
-        : [s(r._id?.business), s(r._id?.location), s(r._id?.barcode), s(r._id?.unit)].join('|'),
+        : [s(r._id?.business), s(r._id?.location), cashier ? s(r.stockRowId) : s(r._id?.barcode), s(r._id?.unit)].join('|'),
       itemId: item ? String(item._id) : '',
       itemCode: s(item?.itemCode) || s(r.itemCode) || '',
       /* Item Master name wins: barcodeLabel.itemName is unreliable on legacy
@@ -878,14 +1057,13 @@ export async function GET(req) {
         designNo: s(r.designNo),
         printDescription: s(r.printDescription),
         ageCategory: ageCategoryOf(age),
-        ...(canViewPurchasePricing ? {
-          supplierDescription: s(r.supplierDescription),
-          costPriceCode: s(r.encodedPurRate),
-        } : {}),
+        grcNo: s(r.grcNo) || cardGrcNumbers.get(s(r.grcId)) || '',
+        ...(canViewSupplierDescription ? { supplierDescription: s(r.supplierDescription) } : {}),
+        ...(canViewPurchasePricing ? { costPriceCode: s(r.encodedPurRate) } : {}),
       } : {}),
       age,
-      barcodeNo: s(r.barcodeNo),
-      barcodeValue: s(r.barcodeGenerated) || s(r.barcodeNo),
+      barcodeNo: visibleBarcode(r.barcodeNo),
+      barcodeValue: cashier ? visibleBarcode(r.barcodeNo) : (s(r.barcodeGenerated) || s(r.barcodeNo)),
       stockRowId: s(r.stockRowId),
       businessId: stockImageReport ? '' : s(r._id?.business),
       locationId: stockImageReport ? '' : s(r.locationId),
@@ -917,10 +1095,9 @@ export async function GET(req) {
         designNo: card.designNo,
         printDescription: card.printDescription,
         ageCategory: card.ageCategory,
-        ...(canViewPurchasePricing ? {
-          supplierDescription: card.supplierDescription,
-          costPriceCode: card.costPriceCode,
-        } : {}),
+        grcNo: card.grcNo,
+        ...(canViewSupplierDescription ? { supplierDescription: card.supplierDescription } : {}),
+        ...(canViewPurchasePricing ? { costPriceCode: card.costPriceCode } : {}),
       } : {}),
       qoh: card.qoh,
       uom: card.uom,
@@ -942,7 +1119,7 @@ export async function GET(req) {
     pages: Math.max(1, Math.ceil(total / allowed)),
     page,
     perPage: allowed,
-    permissions: { canViewPurchasePricing },
+    permissions: { canViewPurchasePricing, canViewSupplierDescription },
     ...(isExport ? { exportPerPage, exportOffset } : {}),
   });
 }

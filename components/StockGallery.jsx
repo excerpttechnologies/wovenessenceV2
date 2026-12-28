@@ -36,7 +36,7 @@ const SORTS = [
   { k: 'value', label: 'Stock Value (high to low)', pricingOnly: true },
   { k: 'qoh', label: 'Quantity (high to low)', pricingOnly: false },
   { k: 'name', label: 'Item Name (A to Z)', pricingOnly: false },
-  { k: 'rsp', label: 'RSP (high to low)', pricingOnly: true },
+  { k: 'rsp', label: 'RSP (high to low)', pricingOnly: false },
   { k: 'rate', label: 'Purchase Rate (high to low)', pricingOnly: true },
   { k: 'age', label: 'Age (oldest first)', pricingOnly: false },
 ];
@@ -54,6 +54,7 @@ const BLANK = {
   qohMin: '', qohMax: '', rspMin: '', rspMax: '',
   rateMin: '', rateMax: '', ageMin: '', ageMax: '', age: '',
   designNo: '', supplierDescription: '',
+  noImage: false, zeroStock: false, barcodeNo: '', grcNo: '',
 };
 
 const IMAGE_REPORT_BLANK = {
@@ -199,20 +200,55 @@ const NO_PHOTOS = [];
 const failedGalleryPhotos = new Map();
 const photoFailed = url => (failedGalleryPhotos.get(url) || 0) > Date.now();
 
-function GalleryCardPhoto({ card, onZoom }) {
+function GalleryCardPhoto({ card, onZoom, onHoverPreview }) {
   const paths = useMemo(() => [...new Set((card.imageCandidates || NO_PHOTOS)
     .flatMap(url => [url, getLocalFallbackImageUrl(url)]).filter(Boolean))], [card.imageCandidates]);
   const [failed, setFailed] = useState(() => new Set());
   const [loaded, setLoaded] = useState('');
   const source = paths.find(url => !failed.has(url) && !photoFailed(url));
   const label = safeText(card.itemName || card.itemCode, 'Product image');
+  const isReady = Boolean(source && loaded === source);
+
+  const showHover = (event) => {
+    if (!isReady || !onHoverPreview) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const popupW = Math.min(360, window.innerWidth - 24);
+    const popupH = Math.min(430, window.innerHeight - 24);
+    const spaceRight = window.innerWidth - rect.right - 16;
+    const left = spaceRight >= popupW
+      ? rect.right + 12
+      : rect.left - 16 >= popupW
+        ? rect.left - popupW - 12
+        : Math.max(12, Math.min(rect.left, window.innerWidth - popupW - 12));
+    const top = Math.max(12, Math.min(rect.top, window.innerHeight - popupH - 12));
+    onHoverPreview({ card, src: source, label, left, top, width: popupW });
+  };
+
   return (
     <button
       type="button"
-      disabled={!source || loaded !== source}
+      disabled={!isReady}
       aria-label={source ? `Preview image for ${label}` : `No image available for ${safeText(card.itemCode, '')}`}
-      onClick={() => onZoom({ ...card, imageUrl: source })}
-      className="group relative flex aspect-[4/5] w-full shrink-0 items-center justify-center overflow-hidden bg-[#f4f3ef] p-1"
+      onMouseEnter={showHover}
+      onMouseLeave={() => onHoverPreview?.(null)}
+      onClick={() => {
+        onHoverPreview?.(null);
+        onZoom({ ...card, imageUrl: source });
+      }}
+      style={{
+        position: 'relative',
+        display: 'flex',
+        aspectRatio: '4 / 5',
+        width: '100%',
+        flexShrink: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+        backgroundColor: '#f4f3ef',
+        padding: 0,
+        border: 'none',
+        cursor: isReady ? 'pointer' : 'default',
+      }}
     >
       {source ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -222,7 +258,13 @@ function GalleryCardPhoto({ card, onZoom }) {
           alt={label}
           loading="lazy"
           decoding="async"
-          className="h-full w-full object-contain object-center transition-transform duration-300 ease-out group-hover:scale-[1.4]"
+          style={{
+            display: 'block',
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
+            objectPosition: 'center',
+          }}
           onLoad={() => setLoaded(source)}
           onError={() => {
             if (failedGalleryPhotos.size >= 1000) failedGalleryPhotos.delete(failedGalleryPhotos.keys().next().value);
@@ -231,21 +273,35 @@ function GalleryCardPhoto({ card, onZoom }) {
           }}
         />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-1 rounded border border-dashed border-[#cbd3dd] bg-[#f7f8fa] px-2 text-center text-[#7b8797]">
-          <span className="break-all text-xs font-bold">{safeText(card.itemCode, 'Product image')}</span>
-          <span className="text-[11px]">Image not available</span>
+        <div
+          style={{
+            display: 'flex',
+            height: '100%',
+            width: '100%',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '4px',
+            borderRadius: '4px',
+            border: '1px dashed #cbd3dd',
+            backgroundColor: '#f7f8fa',
+            padding: '8px',
+            textAlign: 'center',
+            color: '#7b8797',
+          }}
+        >
+          <span style={{ wordBreak: 'break-all', fontSize: '12px', fontWeight: 700 }}>{safeText(card.itemCode, 'Product image')}</span>
+          <span style={{ fontSize: '11px' }}>Image not available</span>
         </div>
-      )}
-      {source && loaded === source && (
-        <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100">
-          Click to enlarge
-        </span>
       )}
     </button>
   );
 }
 
-function Card({ card, onOpen, onZoom, showSupplier = false, compact = false, canViewPurchasePricing = true }) {
+function Card({
+  card, onOpen, onZoom, onHoverPreview, showSupplier = false, compact = false,
+  canViewPurchasePricing = true, canViewSupplierDescription = false,
+}) {
   const img = useImageWithFallback(compact ? '' : card.imageUrl);
   const showImage = !img.failed;
   const ageDays = card.age === null || card.age === undefined || !Number.isFinite(Number(card.age))
@@ -257,7 +313,7 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false, can
   const hasOffer = Number.isFinite(Number(card.offerPrice)) && Number(card.offerPrice) > 0;
   return (
     <article className={`min-w-0 overflow-hidden rounded-xl border border-line bg-white text-left shadow-sm transition hover:border-brand hover:shadow-md ${compact ? 'flex h-full flex-col' : ''}`}>
-      {compact ? <GalleryCardPhoto key={JSON.stringify(card.imageCandidates || NO_PHOTOS)} card={card} onZoom={onZoom} /> : <button
+      {compact ? <GalleryCardPhoto key={JSON.stringify(card.imageCandidates || NO_PHOTOS)} card={card} onZoom={onZoom} onHoverPreview={onHoverPreview} /> : <button
         type="button"
         onClick={() => showImage && onZoom({ ...card, imageUrl: img.src })}
         disabled={!showImage}
@@ -365,7 +421,13 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false, can
                 {safeText(card.designNo)}
               </dd>
             </div>
-            {canViewPurchasePricing && (
+            <div className="flex items-center justify-between gap-1">
+              <dt className="shrink-0 text-inkmuted">GRC No.</dt>
+              <dd className="truncate text-right font-medium text-ink" title={safeText(card.grcNo, '')}>
+                {safeText(card.grcNo)}
+              </dd>
+            </div>
+            {canViewSupplierDescription && (
               <div className="flex items-start justify-between gap-1">
                 <dt className="shrink-0 text-inkmuted">Sup. Desc</dt>
                 <dd className="min-w-0 truncate text-right text-ink" title={safeText(card.supplierDescription, '')}>
@@ -556,7 +618,7 @@ function Card({ card, onOpen, onZoom, showSupplier = false, compact = false, can
 
 
 function UnitsDrawer({
-  card, business, location, finYear, allLocations, stockImageReport, canViewPurchasePricing = true, onClose,
+  card, business, location, finYear, allLocations, zeroStock = false, grcNo = '', stockImageReport, canViewPurchasePricing = true, onClose,
 }) {
   const [state, setState] = useState({ loading: true, units: [], note: '', error: '' });
   const showCost = stockImageReport || canViewPurchasePricing;
@@ -571,6 +633,8 @@ function UnitsDrawer({
       finYear: finYear || '',
     });
     if (allLocations) q.set('allLocations', '1');
+    if (!stockImageReport && zeroStock) q.set('zeroStock', '1');
+    if (!stockImageReport && String(grcNo || '').trim()) q.set('grcNo', String(grcNo).trim());
     if (stockImageReport) q.set('screen', 'stock-image');
     if (stockImageReport) {
       if (card.itemId) q.set('itemId', card.itemId);
@@ -589,7 +653,7 @@ function UnitsDrawer({
       })
       .catch(() => { if (!off) setState({ loading: false, units: [], note: '', error: 'Could not reach the server.' }); });
     return () => { off = true; };
-  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.businessId, card.locationId, card.uom, business, location, finYear, allLocations, stockImageReport]);
+  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.businessId, card.locationId, card.uom, business, location, finYear, allLocations, zeroStock, grcNo, stockImageReport]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
@@ -620,6 +684,7 @@ function UnitsDrawer({
             <thead>
               <tr>
                 <th>Barcode</th>
+                {!stockImageReport && <th>GRC No</th>}
                 {!stockImageReport && <th>Batch</th>}
                 <th className="text-right">Qty / UOM</th>
                 {showCost && <th className="text-right">Cost</th>}
@@ -632,11 +697,12 @@ function UnitsDrawer({
             </thead>
             <tbody>
               {state.units.length === 0 && (
-                <tr><td colSpan={stockImageReport ? 6 : (showCost ? 9 : 7)} className="dt-empty">No units in stock.</td></tr>
+                <tr><td colSpan={stockImageReport ? 6 : (showCost ? 10 : 8)} className="dt-empty">No units in stock.</td></tr>
               )}
               {state.units.map((u) => (
                 <tr key={u.id || `${u.barcodeNo}-${u.stockDate || ''}`}>
                   <td>{safeText(u.barcodeNo)}</td>
+                  {!stockImageReport && <td>{safeText(u.grcNo, '-')}</td>}
                   {!stockImageReport && <td>{safeText(u.batchNo, '-')}</td>}
                   <td className="text-right">{u.qty} {safeText(u.uom, 'PC')}</td>
                   {showCost && <td className="text-right">{Number(u.cost || 0).toFixed(2)}</td>}
@@ -651,7 +717,7 @@ function UnitsDrawer({
             {!stockImageReport && state.units.length > 0 && (
               <tfoot>
                 <tr className="font-bold">
-                  <td colSpan={2}>Total</td>
+                  <td colSpan={3}>Total</td>
                   <td className="text-right">
                     {state.units.reduce((total, unit) => total + Number(unit.qty || 0), 0)
                       .toLocaleString('en-IN', { maximumFractionDigits: 2 })} {safeText(card.uom, 'PC')}
@@ -913,11 +979,19 @@ function UnitsDrawer({
 export default function StockGallery({ stockImageReport = false }) {
   const { user, business, location, finYear, isLocationLocked } = useScope();
   const isRoleAdmin = ADMIN_PRICING_ROLES.has(String(user?.role || '').trim());
+  const isRoleCashier = String(user?.role || '').trim() === 'Cashier';
 
-  const [meta, setMeta] = useState({ loaded: false, businesses: [], locations: [], canViewPurchasePricing: isRoleAdmin });
-  const canViewPurchasePricing = stockImageReport
-    ? true
-    : (meta.loaded ? Boolean(meta.canViewPurchasePricing) : isRoleAdmin);
+  const [meta, setMeta] = useState({
+    loaded: false,
+    businesses: [],
+    locations: [],
+    canViewPurchasePricing: isRoleAdmin,
+    canViewSupplierDescription: isRoleAdmin,
+  });
+  const canViewPurchasePricing = !isRoleCashier
+    && (stockImageReport || (meta.loaded ? Boolean(meta.canViewPurchasePricing) : isRoleAdmin));
+  const canViewSupplierDescription = !stockImageReport && !isRoleCashier
+    && (meta.loaded ? Boolean(meta.canViewSupplierDescription) : isRoleAdmin);
 
   const [draft, setDraft] = useState(stockImageReport ? IMAGE_REPORT_BLANK : BLANK);
   const [applied, setApplied] = useState(stockImageReport ? null : BLANK);
@@ -930,6 +1004,7 @@ export default function StockGallery({ stockImageReport = false }) {
   const [error, setError] = useState('');
   const [open, setOpen] = useState(null);
   const [preview, setPreview] = useState(null);
+  const [hoverPreview, setHoverPreview] = useState(null);
   const [previewZoomed, setPreviewZoomed] = useState(false);
   const [exporting, setExporting] = useState('');
 
@@ -944,7 +1019,12 @@ export default function StockGallery({ stockImageReport = false }) {
         const d = await r.json().catch(() => ({}));
         if (off) return;
         if (!r.ok) {
-          setMeta((cur) => ({ ...cur, loaded: true, canViewPurchasePricing: isRoleAdmin }));
+          setMeta((cur) => ({
+            ...cur,
+            loaded: true,
+            canViewPurchasePricing: isRoleAdmin,
+            canViewSupplierDescription: isRoleAdmin,
+          }));
           return;
         }
         setMeta({
@@ -952,10 +1032,18 @@ export default function StockGallery({ stockImageReport = false }) {
           businesses: Array.isArray(d.businesses) ? d.businesses : [],
           locations: Array.isArray(d.locations) ? d.locations : [],
           canViewPurchasePricing: Boolean(d.canViewPurchasePricing),
+          canViewSupplierDescription: Boolean(d.canViewSupplierDescription),
         });
       })
       .catch(() => {
-        if (!off) setMeta((cur) => ({ ...cur, loaded: true, canViewPurchasePricing: isRoleAdmin }));
+        if (!off) {
+          setMeta((cur) => ({
+            ...cur,
+            loaded: true,
+            canViewPurchasePricing: isRoleAdmin,
+            canViewSupplierDescription: isRoleAdmin,
+          }));
+        }
       });
     return () => { off = true; };
   }, [stockImageReport, isRoleAdmin, user?.role]);
@@ -964,16 +1052,16 @@ export default function StockGallery({ stockImageReport = false }) {
   useEffect(() => {
     if (stockImageReport || canViewPurchasePricing) return;
     setDraft((cur) => (
-      cur.rspMin || cur.rspMax || cur.rateMin || cur.rateMax
-        ? { ...cur, rspMin: '', rspMax: '', rateMin: '', rateMax: '' }
+      cur.rateMin || cur.rateMax
+        ? { ...cur, rateMin: '', rateMax: '' }
         : cur
     ));
     setApplied((cur) => (
-      cur && (cur.rspMin || cur.rspMax || cur.rateMin || cur.rateMax)
-        ? { ...cur, rspMin: '', rspMax: '', rateMin: '', rateMax: '' }
+      cur && (cur.rateMin || cur.rateMax)
+        ? { ...cur, rateMin: '', rateMax: '' }
         : cur
     ));
-    setSort((cur) => (['value', 'rsp', 'rate'].includes(cur) ? 'qoh' : cur));
+    setSort((cur) => (['value', 'rate'].includes(cur) ? 'qoh' : cur));
   }, [stockImageReport, canViewPurchasePricing]);
 
   const availableLocations = useMemo(() => {
@@ -993,38 +1081,71 @@ export default function StockGallery({ stockImageReport = false }) {
   const subgroups = useOptions(
     'product/group',
     '',
-    Boolean((stockImageReport ? business : true) && draft.groupId),
+    Boolean((!stockImageReport || business) && draft.groupId),
     draft.groupId ? { parentId: draft.groupId } : null,
   );
   const items = useOptions(
-    'item',
+    stockImageReport ? 'item' : 'item-code',
     '',
     Boolean(stockImageReport ? business : true),
     draft.subGroupId
       ? { groupId: draft.subGroupId }
       : draft.groupId
-        ? { parentGroupId: draft.groupId }
+        ? (stockImageReport ? { parentGroupId: draft.groupId } : { groupId: draft.groupId })
         : null,
   );
+  const uniqueLabelOptions = useCallback((list) => {
+    const seen = new Set();
+    const out = [];
+    for (const opt of list || []) {
+      const label = String(opt?.label || '').trim();
+      if (!label) continue;
+      const key = label.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...opt, label });
+    }
+    return out;
+  }, []);
+  const libraryGroupOptions = useMemo(
+    () => (stockImageReport ? groups.options : uniqueLabelOptions(groups.options)),
+    [stockImageReport, groups.options, uniqueLabelOptions],
+  );
+  const supplierCodeOnly = !stockImageReport && !canViewPurchasePricing;
   const suppliersRaw = useOptions(
     'supplier',
     '',
-    Boolean(stockImageReport ? business : canViewPurchasePricing),
+    Boolean(stockImageReport ? business : true),
+    !stockImageReport
+      ? (supplierCodeOnly ? { codeOnly: '1', all: '1' } : { all: '1' })
+      : null,
   );
-  const supplierOptions = useMemo(() => (
-    stockImageReport
-      ? suppliersRaw.options
-      : suppliersRaw.options.map((o) => ({
-        ...o,
-        label: o.code ? `${o.name || o.label} [${o.code}]` : (o.name || o.label),
-      }))
-  ), [stockImageReport, suppliersRaw.options]);
+  const supplierOptions = useMemo(() => {
+    if (stockImageReport) return suppliersRaw.options;
+    if (supplierCodeOnly) {
+      return suppliersRaw.options.flatMap((o) => {
+        const code = String(o.code || '').trim();
+        return code ? [{ value: code, label: `[${code}]` }] : [];
+      });
+    }
+    return suppliersRaw.options.map((o) => ({
+      ...o,
+      label: o.code ? `${o.name || o.label} [${o.code}]` : (o.name || o.label),
+    }));
+  }, [stockImageReport, supplierCodeOnly, suppliersRaw.options]);
 
   const visibleSorts = useMemo(() => (
     stockImageReport || canViewPurchasePricing
       ? SORTS
       : SORTS.filter((o) => !o.pricingOnly)
   ), [stockImageReport, canViewPurchasePricing]);
+
+  useEffect(() => {
+    if (!hoverPreview) return undefined;
+    const hideHover = () => setHoverPreview(null);
+    window.addEventListener('scroll', hideHover, true);
+    return () => window.removeEventListener('scroll', hideHover, true);
+  }, [hoverPreview]);
 
   useEffect(() => {
     if (!preview) return undefined;
@@ -1074,7 +1195,10 @@ export default function StockGallery({ stockImageReport = false }) {
     if (locList.length) q.set('location', locList.join(','));
     else q.set('allLocations', '1');
 
-    const skipKeys = new Set(['businessIds', 'location', 'age', 'rspMin', 'rspMax', 'rateMin', 'rateMax']);
+    const skipKeys = new Set([
+      'businessIds', 'location', 'age', 'rateMin', 'rateMax',
+      'noImage', 'zeroStock', 'supplierDescription',
+    ]);
     Object.entries(applied || {}).forEach(([k, v]) => {
       if (skipKeys.has(k)) return;
       if (Array.isArray(v)) { if (v.length) q.set(k, v.join(',')); }
@@ -1083,15 +1207,21 @@ export default function StockGallery({ stockImageReport = false }) {
         if (trimmed) q.set(k, trimmed);
       }
     });
+    if (canViewSupplierDescription) {
+      const desc = String(applied?.supplierDescription || '').trim();
+      if (desc) q.set('supplierDescription', desc);
+    }
+    if (applied?.noImage) q.set('noImage', '1');
+    if (applied?.zeroStock) q.set('zeroStock', '1');
     if (canViewPurchasePricing) {
-      for (const k of ['rspMin', 'rspMax', 'rateMin', 'rateMax']) {
+      for (const k of ['rateMin', 'rateMax']) {
         const trimmed = String(applied?.[k] || '').trim();
         if (trimmed) q.set(k, trimmed);
       }
     }
     if (applied?.age) q.set('ageCategory', applied.age);
     return q.toString();
-  }, [business, location, finYear, perPage, sort, applied, stockImageReport, isLocationLocked, canViewPurchasePricing]);
+  }, [business, location, finYear, perPage, sort, applied, stockImageReport, isLocationLocked, canViewPurchasePricing, canViewSupplierDescription]);
 
   const requestQuery = query(page);
   const data = stockImageReport || responseQuery === requestQuery ? response : null;
@@ -1142,7 +1272,8 @@ export default function StockGallery({ stockImageReport = false }) {
       ]
       : [
         ['QOH', 'qohMin', 'qohMax'],
-        ...(canViewPurchasePricing ? [['RSP', 'rspMin', 'rspMax'], ['Purchase Rate', 'rateMin', 'rateMax']] : []),
+        ['RSP', 'rspMin', 'rspMax'],
+        ...(canViewPurchasePricing ? [['Purchase Rate', 'rateMin', 'rateMax']] : []),
       ];
     for (const [label, minKey, maxKey] of boundChecks) {
       const minText = String(draft[minKey] || '').trim();
@@ -1162,10 +1293,18 @@ export default function StockGallery({ stockImageReport = false }) {
     setError('');
     setApplied({
       ...draft,
-      ...(!stockImageReport && !canViewPurchasePricing ? { rspMin: '', rspMax: '', rateMin: '', rateMax: '' } : {}),
-      supplierDescription: String(draft.supplierDescription || '').trim(),
+      ...(!stockImageReport && !canViewPurchasePricing ? { rateMin: '', rateMax: '' } : {}),
+      supplierDescription: canViewSupplierDescription ? String(draft.supplierDescription || '').trim() : '',
       designNo: String(draft.designNo || '').trim(),
+      barcodeNo: String(draft.barcodeNo || '').trim(),
+      grcNo: String(draft.grcNo || '').trim(),
     });
+    setPage(1);
+  }
+  function applyQuickFilter(patch) {
+    setError('');
+    setDraft((cur) => ({ ...cur, ...patch }));
+    setApplied((cur) => ({ ...(cur || BLANK), ...patch }));
     setPage(1);
   }
   function reset() {
@@ -1230,13 +1369,16 @@ export default function StockGallery({ stockImageReport = false }) {
       { h: 'Group', get: (c) => safeText(c.groupName, '') },
       { h: 'Sub Group', get: (c) => safeText(c.subGroupName, '') },
       { h: 'Barcode', get: (c) => safeText(c.barcodeNo, '') },
+      { h: 'Design No.', get: (c) => safeText(c.designNo, '') },
+      { h: 'GRC No.', get: (c) => safeText(c.grcNo, '') },
       { h: 'Location', get: (c) => safeText(c.locationName, '') },
       ...(canViewPurchasePricing ? [
         { h: 'Supplier', get: (c) => safeText(c.supplier, '') },
         { h: 'Supplier Code', get: (c) => safeText(c.supplierCode, '') },
+      ] : []),
+      ...(canViewSupplierDescription ? [
         { h: 'Supplier Description', get: (c) => safeText(c.supplierDescription, '') },
       ] : []),
-      { h: 'Design No.', get: (c) => safeText(c.designNo, '') },
       { h: 'Print Description', get: (c) => safeText(c.printDescription, '') },
       { h: 'QOH', get: (c) => Number(c.qoh || 0), num: true },
       { h: 'UOM', get: (c) => safeText(c.uom, 'PC') },
@@ -1433,7 +1575,6 @@ export default function StockGallery({ stockImageReport = false }) {
           <div className="card mb-2.5">
             <div className="card-body !p-2.5 [&_.ms-chip]:!py-0 [&_.ms-chip]:!text-[10.5px] [&_.ms-control]:!min-h-[30px] [&_.ms-control]:!py-[1px] [&_.ms-input]:!h-[24px] [&_.ms-input]:!text-[12px] [&_.ms-value]:!text-[12px]">
               {error && <div className="flash flash-err mb-2 !py-1.5 !text-[12px]">{error}</div>}
-              {/* Row 1: Business Company, Business Location, Group, Subgroup, Item Code, Supplier */}
               <div className="grid grid-cols-1 gap-x-2 gap-y-1.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
                 <ReportField label="Business Company" compact>
                   <MultiSelect
@@ -1473,10 +1614,11 @@ export default function StockGallery({ stockImageReport = false }) {
                 <ReportField label="Group Name" compact>
                   <MultiSelect
                     mode="single"
-                    options={groups.options}
+                    options={libraryGroupOptions}
                     loading={groups.loading}
                     value={draft.groupId}
                     placeholder="All Groups"
+                    maxOptions={Infinity}
                     onChange={(v) => setDraft((cur) => ({ ...cur, groupId: v, subGroupId: '', itemId: [] }))}
                   />
                 </ReportField>
@@ -1497,50 +1639,48 @@ export default function StockGallery({ stockImageReport = false }) {
                     loading={items.loading}
                     value={draft.itemId}
                     placeholder="Search item..."
+                    maxOptions={Infinity}
                     onChange={(v) => set('itemId', v)}
                   />
                 </ReportField>
                 <ReportField
                   label="Supplier"
                   compact
-                  title={!canViewPurchasePricing ? ADMIN_ONLY_TIP : undefined}
+                  title={supplierCodeOnly ? 'Filter by supplier code' : undefined}
                 >
                   <MultiSelect
                     mode="multi"
                     options={supplierOptions}
-                    loading={canViewPurchasePricing ? suppliersRaw.loading : false}
-                    disabled={!canViewPurchasePricing}
-                    value={canViewPurchasePricing ? draft.supplierId : []}
-                    placeholder={canViewPurchasePricing ? 'Name [Code]' : 'Admin only'}
+                    loading={suppliersRaw.loading}
+                    value={draft.supplierId}
+                    placeholder={canViewPurchasePricing ? 'Name [Code]' : '[Code]'}
+                    maxOptions={Infinity}
                     onChange={(v) => set('supplierId', v)}
                   />
                 </ReportField>
               </div>
-              {/* Row 2: QOH, RSP, Purchase Rate, Age, Design No., Supplier Description, Search / Reset */}
-              <div className="mt-1.5 grid grid-cols-1 items-end gap-x-2 gap-y-1.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1.05fr)_minmax(0,1.05fr)_minmax(0,0.9fr)_minmax(0,0.85fr)_minmax(0,1.2fr)_auto]">
+              <div
+                className={`mt-1.5 grid grid-cols-1 items-end gap-x-2 gap-y-1.5 sm:grid-cols-2 md:grid-cols-3 ${
+                  isRoleCashier
+                    ? 'lg:grid-cols-[repeat(4,minmax(0,1fr))_auto]'
+                    : 'lg:grid-cols-[repeat(6,minmax(0,1fr))_auto]'
+                }`}
+              >
                 <Bound label="QOH (From - To)" minKey="qohMin" maxKey="qohMax" f={draft} set={set} compact onEnter={search} />
-                <Bound
-                  label="RSP (From - To)"
-                  minKey="rspMin"
-                  maxKey="rspMax"
-                  f={draft}
-                  set={set}
-                  compact
-                  disabled={!canViewPurchasePricing}
-                  title={!canViewPurchasePricing ? ADMIN_ONLY_TIP : undefined}
-                  onEnter={search}
-                />
-                <Bound
-                  label="Purchase Rate (From - To)"
-                  minKey="rateMin"
-                  maxKey="rateMax"
-                  f={draft}
-                  set={set}
-                  compact
-                  disabled={!canViewPurchasePricing}
-                  title={!canViewPurchasePricing ? ADMIN_ONLY_TIP : undefined}
-                  onEnter={search}
-                />
+                <Bound label="RSP (From - To)" minKey="rspMin" maxKey="rspMax" f={draft} set={set} compact onEnter={search} />
+                {!isRoleCashier && (
+                  <Bound
+                    label="Purchase Rate (From - To)"
+                    minKey="rateMin"
+                    maxKey="rateMax"
+                    f={draft}
+                    set={set}
+                    compact
+                    disabled={!canViewPurchasePricing}
+                    title={!canViewPurchasePricing ? ADMIN_ONLY_TIP : undefined}
+                    onEnter={search}
+                  />
+                )}
                 <ReportField label="Age" compact>
                   <select
                     className="f-input !h-[30px] !px-2 !py-0.5 !text-[12px]"
@@ -1562,15 +1702,19 @@ export default function StockGallery({ stockImageReport = false }) {
                     onKeyDown={(e) => { if (e.key === 'Enter') search(); }}
                   />
                 </ReportField>
-                <ReportField label="Supplier Description" compact>
-                  <input
-                    className="f-input !h-[30px] !px-2 !py-0.5 !text-[12px]"
-                    placeholder="Search supplier description..."
-                    value={draft.supplierDescription}
-                    onChange={(e) => set('supplierDescription', e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') search(); }}
-                  />
-                </ReportField>
+                {!isRoleCashier && (
+                  <ReportField label="Supplier Description" compact>
+                    <input
+                      className="f-input !h-[30px] !px-2 !py-0.5 !text-[12px] disabled:bg-[#f2f4f8]"
+                      placeholder={canViewSupplierDescription ? 'Search supplier description...' : 'Admin only'}
+                      disabled={!canViewSupplierDescription}
+                      title={!canViewSupplierDescription ? ADMIN_ONLY_TIP : undefined}
+                      value={canViewSupplierDescription ? draft.supplierDescription : ''}
+                      onChange={(e) => set('supplierDescription', e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') search(); }}
+                    />
+                  </ReportField>
+                )}
                 <div className="flex items-center gap-1.5 whitespace-nowrap">
                   <button type="button" className="btn btn-primary !h-[30px] !px-3 !text-[12px]" onClick={search} disabled={loading}>
                     {loading ? <span className="spin" /> : <Icon name="search" size={13} />} Search
@@ -1602,6 +1746,197 @@ export default function StockGallery({ stockImageReport = false }) {
               ) : <b className="text-[17px]">{t.value ?? '0'}</b>}
             </div>
           ))}
+        </div>
+      )}
+
+      {!stockImageReport && (
+        <div
+          style={{
+            marginBottom: '10px',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: '12px',
+            borderRadius: '8px',
+            border: '1px solid #d9e1ec',
+            backgroundColor: '#ffffff',
+            padding: '8px 12px',
+          }}
+        >
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              cursor: 'pointer',
+              fontSize: '12.5px',
+              fontWeight: 500,
+              color: draft.noImage ? '#0f4c81' : '#1e293b',
+              userSelect: 'none',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(draft.noImage)}
+              onChange={(e) => applyQuickFilter({ noImage: e.target.checked })}
+              style={{ width: '15px', height: '15px', accentColor: '#2563a9', cursor: 'pointer' }}
+            />
+            <span>Barcode Without Image</span>
+          </label>
+
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              cursor: 'pointer',
+              fontSize: '12.5px',
+              fontWeight: 500,
+              color: draft.zeroStock ? '#0f4c81' : '#1e293b',
+              userSelect: 'none',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(draft.zeroStock)}
+              onChange={(e) => applyQuickFilter({ zeroStock: e.target.checked })}
+              style={{ width: '15px', height: '15px', accentColor: '#2563a9', cursor: 'pointer' }}
+            />
+            <span>Enable Zero Stock</span>
+          </label>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <label
+              htmlFor="library-barcode-no-filter"
+              style={{
+                fontSize: '12px',
+                fontWeight: 500,
+                color: '#475569',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Barcode
+            </label>
+            <input
+              id="library-barcode-no-filter"
+              type="text"
+              placeholder="Enter Barcode (e.g. 9A1135)"
+              value={draft.barcodeNo || ''}
+              onChange={(e) => set('barcodeNo', e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  applyQuickFilter({
+                    barcodeNo: String(draft.barcodeNo || '').trim(),
+                    grcNo: String(draft.grcNo || '').trim(),
+                  });
+                }
+              }}
+              style={{
+                height: '30px',
+                width: '175px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#ffffff',
+                padding: '0 8px',
+                fontSize: '12px',
+                color: '#0f172a',
+                outline: 'none',
+              }}
+            />
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <label
+              htmlFor="library-grc-no-filter"
+              style={{
+                fontSize: '12px',
+                fontWeight: 500,
+                color: '#475569',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              GRCNO
+            </label>
+            <input
+              id="library-grc-no-filter"
+              type="text"
+              placeholder="Enter GRC No (e.g. 05178)"
+              value={draft.grcNo || ''}
+              onChange={(e) => set('grcNo', e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  applyQuickFilter({
+                    barcodeNo: String(draft.barcodeNo || '').trim(),
+                    grcNo: String(draft.grcNo || '').trim(),
+                  });
+                }
+              }}
+              style={{
+                height: '30px',
+                width: '175px',
+                borderRadius: '6px',
+                border: '1px solid #cbd5e1',
+                backgroundColor: '#ffffff',
+                padding: '0 8px',
+                fontSize: '12px',
+                color: '#0f172a',
+                outline: 'none',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => applyQuickFilter({
+                barcodeNo: String(draft.barcodeNo || '').trim(),
+                grcNo: String(draft.grcNo || '').trim(),
+              })}
+              disabled={loading}
+              style={{
+                height: '30px',
+                borderRadius: '6px',
+                border: '1px solid #2563a9',
+                backgroundColor: '#2563a9',
+                color: '#ffffff',
+                padding: '0 10px',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: loading ? 'not-allowed' : 'pointer',
+                opacity: loading ? 0.65 : 1,
+              }}
+            >
+              Apply
+            </button>
+            {(draft.barcodeNo || applied?.barcodeNo || draft.grcNo || applied?.grcNo) ? (
+              <button
+                type="button"
+                onClick={() => applyQuickFilter({ barcodeNo: '', grcNo: '' })}
+                title="Clear Barcode and GRCNO filters"
+                style={{
+                  height: '30px',
+                  borderRadius: '6px',
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#f8fafc',
+                  color: '#475569',
+                  padding: '0 8px',
+                  fontSize: '12px',
+                  cursor: 'pointer',
+                }}
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
         </div>
       )}
 
@@ -1670,7 +2005,10 @@ export default function StockGallery({ stockImageReport = false }) {
               showSupplier={stockImageReport}
               compact={!stockImageReport}
               canViewPurchasePricing={stockImageReport || canViewPurchasePricing}
+              canViewSupplierDescription={!stockImageReport && canViewSupplierDescription}
+              onHoverPreview={setHoverPreview}
               onZoom={(card) => {
+                setHoverPreview(null);
                 setPreview({ ...card, galleryScopeKey });
                 setPreviewZoomed(false);
               }}
@@ -1698,10 +2036,102 @@ export default function StockGallery({ stockImageReport = false }) {
           location={stockImageReport ? (applied?.location || location) : (Array.isArray(applied?.location) ? applied.location.join(',') : '')}
           finYear={finYear}
           allLocations={stockImageReport ? (!isLocationLocked && !applied?.location) : (!applied?.location?.length)}
+          zeroStock={Boolean(applied?.zeroStock)}
+          grcNo={applied?.grcNo || ''}
           stockImageReport={stockImageReport}
           canViewPurchasePricing={stockImageReport || canViewPurchasePricing}
           onClose={() => setOpen(null)}
         />
+      )}
+
+      {hoverPreview && !preview && (
+        <>
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 9998,
+              backgroundColor: 'rgba(15, 23, 42, 0.55)',
+              pointerEvents: 'none',
+            }}
+          />
+          <div
+            style={{
+              position: 'fixed',
+              left: `${hoverPreview.left}px`,
+              top: `${hoverPreview.top}px`,
+              width: `${hoverPreview.width}px`,
+              zIndex: 9999,
+              pointerEvents: 'none',
+              borderRadius: '10px',
+              border: '1px solid #cbd5e1',
+              backgroundColor: '#ffffff',
+              boxShadow: '0 22px 50px rgba(15, 23, 42, 0.45)',
+              overflow: 'hidden',
+            }}
+          >
+          <div
+            style={{
+              backgroundColor: '#f4f3ef',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '8px',
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={hoverPreview.src}
+              alt={hoverPreview.label}
+              style={{
+                display: 'block',
+                maxWidth: '100%',
+                maxHeight: '340px',
+                width: 'auto',
+                height: 'auto',
+                objectFit: 'contain',
+                borderRadius: '6px',
+              }}
+            />
+          </div>
+          <div
+            style={{
+              borderTop: '1px solid #e2e8f0',
+              padding: '6px 10px',
+              backgroundColor: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              fontSize: '12px',
+            }}
+          >
+            <span
+              style={{
+                fontWeight: 600,
+                color: '#0f172a',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {hoverPreview.label}
+            </span>
+            {hoverPreview.card?.barcodeNo ? (
+              <span
+                style={{
+                  fontFamily: 'monospace',
+                  fontWeight: 700,
+                  color: '#2563a9',
+                  flexShrink: 0,
+                }}
+              >
+                {hoverPreview.card.barcodeNo}
+              </span>
+            ) : null}
+          </div>
+          </div>
+        </>
       )}
 
       {preview && (stockImageReport || preview.galleryScopeKey === galleryScopeKey) && (
