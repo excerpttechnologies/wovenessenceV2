@@ -192,11 +192,23 @@ export default function GrtPrintDocument({ row, printData }) {
   const supplierAddress = postalLines(printData.parcel?.recipient, true);
   const supplierGstNo = dash(row.vendorGstNo || printData.vendorGstNo);
 
+  const isSeries12OrAbove = (code) => {
+    const m = String(code ?? '').trim().match(/^(\d+)[A-Za-z]/);
+    return Boolean(m && Number(m[1]) >= 12);
+  };
+  const showRefCols = items.some((item) => isSeries12OrAbove(item?.barcodeNo));
+  const hiddenCount = showRefCols ? 0 : 3;
+  const colCount = 12 - hiddenCount;
+
   /* Interstate (IGST) vs intrastate (CGST/SGST) determined dynamically from
      the 2-digit GST state codes on the supplier GSTIN vs company GSTIN. */
   const supStateCode = String(supplierGstNo || '').match(/^\d{2}/)?.[0] || '';
   const coStateCode = String(b.gstin || '').match(/^\d{2}/)?.[0] || '';
-  const isIgst = Boolean(supStateCode && coStateCode && supStateCode !== coStateCode);
+  const isIgst = row.printSettings?.taxMode === 'igst'
+    ? true
+    : row.printSettings?.taxMode === 'cgst_sgst'
+      ? false
+      : Boolean(supStateCode && coStateCode && supStateCode !== coStateCode);
 
   const hsnRows = [...hsnMap.values()].map((r) => {
     if (isIgst) return { ...r, igst: num(r.tax.toFixed(2)), cgst: 0, sgst: 0 };
@@ -269,32 +281,48 @@ export default function GrtPrintDocument({ row, printData }) {
         </div>
 
         {/* ------------------------------------------------ the items ----- */}
-        <table className="prn-tbl grt-tbl">
+        <table className={`prn-tbl grt-tbl${showRefCols ? '' : ' grt-tbl-compact'}`}>
           <colgroup>
-            <col className="c-sl" /><col className="c-bc" /><col className="c-reference" />
-            <col className="c-ref-sl" /><col className="c-description" /><col className="c-reason" />
-            <col className="c-hsn" /><col className="c-qty" /><col className="c-amt" />
-            <col className="c-disc" /><col className="c-amt" /><col className="c-amt" />
+            <col className="c-sl" />
+            <col className="c-bc" />
+            {showRefCols && <col className="c-reference" />}
+            {showRefCols && <col className="c-ref-sl" />}
+            {showRefCols && <col className="c-description" />}
+            <col className="c-reason" />
+            <col className="c-hsn" />
+            <col className="c-qty" />
+            <col className="c-amt" />
+            <col className="c-disc" />
+            <col className="c-amt" />
+            <col className={showRefCols ? 'c-amt' : 'c-netval'} />
           </colgroup>
           <thead>
             <tr>
-              <th>SL NO.</th><th>BARCODE</th><th>REF INV NUMBER</th><th>REF SL NO.</th>
-              <th>SUPPLIER DESC</th><th>REASON FOR DEFECT</th><th>HSN</th><th>QTY</th>
-              <th className="grt-n">PUR</th><th className="grt-n">DISC</th>
-              <th className="grt-n">NET</th><th className="grt-n">NET VALUE</th>
+              <th>SL NO.</th>
+              <th>BARCODE</th>
+              {showRefCols && <th>REF INV NUMBER</th>}
+              {showRefCols && <th>REF SL NO.</th>}
+              {showRefCols && <th>SUPPLIER DESC</th>}
+              <th>REASON FOR DEFECT</th>
+              <th>HSN</th>
+              <th>QTY</th>
+              <th className="grt-n">PUR</th>
+              <th className="grt-n">DISC</th>
+              <th className="grt-n">NET</th>
+              <th className="grt-n">NET VALUE</th>
             </tr>
           </thead>
           <tbody>
             {lines.length === 0 && (
-              <tr><td colSpan={12} className="grt-none">No items on this return.</td></tr>
+              <tr><td colSpan={colCount} className="grt-none">No items on this return.</td></tr>
             )}
             {lines.map((r) => (
               <tr key={r.sl}>
                 <td className="grt-c">{r.sl}</td>
                 <td>{r.barcode}</td>
-                <td className="grt-wrap">{r.supplierInvoiceNo}</td>
-                <td className="grt-c">{r.supplierInvoiceLineNo}</td>
-                <td className="grt-wrap">{r.supplierDescription}</td>
+                {showRefCols && <td className="grt-wrap">{r.supplierInvoiceNo}</td>}
+                {showRefCols && <td className="grt-c">{r.supplierInvoiceLineNo}</td>}
+                {showRefCols && <td className="grt-wrap">{r.supplierDescription}</td>}
                 <td className="grt-wrap">
                   {r.returnReason && <div className="grt-reason">{r.returnReason}</div>}
                   {r.remarks && <div className="grt-remarks">{r.remarks}</div>}
@@ -311,7 +339,7 @@ export default function GrtPrintDocument({ row, printData }) {
                 in paged media and would reprint at the bottom of every sheet.
                 This belongs once, under the last line. */}
             <tr className="grt-total">
-              <td colSpan={7}>Total</td>
+              <td colSpan={7 - hiddenCount}>Total</td>
               <td className="grt-n">{num(row.qty ?? totalQty).toFixed(2)}</td>
               <td colSpan={3} />
               <td className="grt-n">{money(totalTaxable)}</td>

@@ -1294,6 +1294,16 @@ html {
   .grt-tbl .c-disc { width: 5%; }
   .grt-tbl .c-amt { width: 7.5%; }
 
+  /* 9-column GRT layout (when all barcodes are below 12 series: hides refInvNo, refSlNo, supplierDesc) */
+  .grt-tbl.grt-tbl-compact .c-sl { width: 5%; }
+  .grt-tbl.grt-tbl-compact .c-bc { width: 11%; }
+  .grt-tbl.grt-tbl-compact .c-reason { width: 31%; }
+  .grt-tbl.grt-tbl-compact .c-hsn { width: 8%; }
+  .grt-tbl.grt-tbl-compact .c-qty { width: 7.5%; }
+  .grt-tbl.grt-tbl-compact .c-amt { width: 9%; }
+  .grt-tbl.grt-tbl-compact .c-disc { width: 7.5%; }
+  .grt-tbl.grt-tbl-compact .c-netval { width: 12%; }
+
   /* Give tax amounts more room than percentages. */
   .grt-tax .x-hsn { width: 15%; }
   .grt-tax .x-tax { width: 19%; }
