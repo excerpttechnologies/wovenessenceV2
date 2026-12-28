@@ -1694,6 +1694,13 @@ function ProductView({ row, filters = [] }) {
   );
 }
 
+function productSelectionQuery(query) {
+  const params = new URLSearchParams(query);
+  for (const key of ['page', 'perPage', 'sortBy', 'sortDir']) params.delete(key);
+  params.sort();
+  return params;
+}
+
 export default function ProductEccomPage() {
   const router = useRouter();
   const { business, location, businessReady } = useScope();
@@ -1736,17 +1743,18 @@ export default function ProductEccomPage() {
   }, []);
 
   const handleListResult = useCallback((result) => {
-    setListResult({
+    setListResult((current) => ({
       query: result.query,
       total: Math.max(0, Number(result.total) || 0),
-    });
+      eligibleTotal: current && productSelectionQuery(current.query).toString()
+        === productSelectionQuery(result.query).toString() ? current.eligibleTotal : undefined,
+    }));
   }, []);
 
   const selectAllFilteredProducts = useCallback(async () => {
     if (!listResult?.query || !listResult.total || selectingAll) return;
     const requestId = ++selectionRequestRef.current;
-    const params = new URLSearchParams(listResult.query);
-    ['page', 'perPage', 'sortBy', 'sortDir'].forEach((key) => params.delete(key));
+    const params = productSelectionQuery(listResult.query);
     params.set('selectionOnly', '1');
     setSelectingAll(true);
     setBulkMessage(null);
@@ -1766,8 +1774,23 @@ export default function ProductEccomPage() {
         },
       ]).filter(([id]) => id));
       setSelectedProducts(next);
+      const skippedBelow = Number(result.skippedBelowMinQtyCount) || 0;
+      const skippedNoImg = Number(result.skippedNoImageCount) || 0;
+      if (skippedBelow > 0 || skippedNoImg > 0) {
+        const parts = [`${next.size} eligible product${next.size === 1 ? '' : 's'} selected`];
+        if (skippedBelow > 0) parts.push(`${skippedBelow} skipped (qty below 4.5m)`);
+        if (skippedNoImg > 0) parts.push(`${skippedNoImg} skipped (no image)`);
+        setBulkMessage({
+          tone: next.size > 0 ? 'warning' : 'error',
+          text: parts.join(' · ') + '.',
+        });
+      }
       setListResult((current) => current
-        ? { ...current, total: Math.max(0, Number(result.total) || 0) }
+        ? {
+          ...current,
+          total: Math.max(0, Number(result.total) || 0),
+          eligibleTotal: Math.max(0, Number(result.eligibleTotal) || next.size),
+        }
         : current);
     } catch (error) {
       if (requestId === selectionRequestRef.current) {
@@ -2138,13 +2161,13 @@ export default function ProductEccomPage() {
             type="button"
             className="btn !h-7 !px-2.5 !text-[12px]"
             disabled={selectingAll || bulkSaving || !listResult.total}
-            onClick={selectedProducts.size === listResult.total && listResult.total > 0
+            onClick={selectedProducts.size > 0 && selectedProducts.size === (listResult.eligibleTotal ?? listResult.total)
               ? clearProductSelection
               : selectAllFilteredProducts}
           >
             {selectingAll
               ? 'Selecting...'
-              : selectedProducts.size === listResult.total && listResult.total > 0
+              : selectedProducts.size > 0 && selectedProducts.size === (listResult.eligibleTotal ?? listResult.total)
                 ? 'Unselect All'
                 : 'Select All'}
           </button>
@@ -2299,25 +2322,56 @@ export default function ProductEccomPage() {
           sortable: false,
           thClass: 'w-[1%] whitespace-nowrap text-center !px-1.5',
           tdClass: 'w-[1%] whitespace-nowrap text-center !px-1.5 !py-1',
-          render: (row) => (
-            <input
-              type="checkbox"
-              checked={selectedProducts.has(row._id)}
-              disabled={selectingAll}
-              aria-label={`Select product ${row.barcode || row.displayName || row._id}`}
-              onChange={() => {
-                setSelectedProducts((current) => {
-                  const next = new Map(current);
-                  if (next.has(row._id)) next.delete(row._id);
-                  else next.set(row._id, {
-                    barcode: String(row.barcode || '').trim(),
-                    itemId: String(row.itemId || '').trim(),
+          render: (row) => {
+            const disabledReason = String(row.selectionDisabledReason || '').trim();
+            if (disabledReason) {
+              return (
+                <span
+                  title={disabledReason}
+                  onClick={() => {
+                    setBulkMessage({
+                      tone: 'warning',
+                      text: `${row.barcode || row.displayName || 'Product'}: ${disabledReason}`,
+                    });
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '4px',
+                    cursor: 'not-allowed',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={false}
+                    disabled
+                    aria-label={`${row.barcode || row.displayName || row._id} disabled: ${disabledReason}`}
+                    style={{ pointerEvents: 'none', opacity: 0.4 }}
+                  />
+                </span>
+              );
+            }
+            return (
+              <input
+                type="checkbox"
+                checked={selectedProducts.has(row._id)}
+                disabled={selectingAll}
+                aria-label={`Select product ${row.barcode || row.displayName || row._id}`}
+                onChange={() => {
+                  setSelectedProducts((current) => {
+                    const next = new Map(current);
+                    if (next.has(row._id)) next.delete(row._id);
+                    else next.set(row._id, {
+                      barcode: String(row.barcode || '').trim(),
+                      itemId: String(row.itemId || '').trim(),
+                    });
+                    return next;
                   });
-                  return next;
-                });
-              }}
-            />
-          ),
+                }}
+              />
+            );
+          },
         },
         ...gridFields.map((field) => columnFor(field, productTypeLabels, filterLabels)),
       ],

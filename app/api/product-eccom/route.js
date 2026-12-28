@@ -7098,6 +7098,8 @@ async function listAllErpBarcodes({
       status: 1,
       qtyNum: 1,
       qty: 1,
+      uom: 1,
+      uomType: 1,
     },
   }).toArray();
   const products = await productCollection.find(
@@ -7243,6 +7245,8 @@ async function listAllErpBarcodes({
       salesCount: product?.salesCount || 0,
       dbQty: liveQty,
       requiredQty,
+      uom: trimmed(barcodeRow.uom),
+      uomType: trimmed(barcodeRow.uomType).toUpperCase(),
       createdAt: product?.createdAt || barcodeRow.createdAt,
       updatedAt: product?.updatedAt || barcodeRow.updatedAt,
       _searchText: [
@@ -7277,29 +7281,35 @@ async function listAllErpBarcodes({
       sensitivity: 'base',
     });
   });
-  const total = filtered.length;
-  if (selectionOnly) {
-    return {
-      rows: filtered.map((row) => ({
-        _id: row._id,
-        barcode: row.barcode,
-        itemId: String(row.itemId || ''),
-      })),
-      total,
-    };
-  }
-  const rows = filtered.slice((page - 1) * perPage, page * perPage);
+  const MIN_ECOM_METER_QTY = 4.5;
+  const meterOrFabricFlag = (row) => {
+    const typeUpper = String(row?.productType || '').trim().toUpperCase();
+    const uomUpper = String(row?.uomType || '').trim().toUpperCase();
+    const uomText = String(row?.uom || '').trim().toUpperCase();
+    return uomUpper === 'MTR'
+      || /(^|[^A-Z])(MTR|MTS|METER|METRE|METERS|METRES)([^A-Z]|$)/.test(uomText)
+      || typeUpper === 'FABRICS'
+      || typeUpper === 'PLAIN FABRICS';
+  };
+  const selectionDisabledReasonOf = (row) => {
+    const qty = Number(row?.requiredQty ?? row?.dbQty);
+    const belowMinMeter = meterOrFabricFlag(row) && (!Number.isFinite(qty) || qty < MIN_ECOM_METER_QTY);
+    const noImage = !String(row?.barcodeImage || '').trim();
+    if (belowMinMeter && noImage) {
+      return `Quantity is below ${MIN_ECOM_METER_QTY}m and no image is available.`;
+    }
+    if (belowMinMeter) {
+      return `Quantity is below ${MIN_ECOM_METER_QTY}m (current: ${Number.isFinite(qty) ? qty : 0}).`;
+    }
+    if (noImage) {
+      return 'No image available for this barcode.';
+    }
+    return '';
+  };
 
-  /* Staff-uploaded photos live in `productImage` (written by the mobile app),
-     keyed by the barcode they were shot against - a source the barcode row
-     itself does not carry. They were only ever read by the single-barcode
-     lookup, so a product whose photo came from the app showed no image in this
-     listing at all. Fill only this page's rows that have no photo of their own,
-     matched strictly on the row's own barcode first (then the item code), so a
-     photo can never land on another product. Records that carry inline
-     imageData instead of a URL cannot be served and are skipped. */
-  const missingPhoto = rows.filter((row) => !row.barcodeImage);
-  if (missingPhoto.length) {
+  async function fillUploadedProductImages(targetRows) {
+    const missingPhoto = targetRows.filter((row) => !row.barcodeImage);
+    if (!missingPhoto.length) return;
     const wantedBarcodes = [...new Set(missingPhoto
       .map((row) => String(row.barcode || '').trim())
       .filter(Boolean))];
@@ -7328,13 +7338,59 @@ async function listAllErpBarcodes({
       const codeKey = String(photo.itemCode || '').trim().toLowerCase();
       if (codeKey && !photoByItemCode.has(codeKey)) photoByItemCode.set(codeKey, url);
     });
-    rows.forEach((row) => {
+    targetRows.forEach((row) => {
       if (row.barcodeImage) return;
       row.barcodeImage = photoByBarcode.get(String(row.barcode || '').trim().toLowerCase())
         || photoByItemCode.get(String(row.ecommItemCode || '').trim().toLowerCase())
         || '';
     });
   }
+
+  const total = filtered.length;
+  if (selectionOnly) {
+    let skippedBelowMinQtyCount = 0;
+    const qtyEligible = [];
+    for (const row of filtered) {
+      const qty = Number(row?.requiredQty ?? row?.dbQty);
+      if (meterOrFabricFlag(row) && (!Number.isFinite(qty) || qty < MIN_ECOM_METER_QTY)) {
+        skippedBelowMinQtyCount += 1;
+      } else {
+        qtyEligible.push(row);
+      }
+    }
+    await fillUploadedProductImages(qtyEligible);
+    let skippedNoImageCount = 0;
+    const eligibleRows = [];
+    for (const row of qtyEligible) {
+      if (!String(row?.barcodeImage || '').trim()) {
+        skippedNoImageCount += 1;
+      } else {
+        eligibleRows.push(row);
+      }
+    }
+    return {
+      rows: eligibleRows.map((row) => ({
+        _id: row._id,
+        barcode: row.barcode,
+        itemId: String(row.itemId || ''),
+      })),
+      total,
+      eligibleTotal: eligibleRows.length,
+      skippedBelowMinQtyCount,
+      skippedNoImageCount,
+    };
+  }
+  const rows = filtered.slice((page - 1) * perPage, page * perPage);
+
+  /* Staff-uploaded photos live in `productImage` (written by the mobile app),
+     keyed by the barcode they were shot against - a source the barcode row
+     itself does not carry. They were only ever read by the single-barcode
+     lookup, so a product whose photo came from the app showed no image in this
+     listing at all. Fill only this page's rows that have no photo of their own,
+     matched strictly on the row's own barcode first (then the item code), so a
+     photo can never land on another product. Records that carry inline
+     imageData instead of a URL cannot be served and are skipped. */
+  await fillUploadedProductImages(rows);
 
   const allFilterKeys = isBusinessScoped
     ? await getValidFilterKeys(businessId, { includeInactive: true })
@@ -7367,6 +7423,7 @@ async function listAllErpBarcodes({
       delete row._searchText;
       return {
         ...row,
+        selectionDisabledReason: selectionDisabledReasonOf(row),
         ...Object.fromEntries(allFilterKeys.map((key) => [
           `${key}Display`,
           formatClassificationDisplay(row[key], classificationNameById),
