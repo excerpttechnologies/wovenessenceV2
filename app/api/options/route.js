@@ -13087,6 +13087,12 @@ export async function GET(req) {
           const siblingIds = await ProductGroup.distinct('_id', nameFilter);
           resolvedParentIds = [...new Set([...parentIds, ...siblingIds.map(String)])];
         }
+        const childFilter = { parentId: { $in: resolvedParentIds } };
+        if (filter.businessId) childFilter.businessId = filter.businessId;
+        const childIds = await ProductGroup.distinct('_id', childFilter);
+        if (childIds.length) {
+          resolvedParentIds = [...new Set([...resolvedParentIds, ...childIds.map(String)])];
+        }
       }
       filter[entry.parentField] = resolvedParentIds.length === 1 ? resolvedParentIds[0] : { $in: resolvedParentIds };
     }
@@ -13198,6 +13204,11 @@ export async function GET(req) {
   }
 
   if (entry.kind) filter.contactKind = entry.kind;
+  const supplierCodeOnly = ref === 'supplier'
+    && (isCashierRole(session.role) || sp.get('codeOnly') === '1');
+  if (supplierCodeOnly) {
+    (filter.$and ||= []).push({ contactId: { $nin: ['', null] } });
+  }
   /* a ref can narrow its own pool - see 'delivery-unassigned' */
   if (entry.where) Object.assign(filter, entry.where);
  
@@ -13206,7 +13217,11 @@ export async function GET(req) {
   const q = (sp.get('q') || '').trim();
   if (q) {
     const rx = { $regex: escapeRegex(q), $options: 'i' };
-    if (ref === 'customer') {
+    if (supplierCodeOnly) {
+      /* Code-only supplier mode: search only contactId so supplier names cannot
+         be probed or inferred through the search query. */
+      (filter.$and ||= []).push({ contactId: rx });
+    } else if (ref === 'customer') {
       const phoneQuery = isPhoneSearch(q);
       const normDigits = normalizePhone(q);
       const rawDigits = q.replace(/\D+/g, '');
@@ -13276,8 +13291,27 @@ export async function GET(req) {
     : { [label]: 1 };
  
   const rowsQuery = Model.find(filter).sort(sort);
-  if (!entry.includeAll) rowsQuery.limit(200);
+  if (supplierCodeOnly) rowsQuery.select('_id contactId');
+  if (!entry.includeAll && !(ref === 'supplier' && sp.get('all') === '1')) rowsQuery.limit(200);
   const rows = await rowsQuery.lean();
+
+  if (supplierCodeOnly) {
+    const seenCodes = new Set();
+    const codeOptions = [];
+    for (const r of rows) {
+      const code = String(r.contactId ?? '').trim();
+      if (!code) continue;
+      const key = code.toLowerCase();
+      if (seenCodes.has(key)) continue;
+      seenCodes.add(key);
+      codeOptions.push({
+        value: code,
+        label: `[${code}]`,
+        code,
+      });
+    }
+    return json({ options: codeOptions });
+  }
 
   /* label, or the fallback name fields, or "(untitled)" - see nameFallback */
   const textOf = (r) => {
