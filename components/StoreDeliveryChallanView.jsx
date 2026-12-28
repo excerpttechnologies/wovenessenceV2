@@ -56,8 +56,8 @@ const statusTone = (r) => {
 
 /* Same eligibility the listing always applied: an invoiced, received or
    cancelled challan keeps View and Print only. */
-const editEligible = (r) => !(r.status === 'cancelled' || r.salesInvoiceId || r.status === 'invoiced');
-const deleteEligible = (r) => !(r.receivedAt || r.salesInvoiceId || r.status === 'cancelled' || r.status === 'invoiced');
+const editEligible = (r) => !(r.status === 'cancelled' || r.salesInvoiceId || r.hasSalesInvoice || r.status === 'invoiced');
+const deleteEligible = (r) => !(r.receivedAt || r.salesInvoiceId || r.hasSalesInvoice || r.status === 'cancelled' || r.status === 'invoiced');
 
 const FILTERS = [
   { k: 'toLocationId', label: 'Destination Store', type: 'ref', ref: 'companylocations', placeholder: 'Select Store' },

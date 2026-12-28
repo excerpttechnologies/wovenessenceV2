@@ -11,6 +11,8 @@ import CompanyLocation from '@/models/CompanyLocation';
 import { loadReturnAllocations } from '@/lib/interStoreReturnAllocations';
 import { dispatchInterStoreRdc } from '@/lib/interStoreRdc';
 import { deriveReceivingStatus, InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
+import { cashierRdcAllocation } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { storeMenuProfile } from '@/lib/storeLocations';
 
 const json = (d, s = 200) => Response.json(d, { status: s, headers: { 'Cache-Control': 'private, no-store' } });
@@ -21,6 +23,7 @@ export async function GET(req) {
   if (!session) return json({ error: 'Unauthorized' }, 401);
 
   const sp = new URL(req.url).searchParams;
+  const cashier = isCashierRole(session.role);
   await dbConnect();
 
   const scope = await resolveAuthorizedScope(session, {
@@ -58,19 +61,23 @@ export async function GET(req) {
       barcode,
       search,
       includeDisplay: true,
+      cashierDisplay: cashier,
       metadataOnly: sp.get('metadataOnly') === '1',
     });
 
     const page = Math.max(1, parseInt(sp.get('page'), 10) || 1);
     const perPage = 50;
-    const rows = barcode ? result.rows : result.rows.slice((page - 1) * perPage, page * perPage);
+    const visible = cashier
+      ? result.rows.map(cashierRdcAllocation).filter(Boolean)
+      : result.rows.map(({ allocations, ...row }) => row);
+    const rows = barcode ? visible : visible.slice((page - 1) * perPage, page * perPage);
     return json({
       stockPoints: result.stockPoints,
       stockPointId: result.pointId || '',
-      rows: rows.map(({ allocations, ...row }) => row),
+      rows,
       page,
-      total: result.rows.length,
-      totalPages: Math.max(1, Math.ceil(result.rows.length / perPage)),
+      total: visible.length,
+      totalPages: Math.max(1, Math.ceil(visible.length / perPage)),
     });
   }
 
@@ -168,7 +175,7 @@ export async function GET(req) {
       _id: String(dc._id),
       dcNo: dc.dcNo || '',
       dcDate: dc.dcDate || dc.createdAt,
-      originalDcNos: origDcs,
+      originalDcNos: cashier ? origDcs.filter(no => typeof no === 'string') : origDcs,
       fromBusinessName: bizMap.get(String(dc.businessId || '')) || '',
       fromLocationName: locMap.get(String(dc.locationId || '')) || '',
       toBusinessName: bizMap.get(String(dc.toBusinessId || '')) || '',
@@ -179,9 +186,11 @@ export async function GET(req) {
       itemCount: Array.isArray(dc.items) ? dc.items.length : 0,
       status: dc.status === 'cancelled' ? 'cancelled' : deriveReceivingStatus(dc),
       financialStatus: dc.financialStatus || 'sales_return_pending',
-      salesReturnId: dc.salesReturnId ? String(dc.salesReturnId) : '',
+      ...(!cashier ? {
+        salesReturnId: dc.salesReturnId ? String(dc.salesReturnId) : '',
+        purchaseReturnId: dc.purchaseReturnId ? String(dc.purchaseReturnId) : '',
+      } : {}),
       salesReturnNo: dc.salesReturnNo || '',
-      purchaseReturnId: dc.purchaseReturnId ? String(dc.purchaseReturnId) : '',
       purchaseReturnNo: dc.purchaseReturnNo || '',
       returnReason: dc.returnReason || '',
       rejectionReason: dc.rejectionReason || '',

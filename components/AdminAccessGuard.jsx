@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo } from 'react';
 import { LuShieldAlert } from 'react-icons/lu';
+import { interStoreFinancialScreen, roleScreenDenial } from '@/lib/roles';
 import { NAV } from '@/config/nav';
 import { filterNavItems, screenEntryForPath } from '@/lib/navRegistry';
 import { useScope } from './ScopeContext';
@@ -59,11 +60,13 @@ export default function AdminAccessGuard({ children }) {
     }
   }, [purchaseBranchBlocked, pathname, showToast]);
 
+  const financialScreen = interStoreFinancialScreen(pathname);
+  const financialDenial = financialScreen && roleScreenDenial(user?.role, financialScreen, 'read');
   const entry = useMemo(() => screenEntryForPath(pathname), [pathname]);
 
   const allowed = useMemo(() => {
     if (!ready) return false;
-    if (needsAssignment) return false;
+    if (needsAssignment || financialDenial) return false;
     if (!entry) return true;
     if (entry.superAdminOnly && !isSuperAdmin) return false;
     if (entry.adminOnly && !isAdminUser) return false;
@@ -74,7 +77,7 @@ export default function AdminAccessGuard({ children }) {
       return can(entry.href, 'read');
     }
     return true;
-  }, [ready, needsAssignment, entry, isSuperAdmin, isAdminUser, can, perms]);
+  }, [ready, needsAssignment, financialDenial, entry, isSuperAdmin, isAdminUser, can, perms]);
 
   const fallback = useMemo(() => {
     if (!ready || allowed || needsAssignment) return null;
@@ -100,7 +103,7 @@ export default function AdminAccessGuard({ children }) {
     );
   }
 
-  if (needsAssignment) {
+  if (needsAssignment && !financialDenial) {
     return (
       <div className="mx-auto mt-10 max-w-lg rounded-xl border border-danger/30 bg-white p-6 shadow-sm">
         <div className="flex items-start gap-3">
@@ -156,9 +159,11 @@ export default function AdminAccessGuard({ children }) {
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-bold text-ink">Access Denied</h2>
             <p className="mt-1 text-sm text-inkmuted">
-              Your role ({user?.role || 'Unknown'}) does not have <b>Read</b> permission
-              to view this screen. Ask an administrator to grant access in{' '}
-              <b>Staff Management &gt; Roles &amp; Permissions</b>.
+              {financialDenial ? financialDenial.message : <>
+                Your role ({user?.role || 'Unknown'}) does not have <b>Read</b> permission
+                to view this screen. Ask an administrator to grant access in{' '}
+                <b>Staff Management &gt; Roles &amp; Permissions</b>.
+              </>}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               {fallback ? (

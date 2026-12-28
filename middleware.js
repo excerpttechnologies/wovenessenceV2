@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cashierApiAllowed } from '@/lib/cashierApi';
-import { POS_BILLS_SCREEN, isCashierRole } from '@/lib/roles';
+import { POS_BILLS_SCREEN, interStoreFinancialScreen, isCashierRole } from '@/lib/roles';
 
 /* Gates /admin/* behind a valid session cookie and bounces signed-in users
    away from /login. Verifies the same HMAC that lib/auth.js signs, using Web
@@ -71,6 +71,9 @@ export async function middleware(req) {
       url.pathname = POS_BILLS_SCREEN;
       url.search = '';
       return NextResponse.redirect(url);
+    }
+    if (interStoreFinancialScreen(pathname)) {
+      return NextResponse.next({ headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } });
     }
     return NextResponse.next();
   }

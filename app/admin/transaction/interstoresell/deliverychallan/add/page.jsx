@@ -6,14 +6,23 @@ import { useSearchParams } from 'next/navigation';
 import Icon from '@/components/Icon';
 import StoreSellDocForm from '@/components/StoreSellDocForm';
 import InterStoreReturnChallanForm from '@/components/InterStoreReturnChallanForm';
+import { IS_DC_RETURN_SCREEN, isCashierRole } from '@/lib/roles';
 import { useScope } from '@/components/ScopeContext';
 
 function DeliveryChallanAddInner() {
   const searchParams = useSearchParams();
-  const { perms } = useScope();
+  const { perms, user, can } = useScope();
+  const cashier = isCashierRole(user?.role);
   const initialMode = searchParams.get('mode') === 'return' ? 'return' : 'transfer';
   const [mode, setMode] = useState(initialMode);
   const showReturnOption = perms?.capabilities?.interStoreMenuMode === 'different_gstin' || initialMode === 'return';
+
+  if (cashier) return <div className="space-y-3">
+    {can(IS_DC_RETURN_SCREEN, 'create') && (
+      <Link className="btn btn-outline" href={IS_DC_RETURN_SCREEN + '/add'}>Create Return Delivery Challan</Link>
+    )}
+    {initialMode !== 'return' && <StoreSellDocForm kind="challan" />}
+  </div>;
 
   if (!showReturnOption) {
     return <StoreSellDocForm kind="challan" />;

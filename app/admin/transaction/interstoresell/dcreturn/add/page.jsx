@@ -9,6 +9,7 @@ import ProductImage from '@/components/ProductImage';
 import PurchaseReturnReasonFields from '@/components/PurchaseReturnReasonFields';
 import StoreBarcodeEntry from '@/components/StoreBarcodeEntry';
 import { useScope } from '@/components/ScopeContext';
+import { isCashierRole } from '@/lib/roles';
 import { returnReasonError } from '@/lib/purchaseReturnReasons';
 import { returnQuantityError } from '@/lib/purchaseReturnItems';
 
@@ -26,7 +27,8 @@ function PointOptions({ points }) {
 
 function AddRdcForm({ scope }) {
   const router = useRouter();
-  const { business, location, finYear, perms } = scope;
+  const { business, location, finYear, perms, user, can } = scope;
+  const mayPrint = !isCashierRole(user?.role) || can(SCREEN, 'download');
   const isWarehouse = perms?.capabilities?.interStoreMenuMode === 'warehouse_group';
 
   const [stockPoints, setStockPoints] = useState([]);
@@ -206,7 +208,7 @@ function AddRdcForm({ scope }) {
       const result = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(result.error || 'Could not dispatch Return Delivery Challan.');
       const targetId = result.id || result.rdcs?.[0]?.id;
-      router.push(andPrint ? `${SCREEN}/${targetId}?print=1` : `${SCREEN}/${targetId}`);
+      router.push(andPrint && mayPrint ? `${SCREEN}/${targetId}?print=1` : `${SCREEN}/${targetId}`);
     } catch (err) {
       setError(err.message);
       setBusy(false);
@@ -441,14 +443,14 @@ function AddRdcForm({ scope }) {
             >
               {busy ? 'Submitting…' : 'Submit'}
             </button>
-            <button
+            {mayPrint && <button
               type="button"
               className="btn btn-primary"
               disabled={busy || !rows.length}
               onClick={() => submit(true)}
             >
               <Icon name="file" size={14} /> {busy ? 'Submitting…' : 'Submit & Print'}
-            </button>
+            </button>}
           </div>
         </div>
       </div>

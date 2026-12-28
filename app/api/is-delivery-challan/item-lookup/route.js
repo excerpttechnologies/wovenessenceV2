@@ -1,3 +1,5 @@
+import { cashierBarcode, cashierChallanStockChoice } from '@/lib/cashierData';
+import { isCashierRole } from '@/lib/roles';
 import { storeLineMetadata, barcodeRate } from '@/lib/storeDocumentView';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
@@ -21,6 +23,7 @@ export async function GET(req) {
   const session = await requireSession();
   if (!session) return json({ error: 'Unauthorized' }, 401);
 
+  const cashier = isCashierRole(session.role);
   const sp = new URL(req.url).searchParams;
   const barcode = (sp.get('barcode') || '').trim();
 
@@ -51,8 +54,10 @@ export async function GET(req) {
   const filter = { ...challanSourceFilter({ businessId: business, locationId: location, stockPoint: sp.get('stockPoint') }),
     status: BARCODE_STATUS.IN_STOCK, qtyNum: { $gt: 0 } };
   let rows = await BarcodeLabel.find({ ...filter, $or: [{ barcodeNo: rx }, { barcodeGenerated: rx }] }).sort({ createdAt: 1, _id: 1 }).lean();
+  if (cashier) rows = rows.filter(row => cashierBarcode(row.barcodeNo));
   if (!rows.length) {
     rows = await BarcodeLabel.find({ ...filter, itemCode: rx }).sort({ createdAt: 1, _id: 1 }).lean();
+    if (cashier) rows = rows.filter(row => cashierBarcode(row.barcodeNo));
     const codes = [...new Set(rows.map(r => r.barcodeNo || r.barcodeGenerated))];
     if (codes.length > 1) return json({ error: 'Choose a barcode: ' + codes.join(', '), choices: codes }, 409);
   }
@@ -64,20 +69,16 @@ export async function GET(req) {
   ) / 100;
 
   const hsn = String(first.hsn || first.hsnCode || '').trim();
-  const unitRate = barcodeRate(first);
-
-
-  return json({
-    found: {
-      barcodeNo: first.barcodeNo || first.barcodeGenerated || barcode,
-      barcodeId: String(first._id),
-      ...await storeLineMetadata(first),
-      hsn,
-      uom: first.uom || first.uomType || '',
-      uomType: first.uomType || uomTypeOf(first.uom || ''),
-      availableQty,
-      unitRate,
-      gstPct: 0,
-    },
-  });
+  const metadata = await storeLineMetadata(cashier ? { ...first, supplierDescription: '' } : first);
+  const found = {
+    barcodeNo: first.barcodeNo || first.barcodeGenerated || barcode,
+    barcodeId: String(first._id),
+    ...metadata,
+    hsn,
+    uom: first.uom || first.uomType || '',
+    uomType: first.uomType || uomTypeOf(first.uom || ''),
+    availableQty,
+    ...(!cashier ? { unitRate: barcodeRate(first), gstPct: 0 } : {}),
+  };
+  return json({ found: cashier ? cashierChallanStockChoice(found) : found });
 }

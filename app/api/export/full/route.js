@@ -121,15 +121,18 @@ export async function POST(req) {
     if (!session) return jsonError(401, 'Unauthorized', 'UNAUTHORIZED');
 
     const body = await readJson(req);
+    const cashier = isCashierRole(session.role);
+    const requested = String(body.endpoint || '').trim().replace(/\/+$/, '');
+    const cashierScreen = requested === '/api/sell-pos' ? SCREENS.POS
+      : requested === '/api/sell-pos-return' ? SCREENS.POS_RETURN : null;
+    if (cashier && !cashierScreen) return jsonError(403, 'Full export is unavailable for this screen.', 'SCREEN_FORBIDDEN');
+
     const endpoint = normalizeListEndpoint(body.endpoint);
     const params = sanitizeExportParams(body.params);
-    if (isCashierRole(session.role)) {
-      const screen = endpoint === '/api/sell-pos' ? SCREENS.POS
-        : endpoint === '/api/sell-pos-return' ? SCREENS.POS_RETURN : null;
-      if (!screen) return jsonError(403, 'Full export is unavailable for this screen.', 'SCREEN_FORBIDDEN');
+    if (cashier) {
       const scope = await resolveAuthorizedScope(session, { businessId: params.business, locationId: params.location });
       if (!scope.ok) return scopeErrorResponse(scope);
-      const denied = await screenDenial({ session, screen, action: ACTIONS.DOWNLOAD, businessId: scope.businessId });
+      const denied = await screenDenial({ session, screen: cashierScreen, action: ACTIONS.DOWNLOAD, businessId: scope.businessId });
       if (denied) return jsonError(403, denied.message, denied.code);
     }
     const title = String(body.title || labelForEndpoint(endpoint)).slice(0, 120);

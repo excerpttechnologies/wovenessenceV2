@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import Icon from '@/components/Icon';
 import NumberedPager from '@/components/NumberedPager';
 import { useScope } from '@/components/ScopeContext';
+import { isCashierRole } from '@/lib/roles';
 import { fmt } from '@/lib/format';
 
 const SCREEN = '/admin/transaction/interstoresell/dcreturn';
@@ -27,11 +28,13 @@ const FIN_STATUS_META = {
 
 export default function DcReturnListPage() {
   const router = useRouter();
-  const { business, location, finYear, businessReady, locationReady, perms, can } = useScope();
+  const { business, location, finYear, businessReady, locationReady, perms, can, user } = useScope();
   const scopePending = !businessReady || !locationReady;
   const isWarehouse = perms?.capabilities?.interStoreMenuMode === 'warehouse_group';
   const mayCreate = !isWarehouse && can(SCREEN, 'create');
   const mayDelete = can(SCREEN, 'delete');
+  const cashier = isCashierRole(user?.role);
+  const mayPrint = !cashier || can(SCREEN, 'download');
 
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -213,14 +216,14 @@ export default function DcReturnListPage() {
                           >
                             <Icon name="eye" size={12} />
                           </button>
-                          <button
+                          {mayPrint && <button
                             type="button"
                             className="btn btn-sm"
                             title="Print RDC"
                             onClick={() => router.push(`${SCREEN}/${row._id}?print=1`)}
                           >
                             <Icon name="file" size={13} /> Print
-                          </button>
+                          </button>}
                           {mayDelete && row.canCancel && (
                             <button
                               type="button"
@@ -250,12 +253,12 @@ export default function DcReturnListPage() {
                       </td>
                       <td><span className={'pill pill-' + fin.tone}>{fin.label}</span></td>
                       <td>
-                        {row.salesReturnId
+                        {!cashier && row.salesReturnId
                           ? <Link className="text-brand underline" href={`/admin/transaction/interstoresell/salesreturn/print/${row.salesReturnId}`}>{row.salesReturnNo}</Link>
                           : (row.salesReturnNo || '—')}
                       </td>
                       <td>
-                        {row.purchaseReturnId
+                        {!cashier && row.purchaseReturnId
                           ? <Link className="text-brand underline" href={`/admin/transaction/interstoresell/purchasereturn/${row.purchaseReturnId}`}>{row.purchaseReturnNo}</Link>
                           : (row.purchaseReturnNo || '—')}
                       </td>

@@ -15,6 +15,7 @@ import { gstModeForLocations } from '@/lib/storeGst';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { destinationStores, isDestinationStore, businessOfLocation, effectiveGstinOf } from '@/lib/storeLocations';
 import { eligibleReturnableItems, InterStoreWorkflowError } from '@/lib/interStoreWorkflow';
+import { cashierChallanDocument } from '@/lib/cashierData';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { uomBucketOf } from '@/lib/barcodeUnits';
@@ -60,6 +61,7 @@ export async function GET(req) {
   }
   return listStoreDocs(req, {
     Model: StoreDeliveryChallan,
+    cashierMapRow: ({ items, ...doc }) => cashierChallanDocument(doc),
     ...SCREEN,
     dateField: 'dcDate',
     searchFields: ['dcNo', 'toLocationName', 'remarks'],

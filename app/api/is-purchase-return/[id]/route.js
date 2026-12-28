@@ -1,5 +1,6 @@
 import { isValidObjectId } from 'mongoose';
 import dbConnect from '@/lib/db';
+import { roleScreenDenial } from '@/lib/roles';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { assertDocumentLocationAccess } from '@/lib/locationAccess';
@@ -65,5 +66,9 @@ export async function GET(_req, { params }) {
 }
 
 export async function DELETE() {
+  const session = await requireSession();
+  if (!session) return json({ error: 'Unauthorized' }, 401);
+  const denied = roleScreenDenial(session.role, SCREENS.IS_PURCHASE_RETURN, PERM.DELETE);
+  if (denied) return json({ error: denied.message, code: denied.code }, 403);
   return json({ error: 'Posted Purchase Returns cannot be deleted directly.' }, 409);
 }
