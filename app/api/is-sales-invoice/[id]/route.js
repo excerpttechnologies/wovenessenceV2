@@ -44,9 +44,18 @@ export async function GET(req, { params }) {
   if (locDenied) return locDenied;
 
   const denied = await screenDenial({
-    session, ...SCREEN, action: PERM.READ, businessId: doc.businessId,
+    session,
+    screen: doc.billingType === 'wsp' ? SCREENS.IS_WSP_BILLING : SCREEN.screen,
+    label: doc.billingType === 'wsp' ? 'inter store WSP billing' : SCREEN.label,
+    action: PERM.READ,
+    businessId: doc.businessId,
   });
-  if (denied) return json({ error: denied.message, code: denied.code }, 403);
+  if (denied && doc.billingType === 'wsp') {
+    const fallback = await screenDenial({ session, ...SCREEN, action: PERM.READ, businessId: doc.businessId });
+    if (fallback) return json({ error: denied.message, code: denied.code }, 403);
+  } else if (denied) {
+    return json({ error: denied.message, code: denied.code }, 403);
+  }
 
   const statutory = statutorySummary(doc);
   const invoice = storeInvoiceForDisplay(doc);

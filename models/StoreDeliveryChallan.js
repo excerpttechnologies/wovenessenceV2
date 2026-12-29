@@ -49,6 +49,7 @@ const StoreDeliveryChallanSchema = new mongoose.Schema(
   {
     module: { type: String, default: MODULE, index: true },
     dcType: { type: String, enum: ['transfer', 'return'], default: 'transfer', index: true },
+    billingType: { type: String, default: '', index: true },
 
     /* scope = the SOURCE store raising the challan */
     businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },

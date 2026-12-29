@@ -33,7 +33,11 @@ export async function GET(req) {
     await dbConnect();
     const scope = await resolveAuthorizedScope(session, { businessId: query.get('business'), locationId: query.get('location') });
     if (!scope.ok) return scopeErrorResponse(scope);
-    const denied = await screenDenial({ session, ...SCREEN, screen: invoiceImport ? SCREENS.IS_SALES_INVOICE : SCREEN.screen, action: PERM.CREATE, businessId: scope.businessId });
+    const allowedScreen = invoiceImport ? SCREENS.IS_SALES_INVOICE : SCREEN.screen;
+    let denied = await screenDenial({ session, ...SCREEN, screen: allowedScreen, action: PERM.CREATE, businessId: scope.businessId });
+    if (denied && !invoiceImport && query.get('destinations') === '1') {
+      denied = await screenDenial({ session, screen: SCREENS.IS_WSP_BILLING, label: 'inter store WSP billing', action: PERM.CREATE, businessId: scope.businessId });
+    }
     if (denied) return json({ error: denied.message }, 403);
     if (invoiceImport) {
       if (!scope.businessId || !scope.locationId) return json({ error: 'Select a source business and location.' }, 422);

@@ -94,9 +94,28 @@ async function authorize(params, write) {
   const denied = await assertDocumentLocationAccess(session, doc, { locationKeys: write ? ['locationId'] : ['locationId', 'toLocationId'] });
   if (denied) return { error: denied };
   if (kind === 'interstore') {
-    const screen = await screenDenial({ session, screen: SCREENS.IS_SALES_INVOICE, label: 'interstore sales invoices',
-      action: write ? ACTIONS.UPDATE : ACTIONS.READ, businessId: doc.businessId });
-    if (screen) return { error: json({ error: screen.message }, 403) };
+    const allowedScreens = doc.billingType === 'wsp'
+      ? [SCREENS.IS_WSP_BILLING, SCREENS.IS_SALES_INVOICE]
+      : [SCREENS.IS_SALES_INVOICE];
+    const screen = await screenDenial({
+      session,
+      screen: allowedScreens[0],
+      label: doc.billingType === 'wsp' ? 'inter store WSP billing' : 'interstore sales invoices',
+      action: write ? ACTIONS.UPDATE : ACTIONS.READ,
+      businessId: doc.businessId,
+    });
+    if (screen && allowedScreens.length > 1) {
+      const fallback = await screenDenial({
+        session,
+        screen: SCREENS.IS_SALES_INVOICE,
+        label: 'interstore sales invoices',
+        action: write ? ACTIONS.UPDATE : ACTIONS.READ,
+        businessId: doc.businessId,
+      });
+      if (fallback) return { error: json({ error: screen.message }, 403) };
+    } else if (screen) {
+      return { error: json({ error: screen.message }, 403) };
+    }
   }
   const canManage = ['Super Admin', 'Admin'].includes(session.role)
     && !await assertDocumentLocationAccess(session, doc, { locationKeys: ['locationId'] });

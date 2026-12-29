@@ -27,6 +27,9 @@ export const INVOICE_STATUS = {
 const StoreSalesInvoiceSchema = new mongoose.Schema(
   {
     module: { type: String, default: MODULE, index: true },
+    billingType: { type: String, default: '', index: true },
+    wspBillNo: { type: String, default: '', index: true },
+    discountTotal: { type: Number, default: 0 },
 
     /* the SELLING store */
     businessId: { type: mongoose.Schema.Types.ObjectId, ref: 'business', default: null, index: true },

@@ -110,9 +110,11 @@ export const ACTIONS = [
   { k: 'reject', label: 'Reject' },
   { k: 'generateEinvoice', label: 'Generate E-Invoice' },
   { k: 'generateEwayBill', label: 'Generate E-Way Bill' },
+  { k: 'modifyWspRate', label: 'Modify WSP Rate' },
+  { k: 'applyDiscount', label: 'Apply Discount' },
 ];
 
-const STANDARD_ACTIONS = ACTIONS.filter((a) => !['accept', 'reject', 'generateEinvoice', 'generateEwayBill'].includes(a.k));
+const STANDARD_ACTIONS = ACTIONS.filter((a) => !['accept', 'reject', 'generateEinvoice', 'generateEwayBill', 'modifyWspRate', 'applyDiscount'].includes(a.k));
 const INTERSTORE_ACTION_KEYS = {
   '/admin/transaction/interstoresell/deliverychallan': ['create', 'read', 'update', 'download', 'delete'],
   '/admin/transaction/interstoresell/dcreturn': ['create', 'read', 'download', 'delete'],
@@ -120,6 +122,7 @@ const INTERSTORE_ACTION_KEYS = {
   '/admin/transaction/interstoresell/purchases': ['read', 'download'],
   '/admin/transaction/interstoresell/receivedeliverychallan': ['read', 'accept', 'reject', 'download'],
   '/admin/transaction/interstoresell/salesinvoice': ['create', 'read', 'download', 'delete'],
+  '/admin/transaction/interstoresell/wsp-billing': ['create', 'read', 'update', 'download', 'delete', 'modifyWspRate', 'applyDiscount', 'generateEinvoice', 'generateEwayBill'],
   '/admin/transaction/interstoresell/salesreturn': ['create', 'read', 'download', 'delete', 'generateEinvoice', 'generateEwayBill'],
 };
 

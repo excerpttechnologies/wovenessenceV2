@@ -655,6 +655,12 @@ export const NAV = [
         href: '/admin/transaction/interstoresell/receivedeliverychallan',
         interStoreModes: ['warehouse_group', 'different_gstin'],
       },
+      {
+        label: 'WSP Billing',
+        icon: LuReceipt,
+        href: '/admin/transaction/interstoresell/wsp-billing',
+        interStoreModes: ['warehouse_group'],
+      },
     ],
   },
 
