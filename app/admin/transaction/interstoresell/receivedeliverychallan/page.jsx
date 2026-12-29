@@ -329,15 +329,23 @@ export default function DeliveryChallanReceivedPage() {
                             </Link>
                           )}
 
-                          {row.purchaseInvoiceId && (
-                            <Link
-                              href={'/admin/transaction/interstoresell/purchases/' + row.purchaseInvoiceId}
-                              className="text-xs font-semibold text-brand underline"
-                            >
-                              {row.purchaseInvoiceNo || 'View Purchase'}
-                            </Link>
-                          )}
                         </div>
+                        {!cashier && row.purchaseInvoices?.map(invoice => (
+                          <div key={invoice.id} className="mt-1 whitespace-nowrap text-xs">
+                            <Link
+                              href={'/admin/transaction/interstoresell/purchases/' + invoice.id}
+                              className="font-semibold text-brand underline"
+                            >
+                              {invoice.number}
+                            </Link>
+                            {['pending', 'rejected'].includes(invoice.status) && (
+                              <span className="ml-1 capitalize text-inkmuted">({invoice.status})</span>
+                            )}
+                          </div>
+                        ))}
+                        {!cashier && row.purchaseInvoiceLinkMissing && (
+                          <div className="mt-1 text-[11px] text-amber-700">Purchase invoice link missing</div>
+                        )}
                         {row.waitingMessage && row.receivingStatus === 'pending' && (
                           <div className="mt-1 text-[11px] text-amber-700">{row.waitingMessage}</div>
                         )}

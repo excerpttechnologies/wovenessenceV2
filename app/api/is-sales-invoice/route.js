@@ -243,6 +243,8 @@ export async function POST(req) {
   if (!lines.length) {
     return json({ error: 'Nothing left to bill on the selected challans.' }, 422);
   }
+  const billedChallanIds = new Set(lines.map(line => line.challanId));
+  const billedChallans = challans.filter(challan => billedChallanIds.has(String(challan._id)));
 
   const destination = await CompanyLocation.findById(challans[0].toLocationId).lean();
 
@@ -266,8 +268,8 @@ export async function POST(req) {
     customerGstn: challans[0].customerGstn || destination?.gstin || '',
     customerAddress: challans[0].customerAddress || '',
     invoiceDate: new Date(data.invoiceDate),
-    deliveryChallanIds: challans.map((c) => c._id),
-    deliveryChallanNos: challans.map((c) => c.dcNo).filter(Boolean),
+    deliveryChallanIds: billedChallans.map(challan => challan._id),
+    deliveryChallanNos: billedChallans.map(challan => challan.dcNo).filter(Boolean),
     gstMode: mode,
     taxableValue: totals.taxableValue,
     igstTotal: totals.igstTotal,
@@ -303,6 +305,9 @@ export async function POST(req) {
     invoice.postingKey = data.postingKey;
     invoice.stockReceiptDeferred = true;
     if (!destination?.businessId) return json({ error: 'Destination business is unavailable.' }, 422);
+    if (billedChallans.some(challan => challan.toBusinessId && String(challan.toBusinessId) !== String(destination.businessId))) {
+      return json({ error: 'The receiving business changed on a selected Delivery Challan.' }, 422);
+    }
     invoice.toBusinessId = destination.businessId;
     try {
       await withTransaction(async (dbSession) => {
@@ -313,7 +318,7 @@ export async function POST(req) {
         const priceStock = sharePct === null ? undefined : (row) => priceStoreStock(row, {
           businessId: invoice.businessId, sharePct,
         });
-        for (const challan of challans) {
+        for (const challan of billedChallans) {
           const sourcePoint = await StockPoint.exists({ _id: challan.stockPointId, businessId: challan.businessId, locationId: challan.locationId }).session(dbSession);
           const destinationPoint = await StockPoint.exists({ _id: challan.toStockPointId, businessId: destination.businessId, locationId: challan.toLocationId }).session(dbSession);
           if (!sourcePoint || !destinationPoint) throw new Error('Check the source and destination stock points on the challan.');
@@ -370,10 +375,15 @@ export async function POST(req) {
         }
         await StoreSalesInvoice.create([{ ...posted, ...queueFields }], { session: dbSession });
         const pendingPurchase = await createPurchaseInvoiceFromInvoice({
-          dc: challans[0], invoice: posted, linkedDcs: challans, user: session, session: dbSession, pending: true,
+          dc: billedChallans[0], invoice: posted, linkedDcs: billedChallans, user: session, session: dbSession, pending: true,
         });
         await StoreSalesInvoice.updateOne({ _id: posted._id }, { $set: { purchaseInvoiceId: pendingPurchase._id } }, { session: dbSession });
-        await StoreInvoiceDraft.deleteMany({ _id: { $in: challans.map((c) => String(session.id) + '/' + String(c._id)) } }, { session: dbSession });
+        // An already-billed portion can have its own purchase. Keep that
+        // historical pointer intact and use the reverse links for additional bills.
+        await StoreDeliveryChallan.updateMany({
+          _id: { $in: posted.deliveryChallanIds }, salesInvoiceId: posted._id, purchaseInvoiceId: null,
+        }, { $set: { purchaseInvoiceId: pendingPurchase._id } }, { session: dbSession });
+        await StoreInvoiceDraft.deleteMany({ _id: { $in: billedChallans.map(c => String(session.id) + '/' + String(c._id)) } }, { session: dbSession });
       });
     } catch (err) {
       const existing = await StoreSalesInvoice.findOne(keyScope).lean();

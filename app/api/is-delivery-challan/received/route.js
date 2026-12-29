@@ -12,6 +12,10 @@ import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
 import { escapeRegex } from '@/lib/validate';
 import { deriveReceivingStatus, deriveInvoiceStatus } from '@/lib/interStoreWorkflow';
+import {
+  loadInterStoreSalesLinks, loadInterStorePurchaseLinks,
+  resolveInterStorePurchases, salesInvoicesForChallan,
+} from '@/lib/interStorePurchaseLinks';
 
 const json = (d, s = 200) => Response.json(d, { status: s, headers: { 'Cache-Control': 'private, no-store' } });
 const PER_PAGE = 10;
@@ -114,8 +118,10 @@ export async function GET(req) {
   const search = String(sp.get('search') || '').trim();
   if (search) {
     const rx = { $regex: escapeRegex(search), $options: 'i' };
-    const matchedInvoices = await StoreSalesInvoice.find({ invoiceNo: rx }).select('_id deliveryChallanIds').lean();
-    const matchedDcIds = matchedInvoices.flatMap((inv) => inv.deliveryChallanIds || []);
+    const matchedInvoices = await StoreSalesInvoice.find({ module: MODULE, invoiceNo: rx })
+      .select('_id deliveryChallanId deliveryChallanIds').lean();
+    const matchedDcIds = matchedInvoices.flatMap(inv => [inv.deliveryChallanId, ...(inv.deliveryChallanIds || [])])
+      .filter(isValidObjectId);
     filter.$and = [
       ...(filter.$and || []),
       {
@@ -126,6 +132,7 @@ export async function GET(req) {
           { 'items.barcodeNo': rx },
           ...(!cashier ? [{ remarks: rx }, { returnReason: rx }] : []),
           ...(matchedDcIds.length ? [{ _id: { $in: matchedDcIds } }] : []),
+          ...(matchedInvoices.length ? [{ salesInvoiceId: { $in: matchedInvoices.map(invoice => invoice._id) } }] : []),
         ],
       },
     ];
@@ -141,40 +148,48 @@ export async function GET(req) {
   ]);
 
   // Batch lookup related businesses, locations, invoices, purchase invoices, returns
-  const dcIds = rawRows.map((d) => d._id);
   const bizIds = [...new Set(rawRows.flatMap((d) => [d.businessId, d.fromBusinessId, d.toBusinessId]).filter(Boolean).map(String))];
   const locIds = [...new Set(rawRows.flatMap((d) => [d.locationId, d.toLocationId]).filter(Boolean).map(String))];
-  const piIds = [...new Set(rawRows.flatMap((d) => [d.purchaseInvoiceId, d.sourcePurchaseInvoiceId]).filter(Boolean).map(String))];
   const retIds = [...new Set(rawRows.map((d) => d.purchaseReturnId).filter(Boolean).map(String))];
 
-  const [businesses, locations, invoices, purchaseInvoices, returns] = await Promise.all([
+  const [businesses, locations, invoices, returns] = await Promise.all([
     bizIds.length ? Business.find({ _id: { $in: bizIds } }).select('name businessPrintName gstin').lean() : [],
     locIds.length ? CompanyLocation.find({ _id: { $in: locIds } }).select('name businessId gstin').lean() : [],
-    dcIds.length ? StoreSalesInvoice.find({
-      ...(cashier ? { module: MODULE } : {}),
-      $or: [{ deliveryChallanIds: { $in: dcIds } }, { _id: { $in: rawRows.map((d) => d.salesInvoiceId).filter(Boolean) } }],
-    }).select(cashier ? 'invoiceNo status deliveryChallanIds' : 'invoiceNo invoiceDate status netValue deliveryChallanIds').lean() : [],
-    !cashier && (dcIds.length || piIds.length) ? PurchaseInvoice.find({
-      sourceType: 'interStoreSell',
-      $or: [{ deliveryChallanId: { $in: dcIds } }, ...(piIds.length ? [{ _id: { $in: piIds } }] : [])],
-    }).select('purchaseInvoiceNo deliveryChallanId netPurchaseAmt status').lean() : [],
+    loadInterStoreSalesLinks(rawRows, StoreSalesInvoice.collection),
     !cashier && retIds.length ? StoreSalesReturn.find({ _id: { $in: retIds } }).select('returnNo netValue').lean() : [],
   ]);
 
   const locMap = new Map(locations.map((l) => [String(l._id), l]));
+  const locationPurchaseRights = new Map();
+  if (!cashier) {
+    await Promise.all([...new Set(rawRows.map(dc => String(dc.toLocationId || '')).filter(Boolean))].map(async locationId => {
+      const businessId = locMap.get(locationId)?.businessId
+        || rawRows.find(dc => String(dc.toLocationId) === locationId)?.toBusinessId;
+      if (!businessId) return;
+      const denied = await screenDenial({
+        session, screen: SCREENS.IS_PURCHASES, action: PERM.READ, businessId, locationId,
+      });
+      locationPurchaseRights.set(locationId, !denied);
+    }));
+  }
+  const permittedRows = rawRows.filter(dc => locationPurchaseRights.get(String(dc.toLocationId)));
+  const purchaseIndex = permittedRows.length
+    ? await loadInterStorePurchaseLinks({ challans: permittedRows, sales: invoices, collection: PurchaseInvoice.collection })
+    : null;
   const extraBizIds = [...new Set(locations.map((l) => l.businessId).filter((b) => b && !bizIds.includes(String(b))).map(String))];
   if (extraBizIds.length) {
     const extraBiz = await Business.find({ _id: { $in: extraBizIds } }).select('name businessPrintName gstin').lean();
     businesses.push(...extraBiz);
   }
   const bizMap = new Map(businesses.map((b) => [String(b._id), b]));
-  const piById = new Map(purchaseInvoices.map((p) => [String(p._id), p]));
-  const piByDcId = new Map(purchaseInvoices.filter((p) => p.deliveryChallanId).map((p) => [String(p.deliveryChallanId), p]));
   const retMap = new Map(returns.map((r) => [String(r._id), r]));
 
   const invByDcId = new Map();
   for (const inv of invoices) {
-    for (const dId of inv.deliveryChallanIds || []) {
+    const references = new Set([
+      inv.deliveryChallanId, ...(inv.deliveryChallanIds || []), ...(inv.items || []).map(line => line.challanId),
+    ].filter(Boolean).map(String));
+    for (const dId of references) {
       const k = String(dId);
       if (!invByDcId.has(k)) invByDcId.set(k, []);
       invByDcId.get(k).push(inv);
@@ -186,13 +201,19 @@ export async function GET(req) {
     const idStr = String(dc._id);
     const related = invByDcId.get(idStr) || [];
     const directLink = invById.get(String(dc.salesInvoiceId || ''));
-    const linkedInvoices = directLink && !related.includes(directLink) ? [...related, directLink] : related;
+    const candidates = directLink && !related.includes(directLink) ? [...related, directLink] : related;
     const fromLocDoc = locMap.get(String(dc.locationId || ''));
     const toLocDoc = locMap.get(String(dc.toLocationId || ''));
     const fromBizDoc = bizMap.get(String(dc.fromBusinessId || dc.businessId || fromLocDoc?.businessId || ''));
-    const toBizDoc = bizMap.get(String(dc.toBusinessId || toLocDoc?.businessId || ''));
-    const piDoc = piById.get(String(dc.purchaseInvoiceId || '')) || piByDcId.get(idStr) || null;
-    const srcPiDoc = piById.get(String(dc.sourcePurchaseInvoiceId || '')) || null;
+    const toBusinessId = toLocDoc?.businessId || dc.toBusinessId;
+    const toBizDoc = bizMap.get(String(toBusinessId || ''));
+    const linkedInvoices = salesInvoicesForChallan(dc, candidates, toBusinessId);
+    const permitsPurchaseRead = locationPurchaseRights.get(String(dc.toLocationId));
+    const purchases = permitsPurchaseRead && purchaseIndex && (!dc.toBusinessId || String(dc.toBusinessId) === String(toBusinessId))
+      ? resolveInterStorePurchases(dc, toBusinessId, linkedInvoices, purchaseIndex)
+      : [];
+    const piDoc = purchases[0];
+    const srcPiDoc = permitsPurchaseRead ? purchaseIndex?.byId.get(String(dc.sourcePurchaseInvoiceId || '')) : null;
     const retDoc = retMap.get(String(dc.purchaseReturnId || '')) || null;
 
     const receivingStatus = deriveReceivingStatus(dc);
@@ -239,6 +260,12 @@ export async function GET(req) {
         purchaseReturnId: dc.purchaseReturnId ? String(dc.purchaseReturnId) : '',
         purchaseInvoiceId: piDoc ? String(piDoc._id) : '',
         purchaseInvoiceNo: piDoc?.purchaseInvoiceNo || '',
+        purchaseInvoiceStatus: piDoc?.status || '',
+        purchaseInvoices: purchases.map(purchase => ({
+          id: String(purchase._id), number: purchase.purchaseInvoiceNo, status: purchase.status || '',
+          salesInvoiceId: String(purchase.salesInvoiceId || ''), salesInvoiceNo: purchase.salesInvoiceNo || '',
+        })),
+        purchaseInvoiceLinkMissing: Boolean(permitsPurchaseRead && invoiceStatus === 'invoiced' && !piDoc),
         sourcePurchaseInvoiceNo: srcPiDoc?.purchaseInvoiceNo || '',
         purchaseReturnNo: dc.purchaseReturnNo || retDoc?.returnNo || '',
         returnReason: dc.returnReason || '',

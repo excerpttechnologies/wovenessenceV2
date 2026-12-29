@@ -137,6 +137,9 @@ export async function DELETE(req, { params }) {
             _id: removed.purchaseInvoiceId, status: { $in: ['pending', 'rejected'] },
           }, { $set: { status: 'cancelled' } }, { session: dbSession });
           if (!purchase.modifiedCount) throw new Error('The linked purchase has already changed.');
+          await StoreDeliveryChallan.updateMany({
+            _id: { $in: removed.deliveryChallanIds || [] }, purchaseInvoiceId: removed.purchaseInvoiceId,
+          }, { $set: { purchaseInvoiceId: null } }, { session: dbSession });
         }
         await reverseStoreSharingJournal(removed.journalId, dbSession);
         await reverseStoreSharingJournal(removed.gstzen?.roundingJournalId, dbSession);
