@@ -110,7 +110,9 @@ import {
   downloadPrnFile,
   sendToZebraBrowserPrint,
   loadZplConfig,
-  DEFAULT_ZPL_CONFIG,
+  loadBoxpZplConfig,
+  loadTscSingleConfig,
+  DEFAULT_BOXP_CONFIG,
 } from '@/lib/zpl90x68';
 
 /* Label rendering (BarcodeSvg, Label, labelFor, GrcBarcodeLabelSheet) lives
@@ -166,7 +168,7 @@ export default function GrcBarcodePrintPage() {
      selection, batch counts, format/paper choice and the print run all live
      inside it, so this page offers it rather than growing a second one. */
   const [showPicker, setShowPicker] = useState(false);
-  const [zplConfig, setZplConfig] = useState(DEFAULT_ZPL_CONFIG);
+  const [zplConfig, setZplConfig] = useState(DEFAULT_BOXP_CONFIG);
   const [showZplConfigModal, setShowZplConfigModal] = useState(false);
   const [zplNotice, setZplNotice] = useState('');
   const [zplPreviewIndex, setZplPreviewIndex] = useState(0);
@@ -174,8 +176,10 @@ export default function GrcBarcodePrintPage() {
   const idSpacing = 8; // Default 8mm wide spacing between barcode number and reference, centered
 
   useEffect(() => {
-    setZplConfig(loadZplConfig());
-  }, []);
+    if (printerMode === 'boxb_4304e' || printerMode === 'boxp') setZplConfig(loadBoxpZplConfig());
+    else if (printerMode === 'tsc_single') setZplConfig(loadTscSingleConfig());
+    else setZplConfig(loadZplConfig());
+  }, [printerMode]);
 
   const [directPrinting, setDirectPrinting] = useState(false);
 
@@ -200,13 +204,16 @@ export default function GrcBarcodePrintPage() {
       return;
     }
     setDirectPrinting(true);
-    setZplNotice(isBoxp ? 'Checking the local BOXP bridge and printer?' : 'Connecting to the ZPL printer?');
+    const targetName = isTscSingle
+      ? (zplConfig.printerModel || 'TSC TE310')
+      : (zplConfig.printerModel || 'BOXP BP 4304e (300 dpi) - ZPL');
+    setZplNotice(isBoxp ? 'Checking the local BOXP bridge and printer?' : `Connecting to ${targetName}...`);
     try {
       const zpl = generateBatchZpl90x68(counted, zplConfig);
-      const res = isBoxp ? await sendBoxpRaw(zpl) : await sendToZebraBrowserPrint(zpl, zplConfig.printerModel || 'BOXP BP 4304e (300 dpi) - ZPL');
+      const res = isBoxp ? await sendBoxpRaw(zpl) : await sendToZebraBrowserPrint(zpl, targetName);
       if (res && res.success) {
         if (isBoxp) setZplNotice(res.message);
-        else setZplNotice(`✅ Successfully sent ${totalLabels} label(s) directly to ${res.printerName || 'BOXP BP 4304e'}!`);
+        else setZplNotice(`✅ Successfully sent ${totalLabels} label(s) directly to ${res.printerName || targetName}!`);
       } else {
         const errMsg = res?.error || 'Printer is not connected or offline.';
         setZplNotice(`❌ Cannot print: ${errMsg}`);
@@ -357,10 +364,11 @@ export default function GrcBarcodePrintPage() {
     }));
   });
 
-  /* Group labels into sheets - BOXP and 90x68 print exactly ONE label per page */
+  /* Group labels into sheets - BOXP, TSC Single, and 90x68 print exactly ONE label per page */
   const isBoxp = printerMode === 'boxb_4304e' || printerMode === 'boxp';
+  const isTscSingle = printerMode === 'tsc_single';
   const isZplMode = printerMode === 'zpl_90x68' || printerMode === 'zpl90x68';
-  const is90x68 = isBoxp || isZplMode || paper === 'stock_90x68';
+  const is90x68 = isBoxp || isTscSingle || isZplMode || paper === 'stock_90x68';
 
   const sheets = useMemo(() => {
     if (isBoxp || is90x68) {
@@ -410,6 +418,8 @@ export default function GrcBarcodePrintPage() {
         const { createRoot } = await import('react-dom/client');
         const root = createRoot(hiddenContainer);
 
+        const zplPageW = Math.max(25, Number(zplConfig?.labelWidthMm) || 90);
+        const zplPageH = Math.max(20, Number(zplConfig?.labelHeightMm) || 68);
         const geometry = labelGeometry(format2up, run.page, bar);
         const sheetsHTML = sheets.map((sheetLabels, idx) => {
           if (isBoxp || is90x68) {
@@ -419,10 +429,10 @@ export default function GrcBarcodePrintPage() {
                 key={item.key || idx}
                 className="boxp-print-page sheet"
                 style={{
-                  width: '90mm',
-                  height: '68mm',
-                  maxWidth: '90mm',
-                  maxHeight: '68mm',
+                  width: `${zplPageW}mm`,
+                  height: `${zplPageH}mm`,
+                  maxWidth: `${zplPageW}mm`,
+                  maxHeight: `${zplPageH}mm`,
                   boxSizing: 'border-box',
                   overflow: 'hidden',
                   pageBreakAfter: idx === sheets.length - 1 ? 'auto' : 'always',
@@ -448,38 +458,60 @@ export default function GrcBarcodePrintPage() {
 
         root.render(<>{sheetsHTML}</>);
 
-        /* Wait for React to mount and JsBarcode to draw */
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        if (cancelled) return;
-
-        /* Check if all barcodes are drawn in hidden container */
-        const drawn = Array.from(hiddenContainer.querySelectorAll('svg[data-barcode]'));
-        const blank = drawn.filter((svg) => {
-          const box = svg.getBoundingClientRect();
-          return !svg.firstChild || box.width < 1 || box.height < 1;
-        });
-
+        /* Wait for React to mount and barcodes / ZPL label images to draw */
         const wanted = wantedRef.current;
-        if (drawn.length !== wanted || blank.length) {
-          /* Refusing to open the dialog is the point. A run that is short a
-             label, or carries an empty box where a barcode should be,
-             produces stickers that cannot be scanned and goods that cannot be
-             found - and the operator would have no way of knowing until the
-             till. */
-          setNotice(
-            'Printing stopped: ' + drawn.length + ' of ' + wanted +
-            ' barcodes were drawn' + (blank.length ? ', ' + blank.length + ' of them empty' : '') +
-            '. Nothing was sent to the printer.'
-          );
-          setPrinting(false);
-          printInFlightRef.current = false;
-          if (hiddenContainer.parentNode) {
-            hiddenContainer.parentNode.removeChild(hiddenContainer);
+        if (isBoxp || is90x68) {
+          for (let attempt = 0; attempt < 30; attempt++) {
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const readyImgs = Array.from(hiddenContainer.querySelectorAll('.zpl-print-label img[data-zpl-barcode="1"]'));
+            if (readyImgs.length >= wanted && readyImgs.every((img) => img.complete && img.naturalWidth > 0)) break;
+            await new Promise((resolve) => setTimeout(resolve, 60));
           }
-          if (iframe.parentNode) {
-            iframe.parentNode.removeChild(iframe);
+          if (cancelled) return;
+          const drawnImgs = Array.from(hiddenContainer.querySelectorAll('.zpl-print-label img[data-zpl-barcode="1"]'));
+          if (drawnImgs.length !== wanted || drawnImgs.some((img) => !img.complete || img.naturalWidth < 1)) {
+            setNotice(
+              'Printing stopped: ' + drawnImgs.length + ' of ' + wanted +
+              ' BOXP labels were rendered. Nothing was sent to the printer.'
+            );
+            setPrinting(false);
+            printInFlightRef.current = false;
+            if (hiddenContainer.parentNode) hiddenContainer.parentNode.removeChild(hiddenContainer);
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+            return;
           }
-          return;
+        } else {
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          if (cancelled) return;
+
+          /* Check if all barcodes are drawn in hidden container */
+          const drawn = Array.from(hiddenContainer.querySelectorAll('svg[data-barcode]'));
+          const blank = drawn.filter((svg) => {
+            const box = svg.getBoundingClientRect();
+            return !svg.firstChild || box.width < 1 || box.height < 1;
+          });
+
+          if (drawn.length !== wanted || blank.length) {
+            /* Refusing to open the dialog is the point. A run that is short a
+               label, or carries an empty box where a barcode should be,
+               produces stickers that cannot be scanned and goods that cannot be
+               found - and the operator would have no way of knowing until the
+               till. */
+            setNotice(
+              'Printing stopped: ' + drawn.length + ' of ' + wanted +
+              ' barcodes were drawn' + (blank.length ? ', ' + blank.length + ' of them empty' : '') +
+              '. Nothing was sent to the printer.'
+            );
+            setPrinting(false);
+            printInFlightRef.current = false;
+            if (hiddenContainer.parentNode) {
+              hiddenContainer.parentNode.removeChild(hiddenContainer);
+            }
+            if (iframe.parentNode) {
+              iframe.parentNode.removeChild(iframe);
+            }
+            return;
+          }
         }
 
         /* Copy the rendered HTML (with drawn barcodes) to iframe */
@@ -490,24 +522,24 @@ export default function GrcBarcodePrintPage() {
         let sheetCss = '';
 
         if (isBoxp || is90x68) {
-          pageRule = '@page { size: 90mm 68mm; margin: 0; }';
+          pageRule = `@page { size: ${zplPageW}mm ${zplPageH}mm; margin: 0; }`;
           sheetCss = `
             @page {
-              size: 90mm 68mm;
+              size: ${zplPageW}mm ${zplPageH}mm;
               margin: 0;
             }
             @media print {
               html, body {
-                width: 90mm !important;
+                width: ${zplPageW}mm !important;
                 margin: 0 !important;
                 padding: 0 !important;
                 background: #fff !important;
               }
               .boxp-print-page, .sheet {
-                width: 90mm !important;
-                height: 68mm !important;
-                max-width: 90mm !important;
-                max-height: 68mm !important;
+                width: ${zplPageW}mm !important;
+                height: ${zplPageH}mm !important;
+                max-width: ${zplPageW}mm !important;
+                max-height: ${zplPageH}mm !important;
                 box-sizing: border-box !important;
                 margin: 0 !important;
                 padding: 0 !important;
@@ -523,10 +555,10 @@ export default function GrcBarcodePrintPage() {
               }
             }
             .boxp-print-page, .sheet {
-              width: 90mm !important;
-              height: 68mm !important;
-              max-width: 90mm !important;
-              max-height: 68mm !important;
+              width: ${zplPageW}mm !important;
+              height: ${zplPageH}mm !important;
+              max-width: ${zplPageW}mm !important;
+              max-height: ${zplPageH}mm !important;
               box-sizing: border-box !important;
               overflow: hidden !important;
               page-break-after: always !important;
@@ -540,17 +572,15 @@ export default function GrcBarcodePrintPage() {
               page-break-after: auto !important;
               break-after: auto !important;
             }
-            .zpl-label-preview {
-              border: none !important;
-              box-shadow: none !important;
-              width: 90mm !important;
-              height: 68mm !important;
-              max-width: 90mm !important;
-              max-height: 68mm !important;
+            .zpl-print-label, .zpl-print-label img {
+              width: ${zplPageW}mm !important;
+              height: ${zplPageH}mm !important;
+              max-width: ${zplPageW}mm !important;
+              max-height: ${zplPageH}mm !important;
               margin: 0 !important;
-              padding: 3mm 4mm !important;
-              box-sizing: border-box !important;
-              overflow: hidden !important;
+              padding: 0 !important;
+              display: block !important;
+              border: none !important;
             }
           `;
         } else {
@@ -628,7 +658,7 @@ export default function GrcBarcodePrintPage() {
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
       font-family: Arial, Helvetica, sans-serif !important;
-      ${(isBoxp || is90x68) ? 'width: 90mm !important;' : ''}
+      ${(isBoxp || is90x68) ? `width: ${zplPageW}mm !important;` : ''}
     }
     @media print {
       html, body {
@@ -834,7 +864,7 @@ export default function GrcBarcodePrintPage() {
                 const val = e.target.value;
                 setPrinterMode(val);
                 setZplNotice('');
-                if (val === 'boxb_4304e' || val === 'boxp' || val === 'zpl_90x68') {
+                if (val === 'boxb_4304e' || val === 'boxp' || val === 'tsc_single' || val === 'zpl_90x68') {
                   setPaper('stock_90x68');
                 } else if (val === 'tsc_te310') {
                   setBarProfile('standard');
@@ -845,17 +875,18 @@ export default function GrcBarcodePrintPage() {
             >
               <option value="browser">Standard Browser Printer (HTML/PDF)</option>
               <option value="tsc_te310">TSC Dual-column (50 × 40 mm stickers)</option>
+              <option value="tsc_single">TSC Single Label (90×68 mm)</option>
               <option value="boxb_4304e">BOXP BP 4304e (300 DPI) [90×68 MM]</option>
               <option value="zpl_90x68">Zebra / ZPL Thermal Printer (90×68 mm)</option>
             </select>
           </label>
 
-          {(printerMode === 'zpl_90x68' || printerMode === 'boxb_4304e') && (
+          {(printerMode === 'zpl_90x68' || printerMode === 'boxb_4304e' || printerMode === 'tsc_single') && (
             <button
               type="button"
               onClick={() => setShowZplConfigModal(true)}
               className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              title="Configure 90×68 mm ZPL Printer Settings"
+              title="Configure 90×68 mm Single Label Printer Settings"
             >
               <Icon name="printer" size={13} />
               <span>⚙ Settings</span>
@@ -1103,6 +1134,7 @@ export default function GrcBarcodePrintPage() {
 
       <ZplPrinterConfigModal
         boxp={isBoxp}
+        tscSingle={isTscSingle}
         open={showZplConfigModal}
         onClose={() => setShowZplConfigModal(false)}
         onSave={(newCfg) => {
