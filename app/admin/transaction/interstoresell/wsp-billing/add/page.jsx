@@ -13,14 +13,6 @@ import { uomBucketOf, uomTypeOf } from '@/lib/barcodeUnits';
 const SCREEN = '/admin/transaction/interstoresell/wsp-billing';
 const today = () => new Date().toISOString().slice(0, 10);
 const money = (v) => Number(v || 0).toFixed(2);
-const asStore = (o) => ({
-  value: String(o.value),
-  label: String(o.label || 'Store'),
-  gstin: String(o.gstin || ''),
-  businessId: String(o.businessId || ''),
-  businessName: o.businessName || '',
-  state: String(o.state || ''),
-});
 
 function AddWspBillInner() {
   const router = useRouter();
@@ -41,12 +33,20 @@ function AddWspBillInner() {
   const [draftId, setDraftId] = useState(searchParams.get('draft') || '');
   const [header, setHeader] = useState({
     invoiceDate: today(),
-    toBusinessId: '',
-    toLocationId: '',
+    customerId: '',
+    customerName: '',
+    customerGstn: '',
+    customerPhone: '',
+    customerState: '',
+    customerAddress: '',
     stockPointId: '',
-    toStockPointId: '',
     remarks: '',
   });
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [customerOptions, setCustomerOptions] = useState([]);
+  const [customerLoading, setCustomerLoading] = useState(false);
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
+
   const [showTransport, setShowTransport] = useState(false);
   const [transport, setTransport] = useState({});
   const [lines, setLines] = useState([]);
@@ -57,40 +57,8 @@ function AddWspBillInner() {
   const [flash, setFlash] = useState(null);
   const [result, setResult] = useState(null);
 
-  const [stores, setStores] = useState([]);
-  const [storesLoading, setStoresLoading] = useState(false);
-
-  // Load destination stores from existing Inter Store Sell endpoint
-  useEffect(() => {
-    if (!scope.business || !scope.locationReady) { setStores([]); return undefined; }
-    let off = false;
-    setStoresLoading(true);
-    fetch(`/api/is-delivery-challan?destinations=1&business=${encodeURIComponent(scope.business)}&location=${encodeURIComponent(scope.location || '')}`, { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((d) => {
-        if (off) return;
-        const list = (d.options || []).map(asStore).filter((o) => o.value !== String(scope.location || ''));
-        setStores(list);
-      })
-      .catch(() => { if (!off) setStores([]); })
-      .finally(() => { if (!off) setStoresLoading(false); });
-    return () => { off = true; };
-  }, [scope.business, scope.location, scope.locationReady]);
-
-  // Source & destination stock points
+  // Source stock point
   const sourcePoints = useOptions('stockpoint', '', Boolean(scope.business && scope.location));
-  const destStore = stores.find((o) => o.value === header.toLocationId);
-  const destinationBusinesses = useMemo(() => {
-    const map = new Map();
-    stores.forEach((s) => { if (s.businessId) map.set(s.businessId, s.businessName || 'Company'); });
-    return [...map.entries()];
-  }, [stores]);
-  const destPoints = useOptions('stockpoint', '', Boolean(destStore), {
-    business: destStore?.businessId,
-    location: header.toLocationId,
-    transferTarget: '1',
-  });
-
   useEffect(() => {
     const opts = sourcePoints.options || [];
     if (!opts.length) return;
@@ -99,24 +67,37 @@ function AddWspBillInner() {
       : { ...h, stockPointId: opts.length === 1 ? opts[0].value : '' }));
   }, [sourcePoints.options]);
 
+  // Search Customers from real Customer master
   useEffect(() => {
-    const opts = destPoints.options || [];
-    if (!opts.length) return;
-    setHeader((h) => (opts.some((o) => String(o.value) === String(h.toStockPointId))
-      ? h
-      : { ...h, toStockPointId: opts.length === 1 ? opts[0].value : '' }));
-  }, [destPoints.options]);
+    if (!scope.business) return undefined;
+    let off = false;
+    const timer = setTimeout(() => {
+      setCustomerLoading(true);
+      const qs = new URLSearchParams({ business: scope.business });
+      if (customerSearch.trim()) qs.set('q', customerSearch.trim());
+      fetch('/api/is-wsp-billing/customers?' + qs, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => { if (!off) setCustomerOptions(d.customers || []); })
+        .catch(() => { if (!off) setCustomerOptions([]); })
+        .finally(() => { if (!off) setCustomerLoading(false); });
+    }, 180);
+    return () => { off = true; clearTimeout(timer); };
+  }, [scope.business, customerSearch]);
 
-  useEffect(() => {
-    if (!header.toBusinessId) return;
-    const eligible = stores.filter((o) => o.businessId === header.toBusinessId);
-    if (eligible.some((o) => o.value === header.toLocationId)) return;
+  const selectCustomer = (c) => {
     setHeader((h) => ({
       ...h,
-      toLocationId: eligible.length === 1 ? eligible[0].value : '',
-      toStockPointId: '',
+      customerId: c.value,
+      customerName: c.label,
+      customerGstn: c.gstin || '',
+      customerPhone: c.phone || '',
+      customerState: c.state || '',
+      customerAddress: c.address || '',
     }));
-  }, [stores, header.toBusinessId, header.toLocationId]);
+    setCustomerSearch(c.label);
+    setShowCustomerDropdown(false);
+    setFlash(null);
+  };
 
   // Load saved draft if ?draft=<id> is provided
   useEffect(() => {
@@ -130,12 +111,16 @@ function AddWspBillInner() {
         setDraftId(String(dr._id));
         setHeader({
           invoiceDate: dr.invoiceDate ? String(dr.invoiceDate).slice(0, 10) : today(),
-          toBusinessId: String(dr.toBusinessId || ''),
-          toLocationId: String(dr.toLocationId || ''),
+          customerId: String(dr.customerId || ''),
+          customerName: String(dr.customerName || ''),
+          customerGstn: String(dr.customerGstn || ''),
+          customerPhone: String(dr.customerPhone || ''),
+          customerState: String(dr.customerState || ''),
+          customerAddress: String(dr.customerAddress || ''),
           stockPointId: String(dr.stockPointId || ''),
-          toStockPointId: String(dr.toStockPointId || ''),
           remarks: String(dr.remarks || ''),
         });
+        setCustomerSearch(String(dr.customerName || ''));
         if (dr.transport) {
           setTransport(dr.transport);
           setShowTransport(true);
@@ -148,15 +133,15 @@ function AddWspBillInner() {
       .catch(() => {});
   }, [searchParams]);
 
-  // Determine GST mode from source & destination states
+  // GST mode from source location vs customer state/GSTIN
   const sourceStore = (scope.locations || []).find((l) => String(l.value) === String(scope.location || ''));
   const sourceBusiness = (scope.businesses || []).find((b) => String(b.value) === String(scope.business || ''));
   const gstMode = useMemo(() => {
-    const a = String(sourceStore?.state || '').trim().toLowerCase();
-    const b = String(destStore?.state || '').trim().toLowerCase();
-    if (!a || !b) return GST_MODE.CGST_SGST;
-    return a === b ? GST_MODE.CGST_SGST : GST_MODE.IGST;
-  }, [sourceStore, destStore]);
+    const srcState = String(sourceStore?.state || '').trim().toLowerCase();
+    const custState = String(header.customerState || '').trim().toLowerCase();
+    if (!srcState || !custState) return GST_MODE.CGST_SGST;
+    return srcState === custState ? GST_MODE.CGST_SGST : GST_MODE.IGST;
+  }, [sourceStore, header.customerState]);
 
   // Live barcode/item search suggestions
   useEffect(() => {
@@ -198,7 +183,7 @@ function AddWspBillInner() {
         business: scope.business,
         location: scope.location,
         stockPoint: header.stockPointId || '',
-        toLocationId: header.toLocationId || '',
+        customerId: header.customerId || '',
         barcode: code,
       });
       const r = await fetch('/api/is-wsp-billing/item-lookup?' + qs, { cache: 'no-store' });
@@ -251,7 +236,7 @@ function AddWspBillInner() {
     } finally {
       setScanning(false);
     }
-  }, [barcodeInput, scope.business, scope.location, header.stockPointId, header.toLocationId, lines]);
+  }, [barcodeInput, scope.business, scope.location, header.stockPointId, header.customerId, lines]);
 
   const updateLine = (idx, field, val) => {
     setLines((prev) => prev.map((l, i) => {
@@ -298,8 +283,8 @@ function AddWspBillInner() {
 
     if (intent === 'post') {
       if (!scope.business || !scope.location) { setFlash({ type: 'err', msg: 'Select Source Company and Location in the top bar.' }); return; }
-      if (!header.toLocationId) { setFlash({ type: 'err', msg: 'Select Destination Company and Location.' }); return; }
-      if (!header.stockPointId || !header.toStockPointId) { setFlash({ type: 'err', msg: 'Select both Source and Destination Stock Points.' }); return; }
+      if (!header.customerId) { setFlash({ type: 'err', msg: 'Select a Customer for WSP Billing.' }); return; }
+      if (!header.stockPointId) { setFlash({ type: 'err', msg: 'Select the Source Stock Point.' }); return; }
       if (!lines.length) { setFlash({ type: 'err', msg: 'Add at least one barcode item.' }); return; }
 
       for (const l of lines) {
@@ -324,10 +309,13 @@ function AddWspBillInner() {
             draftId: draftId || undefined,
             postingKey: postingKey.current,
             invoiceDate: header.invoiceDate,
-            toBusinessId: header.toBusinessId,
-            toLocationId: header.toLocationId,
+            customerId: header.customerId,
+            customerName: header.customerName,
+            customerGstn: header.customerGstn,
+            customerPhone: header.customerPhone,
+            customerState: header.customerState,
+            customerAddress: header.customerAddress,
             stockPointId: header.stockPointId,
-            toStockPointId: header.toStockPointId,
             remarks: header.remarks,
             ...(transportEntered ? { transport } : {}),
             items: lines.map((l) => ({
@@ -361,7 +349,7 @@ function AddWspBillInner() {
         return;
       }
       setResult(data);
-      setFlash({ type: 'ok', msg: `WSP Bill ${data.invoiceNo} and linked Delivery Challan ${data.dcNo} generated successfully.` });
+      setFlash({ type: 'ok', msg: `Customer WSP Bill ${data.invoiceNo} and linked Delivery Challan ${data.dcNo} generated successfully.` });
       if (autoPrint && data.id) {
         window.open(`/admin/transaction/interstoresell/salesinvoice/print/${data.id}`, '_blank', 'noopener,noreferrer');
       }
@@ -376,7 +364,7 @@ function AddWspBillInner() {
     return (
       <div className="card">
         <div className="card-head">
-          <span className="card-title text-emerald-700">WSP Bill Generated Successfully</span>
+          <span className="card-title text-emerald-700">Customer WSP Bill Generated Successfully</span>
         </div>
         <div className="card-body space-y-4">
           {flash && <div className="flash flash-ok">{flash.msg}</div>}
@@ -390,8 +378,8 @@ function AddWspBillInner() {
               <div className="mt-1 text-base font-bold">{result.dcNo}</div>
             </div>
             <div className="rounded-lg border border-line bg-slate-50 p-3">
-              <div className="text-[11px] uppercase text-inkmuted">Pending Purchase Invoice No</div>
-              <div className="mt-1 text-base font-bold">{result.purchaseInvoiceNo || 'Pending Acceptance'}</div>
+              <div className="text-[11px] uppercase text-inkmuted">Customer</div>
+              <div className="mt-1 text-base font-bold">{result.customerName || header.customerName}</div>
             </div>
             <div className="rounded-lg border border-line bg-slate-50 p-3">
               <div className="text-[11px] uppercase text-inkmuted">Grand Total</div>
@@ -399,7 +387,7 @@ function AddWspBillInner() {
             </div>
           </div>
           <p className="text-xs text-inkmuted">
-            The linked Delivery Challan ({result.dcNo}) is marked as invoiced and is now waiting under <strong>Inter Store Sell → Delivery Challan Received</strong> at the destination branch. Stock remains IN_TRANSIT until accepted.
+            Stock has been deducted directly from the source location and linked to Delivery Challan <strong>{result.dcNo}</strong> and Sales Invoice <strong>{result.invoiceNo}</strong>.
           </p>
           <div className="flex flex-wrap gap-2">
             <Link className="btn btn-primary" href={`/admin/transaction/interstoresell/salesinvoice/print/${result.id}`}>
@@ -425,7 +413,7 @@ function AddWspBillInner() {
   return (
     <div className="card">
       <div className="card-head">
-        <span className="card-title">Add Direct WSP Bill</span>
+        <span className="card-title">Add Customer WSP Bill</span>
         <span className="flex-1" />
         <Link className="btn btn-ghost btn-sm" href="/admin/transaction/interstoresell/wsp-billing">
           <Icon name="back" size={14} /> Back
@@ -435,7 +423,7 @@ function AddWspBillInner() {
       <div className="card-body space-y-4">
         {flash && <div className={'flash ' + (flash.type === 'err' ? 'flash-err' : 'flash-ok')}>{flash.msg}</div>}
 
-        {/* Source & Destination Header */}
+        {/* Source & Customer Header */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <label className="f-label">Source Company</label>
@@ -457,34 +445,80 @@ function AddWspBillInner() {
             <input type="date" className="f-input" value={header.invoiceDate} onChange={(e) => setHeader((h) => ({ ...h, invoiceDate: e.target.value }))} />
           </div>
 
-          <div>
-            <label className="f-label">Destination Company<span className="f-req">*</span></label>
-            <select className="f-input" value={header.toBusinessId} onChange={(e) => setHeader((h) => ({ ...h, toBusinessId: e.target.value, toLocationId: '', toStockPointId: '' }))}>
-              <option value="">{storesLoading ? 'Loading...' : '--Select--'}</option>
-              {destinationBusinesses.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
+          <div className="relative sm:col-span-2">
+            <label className="f-label">Customer<span className="f-req">*</span></label>
+            <div className="flex gap-2">
+              <input
+                className="f-input"
+                placeholder="Search customer by name, phone, or GSTIN..."
+                value={customerSearch}
+                onFocus={() => setShowCustomerDropdown(true)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCustomerSearch(val);
+                  setShowCustomerDropdown(true);
+                  if (header.customerId && val !== header.customerName) {
+                    setHeader((h) => ({ ...h, customerId: '', customerName: '', customerGstn: '', customerPhone: '', customerState: '', customerAddress: '' }));
+                  }
+                }}
+              />
+              <Link href="/admin/contact/customer/add" target="_blank" className="btn btn-outline btn-sm shrink-0 flex items-center" title="Add New Customer">
+                + New
+              </Link>
+            </div>
+            {showCustomerDropdown && (
+              <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-60 overflow-auto rounded-lg border border-slate-300 bg-white shadow-lg">
+                {customerLoading && <div className="px-3 py-2 text-xs text-inkmuted">Loading customers...</div>}
+                {!customerLoading && customerOptions.length === 0 && (
+                  <div className="px-3 py-2 text-xs text-inkmuted">No matching customers found.</div>
+                )}
+                {!customerLoading && customerOptions.map((c) => (
+                  <button
+                    key={c.value}
+                    type="button"
+                    onClick={() => selectCustomer(c)}
+                    className="flex w-full flex-col border-b border-slate-100 px-3 py-2 text-left text-xs hover:bg-slate-50"
+                  >
+                    <span className="font-semibold text-slate-900">
+                      {c.label} {c.phone ? <span className="font-normal text-inkmuted">· {c.phone}</span> : null}
+                    </span>
+                    <span className="text-[11px] text-inkmuted">
+                      {[c.gstin ? `GSTIN: ${c.gstin}` : '', c.city, c.state].filter(Boolean).join(' · ') || 'No GSTIN / address'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          <div>
-            <label className="f-label">Destination Location<span className="f-req">*</span></label>
-            <select className="f-input" value={header.toLocationId} onChange={(e) => setHeader((h) => ({ ...h, toLocationId: e.target.value, toStockPointId: '' }))}>
-              <option value="">--Select--</option>
-              {stores.filter((s) => !header.toBusinessId || s.businessId === header.toBusinessId).map((s) => (
-                <option key={s.value} value={s.value}>{s.label}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="f-label">Destination Stock Point<span className="f-req">*</span></label>
-            <select className="f-input" value={header.toStockPointId} onChange={(e) => setHeader((h) => ({ ...h, toStockPointId: e.target.value }))}>
-              <option value="">--Select--</option>
-              {(destPoints.options || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </select>
-          </div>
-          <div>
+
+          <div className="sm:col-span-2">
             <label className="f-label">Remarks</label>
             <input className="f-input" value={header.remarks} onChange={(e) => setHeader((h) => ({ ...h, remarks: e.target.value }))} placeholder="Optional remarks" />
           </div>
         </div>
+
+        {/* Selected Customer Summary Card */}
+        {header.customerId && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/50 px-3 py-2 text-xs">
+            <div>
+              <strong className="text-slate-900">{header.customerName}</strong>
+              {header.customerPhone && <span className="ml-2 text-slate-600">Phone: {header.customerPhone}</span>}
+              {header.customerGstn && <span className="ml-2 text-slate-600">GSTIN: {header.customerGstn}</span>}
+              {header.customerState && <span className="ml-2 text-slate-600">State: {header.customerState}</span>}
+              {header.customerAddress && <div className="mt-0.5 text-[11px] text-slate-600">{header.customerAddress}</div>}
+            </div>
+            <button
+              type="button"
+              className="text-xs font-semibold text-slate-600 hover:text-red-600"
+              onClick={() => {
+                setHeader((h) => ({ ...h, customerId: '', customerName: '', customerGstn: '', customerPhone: '', customerState: '', customerAddress: '' }));
+                setCustomerSearch('');
+              }}
+            >
+              Change Customer
+            </button>
+          </div>
+        )}
 
         {/* Transport Details Toggle */}
         <div>
@@ -714,7 +748,7 @@ function AddWspBillInner() {
 
 export default function AddWspBillPage() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-inkmuted">Loading WSP Billing...</div>}>
+    <Suspense fallback={<div className="p-6 text-sm text-inkmuted">Loading Customer WSP Billing...</div>}>
       <AddWspBillInner />
     </Suspense>
   );

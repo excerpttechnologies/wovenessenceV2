@@ -587,24 +587,21 @@ export const NAV = [
   //     ],
   //   },
 
-  {
-    label: 'Inter Company Sell',
-    icon: LuHouse,
-    children: [
-      {
-        label: 'Consignment Given', icon: LuFileCheck,
-        href: '/admin/transaction/intercompanysell/deliverychallan'
-      },
-      {
-        label: 'Consignment Receive', icon: LuPackageCheck,
-        href: '/admin/transaction/intercompanysell/receivedeliverychallan'
-      },
-      // { label: 'Auto Purchases Received', icon: LuPackageCheck,
-      //   href: '/admin/transaction/intercompanysell/auto-purchase-receiveds' },
-      // { label: 'Return Approval', icon: LuUndo2,
-      //   href: '/admin/transaction/intercompanysell/consignment' },
-    ],
-  },
+  // Hidden: Inter Company Sell menu disabled from sidebar navigation
+  // {
+  //   label: 'Inter Company Sell',
+  //   icon: LuHouse,
+  //   children: [
+  //     {
+  //       label: 'Consignment Given', icon: LuFileCheck,
+  //       href: '/admin/transaction/intercompanysell/deliverychallan'
+  //     },
+  //     {
+  //       label: 'Consignment Receive', icon: LuPackageCheck,
+  //       href: '/admin/transaction/intercompanysell/receivedeliverychallan'
+  //     },
+  //   ],
+  // },
 
 
 

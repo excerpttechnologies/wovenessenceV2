@@ -41,6 +41,8 @@ const StoreSalesInvoiceSchema = new mongoose.Schema(
     toLocationName: { type: String, default: '' },
     customerGstn: { type: String, default: '' },
     customerAddress: { type: String, default: '' },
+    customerPhone: { type: String, default: '' },
+    customerState: { type: String, default: '' },
     customerId: { type: mongoose.Schema.Types.ObjectId },
     customerName: { type: String },
     profitSharingPercent: { type: Number, min: 0, max: 100 },

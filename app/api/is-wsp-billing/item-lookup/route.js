@@ -9,6 +9,7 @@ import { uomTypeOf } from '@/lib/barcodeUnits';
 import { barcodeWspRate, storeLineMetadata } from '@/lib/storeDocumentView';
 import { resolveGstRate, gstModeForLocations } from '@/lib/storeGst';
 import CompanyLocation from '@/models/CompanyLocation';
+import { Customer } from '@/lib/contacts';
 import { isValidObjectId } from 'mongoose';
 
 const SCREEN = { screen: SCREENS.IS_WSP_BILLING, label: 'inter store WSP billing' };
@@ -127,7 +128,14 @@ export async function GET(req) {
   let taxName = '';
   let gstMode = null;
   const toLocationId = sp.get('toLocationId');
-  if (isValidObjectId(toLocationId)) {
+  const customerId = sp.get('customerId');
+  if (isValidObjectId(customerId)) {
+    const [srcLoc, cust] = await Promise.all([
+      CompanyLocation.findById(location).select('state gstin').lean(),
+      Customer.findById(customerId).select('billingState gstNo').lean(),
+    ]);
+    if (cust) gstMode = gstModeForLocations(srcLoc, { state: cust.billingState, gstin: cust.gstNo });
+  } else if (isValidObjectId(toLocationId)) {
     const [srcLoc, dstLoc] = await Promise.all([
       CompanyLocation.findById(location).select('state gstin').lean(),
       CompanyLocation.findById(toLocationId).select('state gstin').lean(),

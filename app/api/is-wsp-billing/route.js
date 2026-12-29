@@ -3,26 +3,24 @@ import { isValidObjectId, Types } from 'mongoose';
 import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
-import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
+import Business from '@/models/Business';
 import StockPoint from '@/models/StockPoint';
+import StockMovement from '@/models/StockMovement';
 import DocSetup from '@/models/DocSetup';
-import PurchaseInvoice from '@/models/PurchaseInvoice';
 import StoreDeliveryChallan, { DC_STATUS, MODULE, RECEIVING_STATUS } from '@/models/StoreDeliveryChallan';
 import StoreSalesInvoice from '@/models/StoreSalesInvoice';
 import StoreInvoiceDraft from '@/models/StoreInvoiceDraft';
 import StoreInvoiceReversal from '@/models/StoreInvoiceReversal';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
+import { Customer } from '@/lib/contacts';
 import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import { nextDocNumber, nextSeriesNumber } from '@/lib/docnumber';
 import { gstModeForLocations, resolveLineGst } from '@/lib/storeGst';
 import { applyStoreTotals, finalPayableRounding, GST_MODE, r2 } from '@/lib/storeSell';
-import { businessOfLocation, effectiveGstinOf, groupBusinessIds, isDestinationStore } from '@/lib/storeLocations';
+import { businessOfLocation, groupBusinessIds } from '@/lib/storeLocations';
 import { barcodeWspRate, storeInvoiceForDisplay, storeLineMetadata, gstSlabLabel } from '@/lib/storeDocumentView';
 import { withTransaction } from '@/lib/inventory';
-import { postStoreInvoiceLine } from '@/lib/storeStock';
-import { createPurchaseInvoiceFromInvoice } from '@/lib/interStoreWorkflow';
-import { postStoreSharingJournal, priceStoreStock, sharedStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { resolveRefLabels } from '@/lib/refLabels';
 import { escapeRegex } from '@/lib/validate';
@@ -33,9 +31,99 @@ import { gstzenQueueFields, statutorySummary } from '@/lib/gstzen/service';
 const SCREEN = { screen: SCREENS.IS_WSP_BILLING, label: 'inter store WSP billing' };
 const json = (d, s = 200) => Response.json(d, { status: s });
 
-const addressOf = (loc) => [
-  loc?.addressLine1, loc?.addressLine2, loc?.city, loc?.state, loc?.zipCode,
+const customerNameOf = (c) => {
+  const biz = String(c?.businessName || '').trim();
+  const person = [c?.firstName, c?.middleName, c?.lastName].filter(Boolean).join(' ').trim();
+  return biz || person || 'Customer';
+};
+
+const customerAddressOf = (c) => [
+  c?.billingAddressLine1,
+  c?.billingAddressLine2,
+  c?.billingCity,
+  c?.billingState,
+  c?.billingZipCode,
 ].filter(Boolean).join(', ');
+
+/**
+ * Deduct billed WSP quantities directly from the source store's IN_STOCK
+ * barcodeLabel rows inside the transaction (customer sale, no IN_TRANSIT hold).
+ */
+async function deductCustomerWspStock({ invoice, dc, line, sourceFilter, user, session }) {
+  const rows = await BarcodeLabel.find({
+    ...sourceFilter,
+    $or: [{ barcodeNo: line.barcodeNo }, { barcodeGenerated: line.barcodeNo }],
+    status: BARCODE_STATUS.IN_STOCK,
+    qtyNum: { $gt: 0 },
+  }).sort({ createdAt: 1, _id: 1 }).session(session).lean();
+
+  let remaining = r2(line.qty);
+  const moves = [];
+  const ledger = [];
+
+  for (const row of rows) {
+    if (remaining <= 0) break;
+    const take = r2(Math.min(remaining, Number(row.qtyNum) || 0));
+    if (take <= 0) continue;
+
+    const afterQty = r2((Number(row.qtyNum) || 0) - take);
+    const nextStatus = afterQty <= 0 ? BARCODE_STATUS.SOLD : BARCODE_STATUS.IN_STOCK;
+
+    const updated = await BarcodeLabel.collection.updateOne(
+      { _id: row._id, qtyNum: row.qtyNum, status: BARCODE_STATUS.IN_STOCK },
+      {
+        $set: {
+          qtyNum: afterQty,
+          qty: String(afterQty),
+          status: nextStatus,
+          ...(afterQty <= 0 ? { billingId: invoice._id, billingNo: invoice.invoiceNo, soldAt: invoice.invoiceDate } : {}),
+          updatedAt: new Date(),
+        },
+      },
+      { session }
+    );
+    if (!updated.modifiedCount) {
+      throw new Error(`Stock changed for barcode ${line.barcodeNo}. Please reload and retry.`);
+    }
+
+    moves.push({ barcodeId: String(row._id), qty: take, statusBefore: BARCODE_STATUS.IN_STOCK, sourcePoint: dc.stockPointId });
+    ledger.push({
+      businessId: invoice.businessId || null,
+      finYear: invoice.finYear || '',
+      type: 'WSP_SALE',
+      barcodeId: row._id,
+      barcodeNo: row.barcodeNo || row.barcodeGenerated || line.barcodeNo,
+      itemId: row.itemId || line.itemId || null,
+      itemCode: row.itemCode || line.itemCode || '',
+      itemName: row.printDescription || row.supplierDescription || line.itemName || '',
+      uom: row.uom || row.uomType || line.uom || '',
+      batchType: row.batchType || '',
+      qty: -take,
+      fromLocationId: invoice.locationId || null,
+      toLocationId: null,
+      statusBefore: BARCODE_STATUS.IN_STOCK,
+      statusAfter: nextStatus,
+      refModel: 'storeSalesInvoice',
+      refId: invoice._id,
+      refNo: invoice.invoiceNo,
+      reason: `WSP Billing to customer ${invoice.customerName || ''} (${dc.dcNo})`,
+      userName: user?.name || '',
+      userEmail: user?.email || '',
+      at: new Date(),
+    });
+
+    remaining = r2(remaining - take);
+  }
+
+  if (remaining > 0) {
+    throw new Error(`Insufficient stock at source location for barcode ${line.barcodeNo}.`);
+  }
+
+  if (ledger.length) {
+    await StockMovement.insertMany(ledger, { session, ordered: true });
+  }
+  return moves;
+}
 
 export async function GET(req) {
   const session = await requireSession();
@@ -58,7 +146,6 @@ export async function GET(req) {
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
-  // Return saved WSP drafts for the active source store
   if (sp.get('drafts') === '1') {
     const draftFilter = { billingType: 'wsp' };
     if (scope.businessId) draftFilter.businessId = String(scope.businessId);
@@ -81,18 +168,14 @@ export async function GET(req) {
   }
   if (sp.get('finYear')) filter.finYear = sp.get('finYear');
 
-  // Top-bar location access scope (either end of the bill)
   if (scope.locationIds?.length) {
     const locOids = scope.locationIds.map((id) => new Types.ObjectId(String(id)));
-    const matchVal = locOids.length === 1 ? locOids[0] : { $in: locOids };
-    and.push({ $or: [{ locationId: matchVal }, { toLocationId: matchVal }] });
+    filter.locationId = locOids.length === 1 ? locOids[0] : { $in: locOids };
   }
 
-  // Explicit filters
   if (isValidObjectId(sp.get('sourceBusinessId'))) filter.businessId = new Types.ObjectId(sp.get('sourceBusinessId'));
   if (isValidObjectId(sp.get('fromLocationId'))) filter.locationId = new Types.ObjectId(sp.get('fromLocationId'));
-  if (isValidObjectId(sp.get('toBusinessId'))) filter.toBusinessId = new Types.ObjectId(sp.get('toBusinessId'));
-  if (isValidObjectId(sp.get('toLocationId'))) filter.toLocationId = new Types.ObjectId(sp.get('toLocationId'));
+  if (isValidObjectId(sp.get('customerId'))) filter.customerId = new Types.ObjectId(sp.get('customerId'));
   if (sp.get('status')) filter.status = sp.get('status');
 
   const startDate = sp.get('startDate');
@@ -108,8 +191,10 @@ export async function GET(req) {
         { invoiceNo: rx },
         { wspBillNo: rx },
         { deliveryChallanNos: rx },
-        { toLocationName: rx },
         { customerName: rx },
+        { customerGstn: rx },
+        { customerPhone: rx },
+        { toLocationName: rx },
         { 'items.barcodeNo': rx },
         { remarks: rx },
       ],
@@ -147,14 +232,7 @@ export async function GET(req) {
     ]),
   ]);
 
-  // Enrich linked Purchase Invoice numbers in one batch query
-  const piIds = [...new Set(docs.map((d) => d.purchaseInvoiceId).filter(isValidObjectId).map(String))];
-  const pis = piIds.length
-    ? await PurchaseInvoice.find({ _id: { $in: piIds } }).select('purchaseInvoiceNo status').lean()
-    : [];
-  const piById = new Map(pis.map((p) => [String(p._id), p]));
-
-  const bizIds = [...new Set(docs.flatMap((d) => [d.businessId, d.toBusinessId]).filter(isValidObjectId).map(String))];
+  const bizIds = [...new Set(docs.map((d) => d.businessId).filter(isValidObjectId).map(String))];
   const bizDocs = bizIds.length
     ? await Business.find({ _id: { $in: bizIds } }).select('name businessPrintName').lean()
     : [];
@@ -163,18 +241,17 @@ export async function GET(req) {
   const labels = await resolveRefLabels(docs);
   const rows = docs.map((row) => {
     const safe = storeInvoiceForDisplay(row);
-    const pi = row.purchaseInvoiceId ? piById.get(String(row.purchaseInvoiceId)) : null;
     const gstAmount = r2((row.igstTotal || 0) + (row.cgstTotal || 0) + (row.sgstTotal || 0));
     return {
       ...safe,
       _id: String(row._id),
       wspBillNo: row.wspBillNo || row.invoiceNo,
       sourceBusinessName: bizNameById.get(String(row.businessId || '')) || '',
-      toBusinessName: bizNameById.get(String(row.toBusinessId || '')) || '',
+      customerName: row.customerName || row.toLocationName || '',
+      customerGstn: row.customerGstn || '',
+      customerPhone: row.customerPhone || '',
       linkedDcId: row.deliveryChallanIds?.[0] ? String(row.deliveryChallanIds[0]) : '',
       linkedDcNo: (row.deliveryChallanNos || []).join(', '),
-      purchaseInvoiceNo: pi?.purchaseInvoiceNo || '',
-      purchaseInvoiceStatus: pi?.status || '',
       itemCount: Array.isArray(row.items) ? row.items.length : 0,
       gstAmount,
       statutory: statutorySummary(row),
@@ -256,10 +333,13 @@ export async function POST(req) {
           billingType: 'wsp',
           businessId: String(businessId),
           locationId: String(locationId),
-          toBusinessId: String(data.toBusinessId || ''),
-          toLocationId: String(data.toLocationId || ''),
+          customerId: String(data.customerId || ''),
+          customerName: String(data.customerName || ''),
+          customerGstn: String(data.customerGstn || ''),
+          customerPhone: String(data.customerPhone || ''),
+          customerState: String(data.customerState || ''),
+          customerAddress: String(data.customerAddress || ''),
           stockPointId: String(data.stockPointId || ''),
-          toStockPointId: String(data.toStockPointId || ''),
           invoiceDate: data.invoiceDate ? new Date(data.invoiceDate) : new Date(),
           remarks: String(data.remarks || '').trim(),
           transport: data.transport || null,
@@ -272,16 +352,11 @@ export async function POST(req) {
     return json({ ok: true, draft: true, draftId: draftKey });
   }
 
-  // Strict posting validation
+  // Strict Customer WSP Bill validation
   const errors = {};
-  if (!isValidObjectId(data.toLocationId)) errors.toLocationId = 'Destination location is required.';
+  if (!isValidObjectId(data.customerId)) errors.customerId = 'Select a customer for WSP Billing.';
   if (!data.invoiceDate || !Number.isFinite(new Date(data.invoiceDate).valueOf())) errors.invoiceDate = 'Billing date is required.';
-  if (isValidObjectId(data.toLocationId) && String(data.toLocationId) === String(locationId)) {
-    errors.toLocationId = 'Destination location must be different from source location.';
-  }
-  if (!isValidObjectId(data.stockPointId) || !isValidObjectId(data.toStockPointId)) {
-    errors.stockPointId = 'Select both source and destination stock points.';
-  }
+  if (!isValidObjectId(data.stockPointId)) errors.stockPointId = 'Select the source stock point.';
   const reqItems = Array.isArray(data.items) ? data.items : [];
   if (!reqItems.length) errors.items = 'Add at least one barcode item.';
   if (Object.keys(errors).length) return json({ errors, error: Object.values(errors)[0] }, 422);
@@ -306,7 +381,7 @@ export async function POST(req) {
       wspBillNo: existing.wspBillNo || existing.invoiceNo,
       dcId: existing.deliveryChallanIds?.[0] ? String(existing.deliveryChallanIds[0]) : '',
       dcNo: (existing.deliveryChallanNos || [])[0] || '',
-      purchaseInvoiceId: existing.purchaseInvoiceId ? String(existing.purchaseInvoiceId) : '',
+      customerName: existing.customerName || '',
       netValue: existing.netValue,
       duplicatePrevented: true,
     });
@@ -326,43 +401,26 @@ export async function POST(req) {
     }
   }
 
-  const [source, destination] = await Promise.all([
+  const [source, customer, fromPoint] = await Promise.all([
     CompanyLocation.findById(locationId).lean(),
-    CompanyLocation.findById(data.toLocationId).lean(),
+    Customer.findOne({ _id: data.customerId, contactKind: 'Customer' }).lean(),
+    StockPoint.exists({ _id: data.stockPointId, businessId, locationId }),
   ]);
   if (!source) return json({ error: 'Source location not found.' }, 422);
-  if (!destination) return json({ error: 'Destination location not found.' }, 422);
+  if (!customer) return json({ error: 'Selected customer was not found.' }, 422);
+  if (!fromPoint) return json({ error: 'Check the source stock point.' }, 422);
 
   const sourceOwner = await businessOfLocation(locationId);
   if (sourceOwner && String(sourceOwner) !== String(businessId)) {
     return json({ error: 'Source location belongs to a different company.' }, 422);
   }
-  if (!(await isDestinationStore(businessId, data.toLocationId))) {
-    return json({ error: 'Destination location belongs to an unrelated company.' }, 422);
-  }
 
-  const [sourceBiz, destBiz] = await Promise.all([
-    Business.findById(source.businessId || businessId).select('gstin name businessPrintName').lean(),
-    Business.findById(destination.businessId).select('gstin name businessPrintName').lean(),
-  ]);
-  const srcGstin = effectiveGstinOf(source, sourceBiz);
-  const dstGstin = effectiveGstinOf(destination, destBiz);
-  if (srcGstin && dstGstin && srcGstin === dstGstin) {
-    return json({
-      error: 'Source and destination share the same GSTIN. Use Stock Transfers instead of generating a taxable WSP Sales Invoice.',
-      code: 'SAME_GSTIN_TRANSFER_REQUIRED',
-    }, 422);
-  }
+  const customerName = customerNameOf(customer);
+  const customerGstn = String(customer.gstNo || '').trim().toUpperCase();
+  const customerPhone = String(customer.billingMobile || customer.billingAlternateContactNumber || '').trim();
+  const customerState = String(customer.billingState || '').trim();
+  const customerAddress = customerAddressOf(customer);
 
-  const [fromPoint, toPoint] = await Promise.all([
-    StockPoint.exists({ _id: data.stockPointId, businessId, locationId }),
-    StockPoint.exists({ _id: data.toStockPointId, businessId: destination.businessId, locationId: destination._id }),
-  ]);
-  if (!fromPoint || !toPoint) {
-    return json({ error: 'Check the source and destination stock points.' }, 422);
-  }
-
-  // Check granular pricing permissions once upfront
   const [modifyRateDenied, applyDiscDenied] = await Promise.all([
     screenDenial({ session, ...SCREEN, action: PERM.MODIFY_WSP_RATE, businessId }),
     screenDenial({ session, ...SCREEN, action: PERM.APPLY_DISCOUNT, businessId }),
@@ -370,11 +428,11 @@ export async function POST(req) {
   const canModifyWspRate = !modifyRateDenied;
   const canApplyDiscount = !applyDiscDenied;
 
-  const mode = gstModeForLocations(source, destination) || GST_MODE.CGST_SGST;
+  const mode = gstModeForLocations(source, { state: customerState, gstin: customerGstn }) || GST_MODE.CGST_SGST;
   const sourceFilter = challanSourceFilter({ businessId, locationId, stockPoint: data.stockPointId });
   const finYear = String(body.finYear || '').trim();
 
-  // Validate & build lines with strict WSP pricing
+  // Validate & build lines with strict explicit WSP pricing
   const seen = new Set();
   const lines = [];
   for (let i = 0; i < reqItems.length; i++) {
@@ -464,7 +522,12 @@ export async function POST(req) {
   }
 
   const dcTotals = applyStoreTotals(lines, { mode });
-  const discountTotal = r2(dcTotals.items.reduce((sum, l) => sum + ((Number(l.discount) || 0) * (Number(l.qty) || 0)) + ((Number(l.roffDiscount) || 0) * (Number(l.qty) || 0)), 0));
+  const discountTotal = r2(
+    dcTotals.items.reduce(
+      (sum, l) => sum + ((Number(l.discount) || 0) * (Number(l.qty) || 0)) + ((Number(l.roffDiscount) || 0) * (Number(l.qty) || 0)),
+      0
+    )
+  );
   const actor = session.name || session.email || '';
   const billDate = new Date(data.invoiceDate);
 
@@ -490,8 +553,6 @@ export async function POST(req) {
 
   const dcId = new Types.ObjectId();
   const invoiceId = new Types.ObjectId();
-  let purchaseInvoiceNo = '';
-  let purchaseInvoiceId = '';
   let finalNetValue = dcTotals.netValue;
 
   try {
@@ -503,9 +564,7 @@ export async function POST(req) {
         throw new Error('This WSP bill was reversed. Start a new bill.');
       }
 
-      // 1. Create linked Delivery Challan — marked INVOICED & billedQty=qty so it
-      //    cannot be manually invoiced again, and PENDING receipt so destination
-      //    branch sees & accepts it under Delivery Challan Received.
+      // 1. Auto-create linked Delivery Challan addressed to the CUSTOMER
       const dcDoc = {
         _id: dcId,
         module: MODULE,
@@ -515,12 +574,12 @@ export async function POST(req) {
         fromBusinessId: businessId,
         locationId,
         finYear,
-        toBusinessId: destination.businessId,
-        toLocationId: destination._id,
-        toStockPointId: data.toStockPointId,
-        toLocationName: destination.name || '',
-        customerGstn: destination.gstin || dstGstin || '',
-        customerAddress: addressOf(destination),
+        toBusinessId: null,
+        toLocationId: null,
+        toStockPointId: null,
+        toLocationName: customerName,
+        customerGstn,
+        customerAddress,
         dcNo,
         dcDate: billDate,
         stockPointId: data.stockPointId,
@@ -535,67 +594,48 @@ export async function POST(req) {
         netValue: dcTotals.netValue,
         postingStage: 'invoice',
         status: DC_STATUS.INVOICED,
-        receivingStatus: RECEIVING_STATUS.PENDING,
+        receivingStatus: RECEIVING_STATUS.ACCEPTED,
         salesInvoiceId: invoiceId,
         items: dcTotals.items,
         createdBy: actor,
       };
-      await StoreDeliveryChallan.create([dcDoc], { session: dbSession });
 
-      // 2. Move source stock -> IN_TRANSIT destination allocations (NOT POS-sellable until accepted!)
-      const customer = await storeCustomerPricing(
-        { toBusinessId: destination.businessId, gstin: dcDoc.customerGstn },
-        dbSession
-      );
-      const sharePct = customer?.sharePct ?? null;
-      const priceStock = sharePct === null ? undefined : (row) => priceStoreStock(row, {
-        businessId, sharePct,
-      });
-
-      const invLinesDraft = dcTotals.items.map((item) => ({
-        ...item,
-        challanId: String(dcId),
-        challanLineId: String(item.lineId),
-        dcNo,
-        stockPointId: data.stockPointId,
-        toStockPointId: data.toStockPointId,
-        locationId,
-        toLocationId: destination._id,
-        billedQty: 0,
-        returnedQty: 0,
-        debitedQty: 0,
-      }));
-
-      const billedItems = [];
       const baseInvoiceForStock = {
         _id: invoiceId,
         invoiceNo,
         invoiceDate: billDate,
         businessId,
         locationId,
-        toBusinessId: destination.businessId,
-        toLocationId: destination._id,
         finYear,
+        customerName,
       };
-      for (const line of invLinesDraft) {
-        const moves = await postStoreInvoiceLine({
+
+      // 2. Deduct billed stock directly from source store (Customer Sale)
+      const billedItems = [];
+      for (const item of dcTotals.items) {
+        const moves = await deductCustomerWspStock({
           invoice: baseInvoiceForStock,
-          challan: dcDoc,
-          line,
+          dc: dcDoc,
+          line: item,
+          sourceFilter,
           user: session,
           session: dbSession,
-          priceStock,
         });
-        if (!priceStock) {
-          billedItems.push({ ...line, stockMoves: moves });
-        } else {
-          for (const move of moves) {
-            billedItems.push(sharedStoreInvoiceLine(line, move));
-          }
-        }
+        billedItems.push({
+          ...item,
+          challanId: String(dcId),
+          challanLineId: String(item.lineId),
+          dcNo,
+          stockPointId: data.stockPointId,
+          locationId,
+          stockMoves: moves,
+        });
       }
 
-      // 3. Build & persist StoreSalesInvoice (billingType: 'wsp')
+      dcDoc.items = billedItems.map((l) => ({ ...l, billedQty: l.qty }));
+      await StoreDeliveryChallan.create([dcDoc], { session: dbSession });
+
+      // 3. Create linked Sales Invoice (billingType: 'wsp') for the CUSTOMER
       const posted = {
         _id: invoiceId,
         module: MODULE,
@@ -604,14 +644,18 @@ export async function POST(req) {
         businessId,
         locationId,
         finYear,
-        toBusinessId: destination.businessId,
-        toLocationId: destination._id,
-        toLocationName: destination.name || '',
-        customerGstn: dcDoc.customerGstn,
-        customerAddress: dcDoc.customerAddress,
+        toBusinessId: null,
+        toLocationId: null,
+        toLocationName: customerName,
+        customerId: customer._id,
+        customerName,
+        customerGstn,
+        customerPhone,
+        customerState,
+        customerAddress,
         invoiceNo,
         postingKey,
-        stockReceiptDeferred: true,
+        stockReceiptDeferred: false,
         invoiceDate: billDate,
         deliveryChallanIds: [dcId],
         deliveryChallanNos: [dcNo],
@@ -626,37 +670,16 @@ export async function POST(req) {
         netValue: dcTotals.netValue,
         remarks: String(data.remarks || '').trim(),
         status: 'confirmed',
-        receivingStatus: RECEIVING_STATUS.PENDING,
+        receivingStatus: RECEIVING_STATUS.ACCEPTED,
         items: billedItems,
         createdBy: actor,
       };
 
-      if (customer) {
-        Object.assign(posted, { customerId: customer.customerId, customerName: customer.customerName });
-      }
-      if (priceStock) {
-        const { calc, headDiscount, ...sharedTotals } = applyStoreTotals(billedItems, { mode, roundInvoice: false });
-        Object.assign(posted, sharedTotals, {
-          profitSharingPercent: sharePct,
-          profitShareAmount: r2(billedItems.reduce((sum, l) => sum + (l.lineProfitShare || 0), 0)),
-          profitShareAdjustedAmount: 0,
-        });
-      }
       Object.assign(posted, salesInvoiceRounding(posted, { allocateLineRoundOff: true })?.fields);
       const payable = finalPayableRounding(posted.netValue);
       posted.payableRounding = payable.adjustment;
       posted.netValue = payable.payableAmount;
       finalNetValue = posted.netValue;
-
-      if (priceStock) {
-        posted.journalId = await postStoreSharingJournal({
-          invoice: posted,
-          reference: posted.invoiceNo,
-          date: posted.invoiceDate,
-          user: session,
-          session: dbSession,
-        });
-      }
 
       const queueFields = gstzenQueueFields({ auto: false });
       if (validatedTransport && queueFields.gstzen) {
@@ -665,30 +688,6 @@ export async function POST(req) {
 
       await StoreSalesInvoice.create([{ ...posted, ...queueFields }], { session: dbSession });
 
-      // 4. Create pending receiver Purchase Invoice (becomes accepted when DC is accepted!)
-      const pendingPurchase = await createPurchaseInvoiceFromInvoice({
-        dc: dcDoc,
-        invoice: posted,
-        linkedDcs: [dcDoc],
-        user: session,
-        session: dbSession,
-        pending: true,
-      });
-      purchaseInvoiceId = String(pendingPurchase._id);
-      purchaseInvoiceNo = pendingPurchase.purchaseInvoiceNo || '';
-
-      await StoreSalesInvoice.updateOne(
-        { _id: invoiceId },
-        { $set: { purchaseInvoiceId: pendingPurchase._id } },
-        { session: dbSession }
-      );
-      await StoreDeliveryChallan.updateOne(
-        { _id: dcId },
-        { $set: { purchaseInvoiceId: pendingPurchase._id } },
-        { session: dbSession }
-      );
-
-      // 5. Remove saved draft if resuming one
       if (data.draftId) {
         await StoreInvoiceDraft.deleteOne({ _id: String(data.draftId) }, { session: dbSession });
       }
@@ -703,7 +702,7 @@ export async function POST(req) {
         wspBillNo: retried.wspBillNo || retried.invoiceNo,
         dcId: retried.deliveryChallanIds?.[0] ? String(retried.deliveryChallanIds[0]) : '',
         dcNo: (retried.deliveryChallanNos || [])[0] || '',
-        purchaseInvoiceId: retried.purchaseInvoiceId ? String(retried.purchaseInvoiceId) : '',
+        customerName: retried.customerName || '',
         netValue: retried.netValue,
         duplicatePrevented: true,
       });
@@ -718,8 +717,7 @@ export async function POST(req) {
     wspBillNo: invoiceNo,
     dcId: String(dcId),
     dcNo,
-    purchaseInvoiceId,
-    purchaseInvoiceNo,
+    customerName,
     netValue: finalNetValue,
   });
 }

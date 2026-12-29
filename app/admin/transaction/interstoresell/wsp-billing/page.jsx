@@ -35,8 +35,7 @@ export default function WspBillingListPage() {
   const [filters, setFilters] = useState({
     sourceBusinessId: '',
     fromLocationId: '',
-    toBusinessId: '',
-    toLocationId: '',
+    customerId: '',
     startDate: '',
     endDate: '',
     search: '',
@@ -44,6 +43,7 @@ export default function WspBillingListPage() {
   });
   const [applied, setApplied] = useState(filters);
   const [allLocations, setAllLocations] = useState([]);
+  const [customers, setCustomers] = useState([]);
 
   useEffect(() => {
     if (!scope.business) return;
@@ -51,6 +51,10 @@ export default function WspBillingListPage() {
       .then((r) => r.json())
       .then((d) => setAllLocations(d.options || []))
       .catch(() => setAllLocations([]));
+    fetch(`/api/is-wsp-billing/customers?business=${encodeURIComponent(scope.business)}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => setCustomers(d.customers || []))
+      .catch(() => setCustomers([]));
   }, [scope.business]);
 
   const loadBills = useCallback(async () => {
@@ -100,7 +104,7 @@ export default function WspBillingListPage() {
   const refLabel = (id) => (id && labels[String(id)]) || '-';
 
   async function handleDelete(row) {
-    if (!window.confirm(`Delete WSP Bill ${row.wspBillNo || row.invoiceNo}? This will reverse stock and cancel its linked pending DC.`)) return;
+    if (!window.confirm(`Delete Customer WSP Bill ${row.wspBillNo || row.invoiceNo}? This will restore deducted stock and cancel its linked Delivery Challan.`)) return;
     setError('');
     setNotice('');
     try {
@@ -127,7 +131,8 @@ export default function WspBillingListPage() {
     if (!canDelete) return false;
     const einv = row?.statutory?.einvoice?.status || '';
     const ewb = row?.statutory?.ewayBill?.status || '';
-    return !['accepted', 'partially_accepted'].includes(row?.receivingStatus)
+    const legacyAccepted = Boolean(row?.toLocationId) && ['accepted', 'partially_accepted'].includes(row?.receivingStatus);
+    return !legacyAccepted
       && !row?.statutory?.einvoice?.irn
       && !row?.statutory?.ewayBill?.ewbNo
       && !['GENERATED', 'CANCELLED', 'RECONCILIATION_REQUIRED', 'PROCESSING'].includes(einv)
@@ -148,7 +153,7 @@ export default function WspBillingListPage() {
       {/* Filters */}
       <div className="card">
         <div className="card-head">
-          <span className="card-title"><Icon name="filter" size={14} className="inline mr-1" /> Filter WSP Bills</span>
+          <span className="card-title"><Icon name="filter" size={14} className="inline mr-1" /> Filter Customer WSP Bills</span>
         </div>
         <div className="card-body">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -167,30 +172,11 @@ export default function WspBillingListPage() {
               </select>
             </div>
             <div>
-              <label className="f-label">Destination Company</label>
-              <select className="f-input" value={filters.toBusinessId} onChange={(e) => setFilters((f) => ({ ...f, toBusinessId: e.target.value }))}>
-                <option value="">All Companies</option>
-                {(scope.businesses || []).map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+              <label className="f-label">Customer</label>
+              <select className="f-input" value={filters.customerId} onChange={(e) => setFilters((f) => ({ ...f, customerId: e.target.value }))}>
+                <option value="">All Customers</option>
+                {customers.map((c) => <option key={c.value} value={c.value}>{c.label}{c.phone ? ` (${c.phone})` : ''}</option>)}
               </select>
-            </div>
-            <div>
-              <label className="f-label">Destination Location</label>
-              <select className="f-input" value={filters.toLocationId} onChange={(e) => setFilters((f) => ({ ...f, toLocationId: e.target.value }))}>
-                <option value="">All Locations</option>
-                {allLocations.map((l) => <option key={l.value} value={l.value}>{l.label}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="f-label">From Date</label>
-              <input type="date" className="f-input" value={filters.startDate} onChange={(e) => setFilters((f) => ({ ...f, startDate: e.target.value }))} />
-            </div>
-            <div>
-              <label className="f-label">To Date</label>
-              <input type="date" className="f-input" value={filters.endDate} onChange={(e) => setFilters((f) => ({ ...f, endDate: e.target.value }))} />
-            </div>
-            <div>
-              <label className="f-label">Bill No / DC No / Barcode</label>
-              <input className="f-input" placeholder="Search bill, DC, barcode..." value={filters.search} onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))} />
             </div>
             <div>
               <label className="f-label">Status</label>
@@ -201,6 +187,18 @@ export default function WspBillingListPage() {
                 <option value="returned">Returned</option>
               </select>
             </div>
+            <div>
+              <label className="f-label">From Date</label>
+              <input type="date" className="f-input" value={filters.startDate} onChange={(e) => setFilters((f) => ({ ...f, startDate: e.target.value }))} />
+            </div>
+            <div>
+              <label className="f-label">To Date</label>
+              <input type="date" className="f-input" value={filters.endDate} onChange={(e) => setFilters((f) => ({ ...f, endDate: e.target.value }))} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="f-label">Bill No / DC No / Customer / GSTIN / Barcode</label>
+              <input className="f-input" placeholder="Search bill, DC, customer name, GSTIN or barcode..." value={filters.search} onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value }))} />
+            </div>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className="btn btn-primary" onClick={() => { setPage(1); setApplied({ ...filters }); }}>
@@ -210,7 +208,7 @@ export default function WspBillingListPage() {
               type="button"
               className="btn btn-outline"
               onClick={() => {
-                const empty = { sourceBusinessId: '', fromLocationId: '', toBusinessId: '', toLocationId: '', startDate: '', endDate: '', search: '', status: '' };
+                const empty = { sourceBusinessId: '', fromLocationId: '', customerId: '', startDate: '', endDate: '', search: '', status: '' };
                 setFilters(empty);
                 setApplied(empty);
                 setPage(1);
@@ -230,7 +228,7 @@ export default function WspBillingListPage() {
             {drafts.map((dr) => (
               <div key={dr._id} className="inline-flex items-center gap-2 rounded border border-amber-300 bg-white px-2.5 py-1 text-xs">
                 <span className="font-medium text-slate-700">
-                  {fmtDate(dr.invoiceDate)} · {(dr.items || []).length} item(s)
+                  {dr.customerName || 'Customer'} · {fmtDate(dr.invoiceDate)} · {(dr.items || []).length} item(s)
                 </span>
                 <Link className="font-semibold text-brand hover:underline" href={`/admin/transaction/interstoresell/wsp-billing/add?draft=${encodeURIComponent(dr._id)}`}>
                   Resume
@@ -249,7 +247,7 @@ export default function WspBillingListPage() {
       {/* Listing Table */}
       <div className="card">
         <div className="card-head">
-          <span className="card-title">Inter Store WSP Billing</span>
+          <span className="card-title">Customer WSP Billing</span>
           <span className="flex-1" />
           <button type="button" className="btn btn-ghost btn-sm" onClick={loadBills}>Refresh</button>
           {canCreate && (
@@ -277,11 +275,11 @@ export default function WspBillingListPage() {
                   <th>Bill Date</th>
                   <th>Source Company</th>
                   <th>Source Location</th>
-                  <th>Destination Company</th>
-                  <th>Destination Location</th>
+                  <th>Customer</th>
+                  <th>Customer GSTIN</th>
+                  <th>Customer Phone</th>
                   <th>Linked DC No</th>
                   <th>Linked Sales Inv No</th>
-                  <th>Linked Purchase Inv No</th>
                   <th className="text-right">Total Items</th>
                   <th className="text-right">Total Qty</th>
                   <th className="text-right">Taxable Amt</th>
@@ -336,8 +334,9 @@ export default function WspBillingListPage() {
                     <td>{fmtDate(row.invoiceDate)}</td>
                     <td>{row.sourceBusinessName || '-'}</td>
                     <td>{refLabel(row.locationId)}</td>
-                    <td>{row.toBusinessName || '-'}</td>
-                    <td>{row.toLocationName || refLabel(row.toLocationId)}</td>
+                    <td className="font-medium">{row.customerName || '-'}</td>
+                    <td>{row.customerGstn || '-'}</td>
+                    <td>{row.customerPhone || '-'}</td>
                     <td>
                       {row.linkedDcId ? (
                         <Link className="text-brand hover:underline" href={`/admin/transaction/interstoresell/deliverychallan/${row.linkedDcId}`}>
@@ -346,16 +345,13 @@ export default function WspBillingListPage() {
                       ) : (row.linkedDcNo || '-')}
                     </td>
                     <td>{row.invoiceNo || '-'}</td>
-                    <td>{row.purchaseInvoiceNo || (row.purchaseInvoiceId ? 'Pending' : '-')}</td>
                     <td className="text-right">{row.itemCount}</td>
                     <td className="text-right">{row.totalQty}</td>
                     <td className="text-right">{money(row.taxableValue)}</td>
                     <td className="text-right">{money(row.gstAmount)}</td>
                     <td className="text-right font-semibold">{money(row.netValue)}</td>
                     <td>
-                      <span className={`badge ${row.receivingStatus === 'accepted' ? 'badge-ok' : 'badge-warn'}`}>
-                        {row.receivingStatus === 'accepted' ? 'Accepted' : (row.status || 'Confirmed')}
-                      </span>
+                      <span className="badge badge-ok">{row.status || 'Confirmed'}</span>
                     </td>
                   </tr>
                 ))}
@@ -373,7 +369,6 @@ export default function WspBillingListPage() {
         </div>
       </div>
 
-      {/* Reuse existing Inter Store Sales Invoice view/print modal */}
       {viewDocId && (
         <StoreTradeDocument kind="invoice" id={viewDocId} onClose={() => setViewDocId('')} />
       )}
