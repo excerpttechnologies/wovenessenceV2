@@ -199,11 +199,11 @@ export const NAV = [
         href: '/admin/setting/gst-report-schedule',
 
       },
-      // {
-      //   label: 'Sales Person Incentive',
-      //   icon: LuBadgeIndianRupee,
-      //   href: '/admin/setting/sales-person-incentive',
-      // },
+      {
+        label: 'Sales Person Incentive',
+        icon: LuBadgeIndianRupee,
+        href: '/admin/setting/sales-person-incentive',
+      },
       {
         label: 'Tax Master',
         icon: LuPercent,
