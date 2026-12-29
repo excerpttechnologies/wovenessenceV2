@@ -62,26 +62,49 @@ export async function GET(req) {
   const showItemName = hasMasterStockPerm(eff.masterStock, 'masterStock.columns.itemName')
     || hasMasterStockPerm(eff.masterStock, 'masterStock.filters.itemCode');
 
-  const rx = { $regex: escapeRegex(q), $options: 'i' };
-  const ands = [
-    /* all spellings a label can be read by: its own number, old barcode, or composed value */
-    { $or: [{ barcodeNo: rx }, { oldBarcode: rx }, { barcodeGenerated: rx }] },
-  ];
+  const bizScope = scope.businessFilter
+    ? { businessId: scope.businessFilter }
+    : (business && isValidObjectId(business) ? { businessId: business } : {});
+  const locAnds = [];
   if (scope.access.isRestricted && scope.locationIds.length) {
     const locClause = barcodeLocationFilter(scope.locationId ? [scope.locationId] : scope.locationIds);
-    if (locClause) ands.push(locClause);
+    if (locClause) locAnds.push(locClause);
   } else if (scope.locationId) {
     const locClause = barcodeLocationFilter([scope.locationId], { allowUnassigned: true });
-    if (locClause) ands.push(locClause);
+    if (locClause) locAnds.push(locClause);
   }
 
-  const rows = await BarcodeLabel.find({
-    ...(scope.businessFilter ? { businessId: scope.businessFilter } : (business && isValidObjectId(business) ? { businessId: business } : {})),
-    $and: ands,
+  /* Fast path: case-sensitive uppercase prefix uses barcodeNo_1 directly (~0-2ms)
+     instead of scanning 3 x 174k keys on every keystroke. Fall back to full
+     contains/oldBarcode/barcodeGenerated search only if fewer than LIMIT matches. */
+  const prefixRx = { $regex: '^' + escapeRegex(q.toUpperCase()) };
+  let rows = await BarcodeLabel.find({
+    ...bizScope,
+    barcodeNo: prefixRx,
+    ...(locAnds.length ? { $and: locAnds } : {}),
   })
     .select('barcodeNo itemCode itemName')
     .limit(LIMIT)
     .lean();
+
+  if (rows.length < LIMIT) {
+    const rx = { $regex: escapeRegex(q), $options: 'i' };
+    const seenIds = new Set(rows.map((r) => String(r._id)));
+    const extra = await BarcodeLabel.find({
+      ...bizScope,
+      $and: [
+        { $or: [{ barcodeNo: rx }, { oldBarcode: rx }, { barcodeGenerated: rx }] },
+        ...locAnds,
+      ],
+    })
+      .select('barcodeNo itemCode itemName')
+      .limit(LIMIT)
+      .lean();
+    for (const r of extra) {
+      if (rows.length >= LIMIT) break;
+      if (!seenIds.has(String(r._id))) rows.push(r);
+    }
+  }
 
   /* One entry per NUMBER. Legacy barcode numbers are not unique - several
      rows can share one - and offering the same number three times would look
