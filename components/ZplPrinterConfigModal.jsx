@@ -134,12 +134,12 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = fa
 
   const handleResetToPrn = () => {
     const ref = (boxp || tscSingle)
-      ? { ...(tscSingle ? DEFAULT_TSC_SINGLE_CONFIG : DEFAULT_BOXP_CONFIG), layoutMode: 'exact_prn', barcodeOrientation: 'R' }
+      ? { ...(tscSingle ? DEFAULT_TSC_SINGLE_CONFIG : DEFAULT_BOXP_CONFIG), layoutMode: 'preview_match', barcodeOrientation: 'N' }
       : resetZplConfigToPrnReference();
     if (boxp) saveBoxpZplConfig(ref);
     else if (tscSingle) saveTscSingleConfig(ref);
     setCfg(ref);
-    setTestStatus('Loaded legacy 90° rotated layout.');
+    setTestStatus('Loaded plain upright 0° layout.');
     if (onSave) onSave(ref);
   };
 
@@ -387,7 +387,7 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = fa
                   type="number"
                   min="60"
                   max="220"
-                  value={cfg.barcodeHeight ?? 144}
+                  value={cfg.barcodeHeight ?? 112}
                   onChange={(e) => handleChange('barcodeHeight', Number(e.target.value))}
                   className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                 />
@@ -397,7 +397,7 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = fa
                   Orientation
                 </label>
                 <select
-                  value={cfg.layoutMode || 'preview_match'}
+                  value={cfg.layoutMode || 'exact_prn'}
                   onChange={(e) => {
                     const mode = e.target.value;
                     const barcodeOrientation = mode === 'preview_match' ? 'N' : 'R';
@@ -406,9 +406,9 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = fa
                   }}
                   className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
                 >
-                  <option value="preview_match">Upright 0° (Recommended)</option>
-                  <option value="exact_prn">Legacy 90° Rotated (PRN)</option>
-                  <option value="rotated_full">Legacy 90° Rotated (Full)</option>
+                  <option value="exact_prn">Preprinted 90×68 Sticker (90° CW, White Area Only) - Recommended</option>
+                  <option value="rotated_full">Full 90° Rotated (Plain Stock)</option>
+                  <option value="preview_match">Full Upright 0° (Plain Stock)</option>
                 </select>
               </div>
 
@@ -418,7 +418,7 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = fa
                 </label>
                 <input
                   type="number"
-                  value={cfg.rateFontH ?? 62}
+                  value={cfg.rateFontH ?? 50}
                   onChange={(e) => handleChange('rateFontH', Number(e.target.value))}
                   className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                 />
@@ -440,7 +440,7 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = fa
                 </label>
                 <input
                   type="number"
-                  value={cfg.barcodeTextH ?? 40}
+                  value={cfg.barcodeTextH ?? 38}
                   onChange={(e) => handleChange('barcodeTextH', Number(e.target.value))}
                   className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                 />
@@ -451,7 +451,7 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = fa
                 </label>
                 <input
                   type="number"
-                  value={cfg.barcodeTextW ?? 36}
+                  value={cfg.barcodeTextW ?? 42}
                   onChange={(e) => handleChange('barcodeTextW', Number(e.target.value))}
                   className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
                 />
@@ -530,7 +530,7 @@ export default function ZplPrinterConfigModal({ open, onClose, onSave, boxp = fa
                   onClick={handleResetToPrn}
                   className="text-[11.5px] text-slate-600 underline hover:text-slate-900"
                 >
-                  Load Legacy 90° PRN
+                  Plain Upright 0°
                 </button>
               </div>
             </div>

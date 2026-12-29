@@ -194,7 +194,12 @@ function renderZplToCanvas(canvas, zplStr, onReady) {
     ctx.font = `${weight} ${fontH}px ${face}`;
 
     if (f.orient === 'R') {
-      ctx.translate(f.x, f.y);
+      // In ZPL II: ^FTx,y places the baseline at x (glyphs span [x, x+fontH]),
+      // ^FOx,y places the top-left of the box at x (glyphs span [x, x+fontH]).
+      // After rotate(+90°), local +Y points along label -X, so shifting origin
+      // by +fontH for ^FO aligns both ^FT and ^FO identically with Zebra/BOXP.
+      const shiftX = f.originType === 'FO' ? fontH : 0;
+      ctx.translate(f.x + shiftX, f.y);
       ctx.rotate(Math.PI / 2);
       ctx.scale(baseScaleX, 1);
       ctx.textBaseline = f.originType === 'FT' ? 'alphabetic' : 'top';
@@ -270,9 +275,15 @@ function renderZplToCanvas(canvas, zplStr, onReady) {
       img.onload = () => {
         ctx.save();
         ctx.imageSmoothingEnabled = false;
-        ctx.translate(barcodeField.x, barcodeField.y);
         if (barcodeField.orient === 'R') {
+          // CRITICAL FIX: In ZPL II, ^FOx,y^BCR,h occupies label X ∈ [x, x+h]
+          // and Y ∈ [y, y+barLen]. Canvas rotate(+90°) maps local +Y to label -X,
+          // so we MUST translate to (x + h, y) before rotating — otherwise the
+          // barcode renders h dots (≈10mm) too low right over barcodeNo & description!
+          ctx.translate(barcodeField.x + barcodeField.height, barcodeField.y);
           ctx.rotate(Math.PI / 2);
+        } else {
+          ctx.translate(barcodeField.x, barcodeField.y);
         }
         ctx.drawImage(img, 0, 0);
         ctx.restore();
@@ -479,6 +490,7 @@ export default function GrcZplLabelPreview({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              position: 'relative',
             }}
           >
             {canvasDataUrl ? (
@@ -504,6 +516,37 @@ export default function GrcZplLabelPreview({
                 }}
               />
             )}
+            {/* Screen-only guide showing the preprinted Woven Essence zones (NEVER printed) */}
+            {isRotatedZpl && config?.layoutMode !== 'rotated_full' && (
+              <>
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                    width: '53.5%',
+                    background: 'rgba(217, 174, 84, 0.14)',
+                    borderLeft: '1px dashed rgba(180, 120, 20, 0.55)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: '46.5%',
+                    height: '22%',
+                    background: 'rgba(100, 116, 139, 0.10)',
+                    borderBottom: '1px dashed rgba(100, 116, 139, 0.5)',
+                    pointerEvents: 'none',
+                  }}
+                />
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -513,9 +556,9 @@ export default function GrcZplLabelPreview({
         <div className="mt-1 text-[11px] text-slate-500 text-center">
           {isRotatedZpl
             ? (readingView
-                ? 'Legacy 90° rotated ZPL shown upright for reading.'
-                : 'Legacy 90° rotated ZPL shown in physical printhead orientation.')
-            : `Upright 0° layout (${labelWidthMm}×${labelHeightMm} mm @ ${config?.dpi || 300} DPI) — preview matches PDF and thermal print.`}
+                ? 'Upright reading view of preprinted 68×90 mm sticker. Shaded zones are preprinted (left blank in PDF & ZPL).'
+                : 'Physical feed orientation (90×68 mm). Shaded golden/grey zones remain blank on printer output.')
+            : `Plain upright 0° layout (${labelWidthMm}×${labelHeightMm} mm @ ${config?.dpi || 300} DPI).`}
         </div>
       )}
 
