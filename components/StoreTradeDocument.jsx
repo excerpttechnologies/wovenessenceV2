@@ -66,8 +66,6 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
       {acknowledgement?.sandbox || statutory?.environment === 'sandbox' ? <p className="font-bold">SANDBOX TEST DOCUMENT</p> : null}
       {(statutory?.queued && !acknowledgement || (statutory?.einvoice?.required || statutory?.einvoice?.status === 'FAILED') && !acknowledgement?.qrCode)
         && <p className="font-bold">STATUTORY REGISTRATION INCOMPLETE</p>}
-      {statutory?.ewayBill?.required && (statutory.ewayBill.status !== 'GENERATED' || Date.parse(statutory.ewayBill.validTill) <= Date.now())
-        && <p className="font-bold">E-WAY BILL REQUIRED BEFORE DISPATCH</p>}
       <div className="mt-1">
         <Party business={parties.seller} location={parties.source} />
       </div>

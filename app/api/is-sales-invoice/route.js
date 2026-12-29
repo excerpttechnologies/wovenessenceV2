@@ -369,7 +369,8 @@ export async function POST(req) {
             invoice: posted, reference: posted.invoiceNo, date: posted.invoiceDate, user: session, session: dbSession,
           });
         }
-        const queueFields = gstzenQueueFields({ auto: false });
+        const ewbValue = Number(posted.netValue) - Number(posted.roundOff || 0) - Number(posted.payableRounding || 0);
+        const queueFields = gstzenQueueFields({ auto: false, ewbRequired: ewbValue > 50000 });
         if (validatedTransport && queueFields.gstzen) {
           queueFields.gstzen.transport = validatedTransport;
         }
@@ -397,7 +398,8 @@ export async function POST(req) {
   invoice.payableRounding = payable.adjustment;
   invoice.netValue = payable.payableAmount;
   const correction = salesInvoiceRounding(invoice, { allocateLineRoundOff: true });
-  const legacyQueueFields = gstzenQueueFields({ ready: false, auto: false });
+  const legacyEwbValue = Number(invoice.netValue) - Number(invoice.roundOff || 0) - Number(invoice.payableRounding || 0);
+  const legacyQueueFields = gstzenQueueFields({ ready: false, auto: false, ewbRequired: legacyEwbValue > 50000 });
   if (validatedTransport && legacyQueueFields.gstzen) {
     legacyQueueFields.gstzen.transport = validatedTransport;
   }

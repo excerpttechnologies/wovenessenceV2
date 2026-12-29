@@ -1310,6 +1310,17 @@ export const TABS = [
     }
   ];
 
+export const FIELD_LABELS = Object.fromEntries(
+  TABS.flatMap((t) => (t.sections || []).flatMap((s) => (s.fields || [])))
+    .map((f) => [f.k, f.label || f.k]),
+);
+
+export function normalizeCustomerImport(patch = {}) {
+  const out = { ...patch };
+  if (out.businessType === 'Others') out.businessType = 'Registered';
+  return out;
+}
+
 /* Auto-populate Customer Loyalty Points Applicable whenever Contact Type
    (`typeId`) changes interactively. Existing saved overrides on Edit are left
    untouched until the user explicitly changes Contact Type. */

@@ -1,7 +1,8 @@
 'use client';
 import TabbedFormView from '@/components/TabbedFormView';
+import SupplierImportPanel from '@/components/SupplierImportPanel';
 import { useScope } from '@/components/ScopeContext';
-import { TABS, isCustomerLoyaltyFieldReadOnly, onCustomerOptionChange } from '../tabs';
+import { FIELD_LABELS, TABS, isCustomerLoyaltyFieldReadOnly, normalizeCustomerImport, onCustomerOptionChange } from '../tabs';
 
 /* Add Customers - the three tabs walked in order: Next, Next, Submit. The
    tab strip and every field under it are unchanged; `wizard` only swaps the
@@ -26,6 +27,11 @@ export default function AddCustomerPage() {
         wizard: true,
         onOptionChange: onCustomerOptionChange,
         isFieldReadOnly: (f) => isCustomerLoyaltyFieldReadOnly(f, canEditLoyalty),
+        renderStepExtras: ({ tab, data, applyPatch }) => (
+          tab.key === 'basic'
+            ? <SupplierImportPanel subject="Customer" data={data} labels={FIELD_LABELS} onApply={(patch, source) => applyPatch(normalizeCustomerImport(patch), source)} />
+            : null
+        ),
       }}
     />
   );

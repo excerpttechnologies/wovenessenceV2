@@ -1,8 +1,9 @@
 'use client';
 import { use } from 'react';
 import TabbedFormView from '@/components/TabbedFormView';
+import SupplierImportPanel from '@/components/SupplierImportPanel';
 import { useScope } from '@/components/ScopeContext';
-import { TABS, isCustomerLoyaltyFieldReadOnly, onCustomerOptionChange } from '../tabs';
+import { FIELD_LABELS, TABS, isCustomerLoyaltyFieldReadOnly, normalizeCustomerImport, onCustomerOptionChange } from '../tabs';
 
 /* Edit Customers - four tabs, one Submit per tab. */
 
@@ -25,6 +26,11 @@ export default function EditCustomerPage({ params }) {
         tabs: TABS,
         onOptionChange: onCustomerOptionChange,
         isFieldReadOnly: (f) => isCustomerLoyaltyFieldReadOnly(f, canEditLoyalty),
+        renderStepExtras: ({ tab, data, applyPatch }) => (
+          tab.key === 'basic'
+            ? <SupplierImportPanel subject="Customer" data={data} labels={FIELD_LABELS} onApply={(patch, source) => applyPatch(normalizeCustomerImport(patch), source)} />
+            : null
+        ),
       }}
     />
   );

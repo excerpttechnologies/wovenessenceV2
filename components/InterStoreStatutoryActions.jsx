@@ -33,7 +33,7 @@ function buttonStyle(status, { hasDoc = false, queued = false, compact = false }
     : 'inline-flex h-9 items-center justify-center whitespace-nowrap rounded border px-3 text-[13px] font-semibold transition-colors';
   if (hasDoc || status === 'GENERATED') return `${base} border-emerald-600 bg-emerald-50 text-emerald-800 hover:bg-emerald-100`;
   if (status === 'FAILED' || status === 'RECONCILIATION_REQUIRED') return `${base} border-rose-500 bg-rose-50 text-rose-700 hover:bg-rose-100`;
-  if (queued || status === 'PENDING') return `${base} border-amber-500 bg-amber-50 text-amber-800 hover:bg-amber-100`;
+  if (status !== 'NOT_APPLICABLE' && (queued || status === 'PENDING')) return `${base} border-amber-500 bg-amber-50 text-amber-800 hover:bg-amber-100`;
   return `${base} border-line bg-white text-ink hover:bg-slate-50`;
 }
 

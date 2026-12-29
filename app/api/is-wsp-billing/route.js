@@ -681,7 +681,8 @@ export async function POST(req) {
       posted.netValue = payable.payableAmount;
       finalNetValue = posted.netValue;
 
-      const queueFields = gstzenQueueFields({ auto: false });
+      const ewbValue = Number(posted.netValue) - Number(posted.roundOff || 0) - Number(posted.payableRounding || 0);
+      const queueFields = gstzenQueueFields({ auto: false, ewbRequired: ewbValue > 50000 });
       if (validatedTransport && queueFields.gstzen) {
         queueFields.gstzen.transport = validatedTransport;
       }
