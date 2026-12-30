@@ -2986,20 +2986,30 @@ function Card({
 
 
 function UnitsDrawer({
-  card, business, location, finYear, allLocations, zeroStock = false, grcNo = '', stockImageReport, canViewPurchasePricing = true, onClose,
+  card, business, businessIds = [], location, finYear, allLocations, zeroStock = false, grcNo = '', stockImageReport, canViewPurchasePricing = true, onClose,
 }) {
   const [state, setState] = useState({ loading: true, units: [], note: '', error: '' });
   const showCost = stockImageReport || canViewPurchasePricing;
+  const bizKey = Array.isArray(businessIds) ? businessIds.filter(Boolean).join(',') : '';
 
   useEffect(() => {
     let off = false;
+    const isCombined = !stockImageReport && Boolean(card.combined);
     const q = new URLSearchParams({
       units: '1',
       itemCode: card.itemCode || '',
-      business: stockImageReport ? (business || '') : (card.businessId || business || ''),
       location: location || '',
       finYear: finYear || '',
     });
+    if (stockImageReport) {
+      q.set('business', business || '');
+    } else if (isCombined) {
+      q.set('combined', '1');
+      if (bizKey) q.set('businessIds', bizKey);
+      else q.set('allCompanies', '1');
+    } else {
+      q.set('business', card.businessId || business || '');
+    }
     if (allLocations) q.set('allLocations', '1');
     if (!stockImageReport && zeroStock) q.set('zeroStock', '1');
     if (!stockImageReport && String(grcNo || '').trim()) q.set('grcNo', String(grcNo).trim());
@@ -3009,7 +3019,7 @@ function UnitsDrawer({
     } else {
       if (card.barcodeNo) q.set('barcodeNo', card.barcodeNo);
       if (card.stockRowId) q.set('stockRowId', card.stockRowId);
-      q.set('stockLocationId', card.locationId || '');
+      if (!isCombined) q.set('stockLocationId', card.locationId || '');
       q.set('stockUom', card.uom || 'PC');
     }
     fetch('/api/reports/stock-gallery?' + q.toString(), { cache: 'no-store' })
@@ -3021,7 +3031,7 @@ function UnitsDrawer({
       })
       .catch(() => { if (!off) setState({ loading: false, units: [], note: '', error: 'Could not reach the server.' }); });
     return () => { off = true; };
-  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.businessId, card.locationId, card.uom, business, location, finYear, allLocations, zeroStock, grcNo, stockImageReport]);
+  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.businessId, card.locationId, card.uom, card.combined, business, bizKey, location, finYear, allLocations, zeroStock, grcNo, stockImageReport]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
@@ -4413,6 +4423,7 @@ export default function StockGallery({ stockImageReport = false }) {
         <UnitsDrawer
           card={open}
           business={stockImageReport ? business : (open.businessId || business)}
+          businessIds={stockImageReport ? [] : (Array.isArray(applied?.businessIds) ? applied.businessIds : [])}
           location={stockImageReport ? (applied?.location || location) : (Array.isArray(applied?.location) ? applied.location.join(',') : '')}
           finYear={finYear}
           allLocations={stockImageReport ? (!isLocationLocked && !applied?.location) : (!applied?.location?.length)}
