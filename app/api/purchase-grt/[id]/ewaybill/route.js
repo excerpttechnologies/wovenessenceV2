@@ -134,13 +134,13 @@ export async function GET(request, { params }) {
     readiness,
     ewayBill,
     doc: {
-      grtNo: doc.grtNo, grtDate: doc.grtDate, supplierName: doc.supplierName,
+      grtNo: doc.grtNo, grtDate: doc.grtDate, supplierName: doc.supplierName || context?.buyer?.legalName || '',
       qty: doc.qty, itemCount: doc.itemCount ?? (Array.isArray(doc.items) ? doc.items.length : 0),
       taxable: doc.taxable, gst: doc.gst, netAmount: doc.netAmount,
       vendorGstNo: doc.vendorGstNo,
     },
     parties: context ? {
-      source: sheetParty(context.dispatch),
+      source: { ...sheetParty(context.dispatch), mobile: context.printContact },
       destination: sheetParty(context.buyer),
       seller: sheetParty(context.seller),
       buyer: sheetParty(context.buyer),

@@ -42,25 +42,49 @@ export default function GrtEwayBillDialog({ row, onClose }) {
 
   useEffect(() => { setMounted(true); }, []);
 
-  async function refresh() {
-    setLoading(true);
-    setMessage('');
+  async function refresh({ preserveMessage = false, preserveTransport = false } = {}) {
+    if (!preserveMessage) setLoading(true);
+    if (!preserveMessage) setMessage('');
     try {
       const res = await fetch(`/api/purchase-grt/${row._id}/ewaybill`, { cache: 'no-store' });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(json.error || 'Could not load E-Way Bill details.');
       setData(json);
-      setTransport(json.transport || {});
+      if (!preserveTransport) setTransport(json.transport || {});
     } catch (err) {
-      setMessage(err?.message || 'Unable to load E-Way Bill details.');
+      if (!preserveMessage) setMessage(err?.message || 'Unable to load E-Way Bill details.');
     } finally {
-      setLoading(false);
+      if (!preserveMessage) setLoading(false);
     }
   }
 
   useEffect(() => { refresh(); }, [row._id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  function validateTransportForm(t) {
+    const mode = String(t?.mode || '');
+    if (!['1', '2', '3', '4'].includes(mode)) return 'Select a Transport Mode (Road, Rail, Air, or Ship).';
+    const dist = Number(t?.distance);
+    if (!Number.isInteger(dist) || dist < 1 || dist > 4000) return 'Enter a valid Distance (1 to 4000 km).';
+    if (mode === '1') {
+      const veh = String(t?.vehicleNo || '').trim().toUpperCase().replace(/\s+/g, '');
+      if (!/^[A-Z0-9]{6,12}$/.test(veh) || !['R', 'O'].includes(String(t?.vehicleType || ''))) {
+        return 'Enter a valid Road Vehicle Number (6–12 letters/digits) and Vehicle Type.';
+      }
+    }
+    const docNo = String(t?.documentNo || '').trim();
+    const docDate = String(t?.documentDate || '');
+    if ((mode !== '1' || docNo || docDate) && (!docNo || docNo.length > 15 || !/^\d{4}-\d{2}-\d{2}$/.test(docDate))) {
+      return 'Enter a valid Transport Doc No (max 15 chars) and Transport Doc Date.';
+    }
+    return '';
+  }
+
   async function generate() {
+    const validationError = validateTransportForm(transport);
+    if (validationError) {
+      setMessage(validationError);
+      return;
+    }
     setBusy(true);
     setMessage('');
     try {
@@ -74,7 +98,7 @@ export default function GrtEwayBillDialog({ row, onClose }) {
       await refresh();
     } catch (err) {
       setMessage(err?.message || 'E-Way Bill generation failed.');
-      await refresh().catch(() => {});
+      await refresh({ preserveMessage: true, preserveTransport: true }).catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -94,7 +118,7 @@ export default function GrtEwayBillDialog({ row, onClose }) {
   const ewb = data?.ewayBill;
   const generated = ewb?.status === 'GENERATED' && Boolean(ewb?.ewbNo);
   const blockedReason = data?.readiness?.blockedReason || data?.contextError || '';
-  const canGenerate = Boolean(data?.canManage && !generated && !busy);
+  const canGenerate = Boolean(data?.canManage && !generated);
   const doc = data?.doc;
   const sheetProps = {
     doc: { invoiceNo: doc?.grtNo, invoiceDate: doc?.grtDate, netValue: doc?.netAmount, customerGstn: data?.parties?.destination?.gstin },
@@ -137,7 +161,7 @@ export default function GrtEwayBillDialog({ row, onClose }) {
             <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 rounded border border-line bg-slate-50 p-3 sm:grid-cols-4">
               <Field label="GRT No">{doc.grtNo}</Field>
               <Field label="GRT Date">{fmtDate(doc.grtDate)}</Field>
-              <Field label="Supplier">{doc.supplierName || '—'}</Field>
+              <Field label="Supplier">{doc.supplierName || data?.parties?.destination?.name || '—'}</Field>
               <Field label="Supplier GSTIN">{data?.parties?.destination?.gstin || doc.vendorGstNo || 'URP'}</Field>
               <Field label="Total Quantity">{doc.qty}</Field>
               <Field label="Items">{doc.itemCount}</Field>
