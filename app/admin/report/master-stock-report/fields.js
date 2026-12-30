@@ -714,6 +714,8 @@ export const REPORT = {
     { k: 'patternGrcNo', label: 'GRC No', type: 'text', placeholder: 'GRC number' },
     { k: 'patternSlNo', label: 'SL No', type: 'text' },
     { k: 'patternQty', label: 'Qty', type: 'text' },
+    { k: 'noImage', label: 'Barcode without image', type: 'checkbox', def: false },
+    { k: 'zeroStock', label: 'Enable zero stock', type: 'checkbox', def: false },
     { k: 'startDate', label: 'From Date', type: 'date' },
     { k: 'endDate', label: 'To Date', type: 'date' },
   ],

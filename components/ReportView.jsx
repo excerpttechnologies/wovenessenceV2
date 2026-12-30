@@ -4170,7 +4170,8 @@ function reportQuery({ page, perPage, business, location, finYear, tab, applied,
   if (allLocations) qs.set('allLocations', '1');
   if (tab) qs.set('tab', tab);
   Object.entries(applied).forEach(([k, v]) => {
-    if (Array.isArray(v)) { if (v.length) qs.set(k, v.join(',')); }
+    if (typeof v === 'boolean') { if (v) qs.set(k, '1'); }
+    else if (Array.isArray(v)) { if (v.length) qs.set(k, v.join(',')); }
     else if (v !== undefined && v !== null && String(v).trim() !== '') qs.set(k, String(v));
   });
   Object.entries(extra).forEach(([k, v]) => qs.set(k, v));
@@ -4360,6 +4361,14 @@ export default function ReportView({ spec, toolbar = null }) {
     });
     return next;
   });
+
+  const toggleQuickCheckbox = (k, checked) => {
+    setDraft((d) => ({ ...d, [k]: checked }));
+    setApplied((a) => ({ ...a, [k]: checked }));
+    setPage(1);
+    setError('');
+    setSearched(true);
+  };
 
   /* A section's Clear blanks only the keys that section owns. Any filter that
      depends on one of those keys is blanked too - clearing City must not leave
@@ -5016,6 +5025,36 @@ export default function ReportView({ spec, toolbar = null }) {
                   </span>
                 </div>
               ))}
+            </div>
+          )}
+
+          {/* --------------------------------------- quick checkboxes (Master Stock) --- */}
+          {isMasterStock && (
+            <div className="mb-2.5 flex flex-wrap items-center gap-4 rounded-lg border border-[#d9e1ec] bg-white px-3 py-2">
+              <label
+                className="inline-flex cursor-pointer select-none items-center gap-2 text-[12.5px] font-medium"
+                style={{ color: draft.noImage ? '#0f4c81' : '#1e293b' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.noImage)}
+                  onChange={(e) => toggleQuickCheckbox('noImage', e.target.checked)}
+                  style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#2563a9' }}
+                />
+                <span>Barcode without image</span>
+              </label>
+              <label
+                className="inline-flex cursor-pointer select-none items-center gap-2 text-[12.5px] font-medium"
+                style={{ color: draft.zeroStock ? '#0f4c81' : '#1e293b' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.zeroStock)}
+                  onChange={(e) => toggleQuickCheckbox('zeroStock', e.target.checked)}
+                  style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#2563a9' }}
+                />
+                <span>Enable zero stock</span>
+              </label>
             </div>
           )}
 

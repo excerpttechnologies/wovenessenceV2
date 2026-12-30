@@ -698,6 +698,19 @@ const COST_EXPR = {
    Evaluated as nullable double so unrecorded/corrupt quantities never match <= Max
    while numeric 0 matches Start=0 / End=0 accurately. */
 const STOCK_QTY_EXPR = { $ifNull: [asNum('$qtyNum'), asNum('$qty')] };
+const STOCK_QTY_WITH_ZERO_EXPR = {
+  $cond: [
+    { $eq: ['$status', BARCODE_STATUS.SOLD] },
+    0,
+    {
+      $cond: [
+        { $eq: ['$qtyNum', 0] },
+        0,
+        STOCK_QTY_EXPR,
+      ],
+    },
+  ],
+};
 
 // export async function GET(req) {
 //   const session = await requireSession();
@@ -1340,13 +1353,30 @@ export async function GET(req) {
      report filters on too. A blank locationId is included ONLY for unrestricted
      admins when querying All Locations (or legacy single-branch topbar mode);
      restricted users are locked strictly to their assigned location(s). */
-  const filter = { status: BARCODE_STATUS.IN_STOCK };
+  const noImageOnly = sp.get('noImage') === '1';
+  const includeZeroStock = sp.get('zeroStock') === '1';
+  const activeQtyExpr = includeZeroStock ? STOCK_QTY_WITH_ZERO_EXPR : STOCK_QTY_EXPR;
+
+  const filter = {
+    status: includeZeroStock
+      ? { $in: [BARCODE_STATUS.IN_STOCK, BARCODE_STATUS.SOLD] }
+      : BARCODE_STATUS.IN_STOCK,
+  };
   if (businessFilter) filter.businessId = businessFilter;
   else if (businessId) filter.businessId = String(businessId);
   if (finYear) filter.finYear = { $in: [finYear, '', null] };
 
   const ands = [];
   const exprs = [];
+
+  if (noImageOnly) {
+    ands.push({
+      $and: [
+        { $or: [{ imageUrl: null }, { imageUrl: '' }, { imageUrl: { $exists: false } }] },
+        { $or: [{ filePath: null }, { filePath: '' }, { filePath: { $exists: false } }] },
+      ],
+    });
+  }
 
   if (access.isRestricted) {
     const locClause = barcodeLocationFilter(locationId ? [locationId] : locationIds);
@@ -1573,7 +1603,7 @@ export async function GET(req) {
   if (patternQtyRaw) {
     const patternQty = Number(patternQtyRaw);
     exprs.push(Number.isFinite(patternQty)
-      ? { $eq: [STOCK_QTY_EXPR, patternQty] }
+      ? { $eq: [activeQtyExpr, patternQty] }
       : { $literal: false });
   }
 
@@ -1664,7 +1694,7 @@ export async function GET(req) {
     if (hasLo) exprs.push({ $gte: [expr, lo] });
     if (hasHi) exprs.push({ $lte: [expr, hi] });
   };
-  addRange(STOCK_QTY_EXPR, 'qtyMin', 'qtyMax');
+  addRange(activeQtyExpr, 'qtyMin', 'qtyMax');
   addRange(COST_EXPR, 'costPriceMin', 'costPriceMax');
   addRange(asNum('$retailPrice'), 'rspMin', 'rspMax');
   addRange(asNum('$offerPrice'), 'rspOfferPriceMin', 'rspOfferPriceMax');
@@ -1904,7 +1934,7 @@ export async function GET(req) {
       createdAt: r.createdAt,
       stockAge: r.stockAge,
     }, ageRefDate);
-    const closeQty = num(r.qtyNum ?? r.qty);
+    const closeQty = (r.status === BARCODE_STATUS.SOLD || r.qtyNum === 0) ? 0 : num(r.qtyNum ?? r.qty);
     const costPrice = num(r.finalNet || r.purRate);
     const img = allowImage
       ? (imageUrl(r.imageUrl || r.filePath || '', r.barcodeNo || r.barcodeGenerated, r.oldBarcode) || imageUrl(item?.image || ''))
@@ -1949,7 +1979,16 @@ export async function GET(req) {
   let agg = null;
   if (allowQtySummary || allowValueSummary) {
     const toNum = (input) => ({ $convert: { input, to: 'double', onError: 0, onNull: 0 } });
-    const qtyExpr = { $ifNull: ['$qtyNum', toNum('$qty')] };
+    const baseQtyExpr = { $ifNull: ['$qtyNum', toNum('$qty')] };
+    const qtyExpr = includeZeroStock
+      ? {
+        $cond: [
+          { $eq: ['$status', BARCODE_STATUS.SOLD] },
+          0,
+          { $cond: [{ $eq: ['$qtyNum', 0] }, 0, baseQtyExpr] },
+        ],
+      }
+      : baseQtyExpr;
     const costExpr = {
       $let: {
         vars: { fn: toNum('$finalNet'), pr: toNum('$purRate') },
