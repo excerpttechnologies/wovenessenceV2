@@ -45,20 +45,22 @@ function Party({ business, location, billingAddress, gstin }) {
   </>;
 }
 
-export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, consolidated = false, orientation = 'portrait' }) {
+export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, consolidated = false, barcodeWise = false, orientation = 'portrait' }) {
   const isLandscape = orientation === 'landscape';
   const { rows, taxRows, showIgst, showLocal, gross, discount } = model;
   const amountColumns = [...(showLocal ? ['CGST', 'SGST'] : []), ...(showIgst ? ['IGST'] : [])];
   const qrCode = acknowledgement?.qrCode;
-  const showDiscount = consolidated && rows.some(row => row.discount !== 0);
-  /* Present the final whole-rupee payable cleanly when consolidated. Stored
-     and statutory amounts stay untouched; the single Final Rounding row keeps
-     the printed column reconciling (round off + payable rounding + display
-     rounding combined). */
-  const netDisplay = consolidated ? finalPayableRounding(num(doc.netValue)).payableAmount : num(doc.netValue);
-  const finalRounding = consolidated
+  const useSummaryTotals = consolidated || barcodeWise;
+  const showDiscount = (consolidated || barcodeWise) && rows.some(row => row.discount !== 0);
+  /* Present the final whole-rupee payable cleanly when consolidated (or in WSP
+     barcode-wise mode so both modes reconcile identically). Stored and statutory
+     amounts stay untouched; the single Final Rounding row keeps the printed
+     column reconciling (round off + payable rounding + display rounding combined). */
+  const netDisplay = useSummaryTotals ? finalPayableRounding(num(doc.netValue)).payableAmount : num(doc.netValue);
+  const finalRounding = useSummaryTotals
     ? r2(netDisplay - num(doc.taxableValue) - num(doc.igstTotal) - num(doc.cgstTotal) - num(doc.sgstTotal))
     : null;
+  const tableClass = barcodeWise ? `${styles.table} ${styles.wspBarcodeTable}` : styles.table;
   return <article className={`${styles.sheet}${isLandscape ? ' ' + styles.landscape : ''}`}>
     <header className={`border border-line p-3 text-center ${qrCode ? 'grid grid-cols-[minmax(0,1fr)_148px] items-start gap-3' : ''}`}>
       <div>
@@ -91,14 +93,18 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
       </dl>
     </div>
     <div className={styles.scrollTable}>
-      <table className={styles.table} aria-label="Tax Invoice items">
-        <Heads labels={['Sl No', 'HSN', 'Item Name', 'Qty', 'UOM', consolidated ? 'Avg. Rate' : 'Rate',
+      <table className={tableClass} aria-label={barcodeWise ? 'Tax Invoice barcode-wise items' : 'Tax Invoice items'}>
+        <Heads labels={['Sl No', ...(barcodeWise ? ['Barcode No'] : []), 'HSN', 'Item Name', 'Qty', 'UOM',
+          barcodeWise ? 'Rate' : (consolidated ? 'Avg. Rate' : 'Rate'),
           ...(showDiscount ? ['Discount'] : []), 'Taxable Amount', 'Tax %', ...amountColumns, 'Amount']} />
         <tbody>{rows.map((row, index) => (
           <tr key={row.key}>
-            <td className={styles.nowrapCol}>{row.serialNumber ?? index + 1}</td><td className={styles.nowrapCol}>{row.hsn || '—'}</td><td>{row.itemName || '—'}</td>
+            <td className={styles.nowrapCol}>{row.serialNumber ?? index + 1}</td>
+            {barcodeWise && <td className={styles.nowrapCol}>{row.barcodeNo || '—'}</td>}
+            <td className={styles.nowrapCol}>{row.hsn || '—'}</td>
+            <td className={barcodeWise ? styles.wspItemCell : undefined}>{row.itemName || '—'}</td>
             <td className={styles.number}>{quantity.format(row.qty)}</td><td className={styles.nowrapCol}>{row.uom || '—'}</td>
-            <td className={styles.number}>{inr(consolidated ? row.averageRate : row.unitRate)}</td>
+            <td className={styles.number}>{inr(barcodeWise ? row.unitRate : (consolidated ? row.averageRate : row.unitRate))}</td>
             {showDiscount && <td className={styles.number}>{inr(row.discount)}</td>}
             <td className={styles.number}>{inr(row.beforeTax)}</td>
             <td className={styles.number}>{row.gstPct}%</td>
@@ -108,7 +114,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
         ))}</tbody>
       </table>
     </div>
-    {showDiscount && <p className="mt-1 px-2 text-xs">Avg. Rate is the taxable rate after discounts.</p>}
+    {showDiscount && !barcodeWise && <p className="mt-1 px-2 text-xs">Avg. Rate is the taxable rate after discounts.</p>}
     {consolidated && model.discrepancies.length > 0 && <div role="status" className="border border-amber-300 p-2">
       <p className="font-semibold">Saved invoice totals differ from the item totals</p>
       <ul className="list-disc pl-4">{model.discrepancies.map(({ label, saved, subtotal }) =>
@@ -127,7 +133,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
         <Detail label="Subtotal">{inr(doc.taxableValue)}</Detail>
         {showLocal && <><Detail label="CGST">{inr(doc.cgstTotal)}</Detail><Detail label="SGST">{inr(doc.sgstTotal)}</Detail></>}
         {showIgst && <Detail label="IGST">{inr(doc.igstTotal)}</Detail>}
-        {consolidated ? (
+        {useSummaryTotals ? (
           finalRounding !== 0 && <Detail label="Final Rounding">{inr(finalRounding)}</Detail>
         ) : (
           <>
@@ -135,7 +141,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
             {Number(doc.payableRounding ?? 0) !== 0 && <Detail label="Final Rounding">{inr(doc.payableRounding)}</Detail>}
           </>
         )}
-        <div className="mt-2 border-t border-line pt-2 font-bold"><Detail label="Net Amount">{consolidated ? inrWhole(netDisplay) : inr(doc.netValue)}</Detail></div>
+        <div className="mt-2 border-t border-line pt-2 font-bold"><Detail label="Net Amount">{useSummaryTotals ? inrWhole(netDisplay) : inr(doc.netValue)}</Detail></div>
       </dl>
     </div>
     <h3 className="mb-2 mt-4 font-bold">HSN-wise Tax Summary</h3>
@@ -164,7 +170,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
             {amountColumns.map(name => <td key={name} colSpan={2} className={styles.number}>{inr(doc[name.toLowerCase() + 'Total'])}</td>)}
             <td className={styles.number}>{inr(taxRows.reduce((sum, row) => sum + row.netAmount, 0))}</td>
           </tr>
-          {consolidated ? (
+          {useSummaryTotals ? (
             finalRounding !== 0 && <tr>
               <td colSpan={3 + 2 * amountColumns.length + 1}>Final Rounding</td><td className={styles.number}>{inr(finalRounding)}</td>
             </tr>
@@ -179,7 +185,7 @@ export function InvoiceSheet({ doc, parties, acknowledgement, model, statutory, 
             </>
           )}
           <tr className="font-semibold">
-            <td colSpan={3 + 2 * amountColumns.length + 1}>Invoice Net Amount</td><td className={styles.number}>{consolidated ? inrWhole(netDisplay) : inr(doc.netValue)}</td>
+            <td colSpan={3 + 2 * amountColumns.length + 1}>Invoice Net Amount</td><td className={styles.number}>{useSummaryTotals ? inrWhole(netDisplay) : inr(doc.netValue)}</td>
           </tr>
         </tbody>
       </table>
@@ -228,7 +234,7 @@ function InwardSummary({ doc, preview = false, orientation = 'portrait' }) {
   </article>;
 }
 
-export default function StoreTradeDocument({ kind, id, onClose, printPreview = false, sales = false, statutoryPrint = false }) {
+export default function StoreTradeDocument({ kind, id, onClose, printPreview = false, sales = false, statutoryPrint = false, wspBarcodePrint = false }) {
   const challan = kind === 'challan';
   const route = challan ? 'deliverychallan' : 'salesinvoice';
   const printContent = useRef(null);
@@ -285,7 +291,13 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
     }
   }
 
+  const isWspBarcodePrint = !challan && !sales && (wspBarcodePrint || data?.doc?.billingType === 'wsp');
   const model = useMemo(() => data && !challan ? storeInvoicePresentation(data.doc, { consolidate: !sales }) : null, [data, challan, sales]);
+  const barcodeWiseModel = useMemo(
+    () => (isWspBarcodePrint && data?.doc ? storeInvoicePresentation(data.doc, { consolidate: false, barcodeWise: true }) : null),
+    [isWspBarcodePrint, data]
+  );
+  const showWspBarcodeSheet = isWspBarcodePrint && expanded && Boolean(barcodeWiseModel);
   const statutoryDoc = useMemo(() => data && statutoryPrint && data.signedInvoice ? { ...data.doc, ...data.signedInvoice } : data?.doc,
     [data, statutoryPrint]);
   const statutoryCompatible = useMemo(() => data && !challan && !sales
@@ -296,13 +308,24 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
     ? storeInvoicePresentation(statutoryDoc, { consolidate: false, preserveRows: Boolean(data?.signedInvoice) }) : null,
   [useConsolidatedOnPrint, statutoryPrint, statutoryDoc, data?.signedInvoice]);
   const invoiceSheet = data && !challan && (
-    <InvoiceSheet
-      {...data}
-      doc={useConsolidatedOnPrint ? data.doc : statutoryDoc}
-      model={useConsolidatedOnPrint ? model : (statutoryModel || model)}
-      consolidated={useConsolidatedOnPrint}
-      orientation={orientation}
-    />
+    showWspBarcodeSheet ? (
+      <InvoiceSheet
+        {...data}
+        doc={data.doc}
+        model={barcodeWiseModel}
+        consolidated={false}
+        barcodeWise
+        orientation={orientation}
+      />
+    ) : (
+      <InvoiceSheet
+        {...data}
+        doc={useConsolidatedOnPrint ? data.doc : statutoryDoc}
+        model={useConsolidatedOnPrint ? model : (statutoryModel || model)}
+        consolidated={useConsolidatedOnPrint}
+        orientation={orientation}
+      />
+    )
   );
   const printSheet = data && (data.inwardSummary ? (data.mayPrint && <InwardSummary doc={data.doc} orientation={orientation} />)
     : challan ? <StoreChallanPrintSheet {...data} orientation={orientation} /> : invoiceSheet);
@@ -321,7 +344,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
       <span className="card-title">{title}</span>
       <span className="flex-1" />
       {model && <button type="button" className="btn btn-outline" aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide Barcode Details' : 'View Barcode Details'}</button>}
+        onClick={() => setExpanded(!expanded)}>{isWspBarcodePrint ? (expanded ? 'View Item Summary' : 'View Barcode Details') : (expanded ? 'Hide Barcode Details' : 'View Barcode Details')}</button>}
       {model && !sales && registered && !statutoryCompatible && <Link className="btn btn-outline" href={printHref + (statutoryPrint ? '' : '?document=statutory')}>
         {statutoryPrint ? 'View Item Summary' : 'View Statutory Invoice'}
       </Link>}
@@ -429,7 +452,7 @@ export default function StoreTradeDocument({ kind, id, onClose, printPreview = f
           </table>
         </div>
       </section>}
-      {expanded && model && <section className="mt-4 rounded border border-line p-4" aria-label="Barcode Details">
+      {expanded && model && !isWspBarcodePrint && <section className="mt-4 rounded border border-line p-4" aria-label="Barcode Details">
         <h3 className="mb-3 font-bold">Barcode Details</h3>
         {model.rows.map(row => <details key={row.key} className="border-b border-line py-2">
           <summary>{row.itemName || 'Item'} · {quantity.format(row.qty)} {row.uom}</summary>

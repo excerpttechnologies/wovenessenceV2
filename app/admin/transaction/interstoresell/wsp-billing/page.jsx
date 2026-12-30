@@ -370,7 +370,7 @@ export default function WspBillingListPage() {
       </div>
 
       {viewDocId && (
-        <StoreTradeDocument kind="invoice" id={viewDocId} onClose={() => setViewDocId('')} />
+        <StoreTradeDocument kind="invoice" id={viewDocId} wspBarcodePrint onClose={() => setViewDocId('')} />
       )}
     </div>
   );
