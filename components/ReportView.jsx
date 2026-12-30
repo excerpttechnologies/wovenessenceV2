@@ -4345,12 +4345,18 @@ export default function ReportView({ spec, toolbar = null }) {
     [spec.filters],
   );
 
-  /* Setting a filter clears every filter that depends on it: the suppliers
-     picked for one city are not a valid pick for another. */
+  const optionParentsOf = (f) => [
+    f?.dependsOn,
+    ...Object.values(f?.optionsFrom || {}),
+  ].filter(Boolean);
+
+  /* Setting a filter clears every filter that depends on it (via dependsOn or
+     optionsFrom): the suppliers picked for one city or item codes picked for
+     one group are not a valid pick for another. */
   const set = (k, v) => setDraft((d) => {
     const next = { ...d, [k]: v };
     (spec.filters || []).forEach((f) => {
-      if (f.dependsOn === k) next[f.k] = Array.isArray(d[f.k]) ? [] : '';
+      if (optionParentsOf(f).includes(k)) next[f.k] = Array.isArray(d[f.k]) ? [] : '';
     });
     return next;
   });
@@ -4368,7 +4374,7 @@ export default function ReportView({ spec, toolbar = null }) {
       };
       keys.forEach(blank);
       (spec.filters || []).forEach((f) => {
-        if (keys.includes(f.dependsOn)) blank(f.k);
+        if (optionParentsOf(f).some((parentKey) => keys.includes(parentKey))) blank(f.k);
       });
       return next;
     });
@@ -4854,6 +4860,18 @@ export default function ReportView({ spec, toolbar = null }) {
           )}
           hint={spec.hint || ''}
           toolbar={toolbar ? toolbar({ searchFor, filters: effectiveApplied, searched }) : null}
+          footer={(
+            <div className="stock-filter-footer pr-12 sm:pr-24">
+              <button
+                type="button"
+                className="btn btn-primary stock-filter-footer-search"
+                onClick={search}
+                disabled={loading}
+              >
+                {loading ? <span className="spin" /> : <Icon name="search" size={15} />} Search
+              </button>
+            </div>
+          )}
         />
       ) : (
         <div className="card">

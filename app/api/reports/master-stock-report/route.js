@@ -1412,6 +1412,10 @@ export async function GET(req) {
       ],
     });
   }
+  const pmf = s(sp.get('pmf'));
+  if (pmf) {
+    ands.push({ p_m_f: { $regex: '^\\s*' + escapeRegex(pmf) + '\\s*$', $options: 'i' } });
+  }
   const hsn = s(sp.get('hsn'));
   if (hsn) filter.hsn = { $regex: escapeRegex(hsn), $options: 'i' };
   /* UOM: the picker is a ref, so it sends the Uom's _id (/api/options returns
@@ -1541,6 +1545,36 @@ export async function GET(req) {
         ...(grcKeys.length ? [{ grcId: { $in: grcKeys } }] : []),
       ],
     });
+  }
+
+  const patternGrcNo = s(sp.get('patternGrcNo')).replace(/^GRC\s*/i, '').trim();
+  if (patternGrcNo) {
+    const grcNoRx = { $regex: '^\\s*' + escapeRegex(patternGrcNo) + '\\s*$', $options: 'i' };
+    const grcQuery = { grcNumber: grcNoRx };
+    if (businessId && isValidObjectId(businessId)) {
+      grcQuery.businessId = { $in: [String(businessId), new Types.ObjectId(businessId)] };
+    }
+    const grcs = await Grc.collection.find(grcQuery, { projection: { _id: 1 } }).toArray();
+    const grcKeys = grcs.flatMap((grc) => [String(grc._id), grc._id]);
+    ands.push({
+      $or: [
+        { grcNo: grcNoRx },
+        ...(grcKeys.length ? [{ grcId: { $in: grcKeys } }] : []),
+      ],
+    });
+  }
+
+  const patternSlNo = s(sp.get('patternSlNo'));
+  if (patternSlNo) {
+    ands.push({ billSlNo: { $regex: '^\\s*' + escapeRegex(patternSlNo) + '\\s*$', $options: 'i' } });
+  }
+
+  const patternQtyRaw = s(sp.get('patternQty'));
+  if (patternQtyRaw) {
+    const patternQty = Number(patternQtyRaw);
+    exprs.push(Number.isFinite(patternQty)
+      ? { $eq: [STOCK_QTY_EXPR, patternQty] }
+      : { $literal: false });
   }
 
   /* CITY narrows to the vendors based there: barcodeLabel carries no city of
