@@ -27,6 +27,8 @@ import { escapeRegex } from '@/lib/validate';
 import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { transportDetails } from '@/lib/gstzen/invoiceMapper';
 import { gstzenQueueFields, statutorySummary } from '@/lib/gstzen/service';
+import { barcodeLocked, ChallanStockError, challanStockResponse, guardInvoiceBarcodes, otherReservation, unreservedStock } from '@/lib/deliveryChallanReservations';
+import { blockedInterStoreStock } from '@/lib/interStoreStockAvailability';
 
 const SCREEN = { screen: SCREENS.IS_WSP_BILLING, label: 'inter store WSP billing' };
 const json = (d, s = 200) => Response.json(d, { status: s });
@@ -50,12 +52,17 @@ const customerAddressOf = (c) => [
  * barcodeLabel rows inside the transaction (customer sale, no IN_TRANSIT hold).
  */
 async function deductCustomerWspStock({ invoice, dc, line, sourceFilter, user, session }) {
-  const rows = await BarcodeLabel.find({
+  await guardInvoiceBarcodes([line], invoice, session);
+  const candidates = await BarcodeLabel.find({
     ...sourceFilter,
     $or: [{ barcodeNo: line.barcodeNo }, { barcodeGenerated: line.barcodeNo }],
     status: BARCODE_STATUS.IN_STOCK,
     qtyNum: { $gt: 0 },
   }).sort({ createdAt: 1, _id: 1 }).session(session).lean();
+  const locked = otherReservation(candidates);
+  if (locked) throw barcodeLocked(locked);
+  const blocked = await blockedInterStoreStock(candidates, session);
+  const rows = candidates.filter(row => !blocked.has(String(row._id)));
 
   let remaining = r2(line.qty);
   const moves = [];
@@ -70,7 +77,7 @@ async function deductCustomerWspStock({ invoice, dc, line, sourceFilter, user, s
     const nextStatus = afterQty <= 0 ? BARCODE_STATUS.SOLD : BARCODE_STATUS.IN_STOCK;
 
     const updated = await BarcodeLabel.collection.updateOne(
-      { _id: row._id, qtyNum: row.qtyNum, status: BARCODE_STATUS.IN_STOCK },
+      { _id: row._id, ...unreservedStock, qtyNum: row.qtyNum, status: BARCODE_STATUS.IN_STOCK },
       {
         $set: {
           qtyNum: afterQty,
@@ -435,6 +442,12 @@ export async function POST(req) {
   // Validate & build lines with strict explicit WSP pricing
   const seen = new Set();
   const lines = [];
+  try {
+    await guardInvoiceBarcodes(reqItems, { businessId, locationId });
+  } catch (err) {
+    if (err instanceof ChallanStockError) return challanStockResponse(err);
+    throw err;
+  }
   for (let i = 0; i < reqItems.length; i++) {
     const raw = reqItems[i];
     const barcodeNo = String(raw?.barcodeNo || '').trim();
@@ -442,12 +455,16 @@ export async function POST(req) {
     if (!barcodeNo) return json({ error: `Line ${i + 1}: Barcode number is required.` }, 422);
     if (!(qty > 0)) return json({ error: `Line ${i + 1} (${barcodeNo}): Billing quantity must be greater than zero.` }, 422);
 
-    const stockRows = await BarcodeLabel.find({
+    const stockCandidates = await BarcodeLabel.find({
       ...sourceFilter,
       $or: [{ barcodeNo }, { barcodeGenerated: barcodeNo }],
       status: BARCODE_STATUS.IN_STOCK,
       qtyNum: { $gt: 0 },
     }).sort({ createdAt: 1, _id: 1 }).lean();
+    const locked = otherReservation(stockCandidates);
+    if (locked) return challanStockResponse(barcodeLocked(locked));
+    const blocked = await blockedInterStoreStock(stockCandidates);
+    const stockRows = stockCandidates.filter(row => !blocked.has(String(row._id)));
 
     if (!stockRows.length) {
       return json({ error: `Barcode ${barcodeNo} is not available in stock at the selected source location.` }, 422);
@@ -708,6 +725,7 @@ export async function POST(req) {
         duplicatePrevented: true,
       });
     }
+    if (err instanceof ChallanStockError) return challanStockResponse(err);
     return json({ error: err.message || 'Could not generate WSP Bill.' }, 409);
   }
 

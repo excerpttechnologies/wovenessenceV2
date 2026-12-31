@@ -978,7 +978,7 @@ export default function StoreSellDocForm({ kind }) {
                         onChange={(e) => setLine(i, 'qty', e.target.value)}
                       />
                       {l.maxQty !== undefined && (
-                        <div className="text-[11px] text-inkmuted">{kind === 'invoice' ? 'Pending' : 'Max'}: {qtyText(l.maxQty)}</div>
+                        <div className="text-[11px] text-inkmuted">{kind === 'invoice' ? 'Pending' : 'Available'}: {qtyText(l.maxQty)}</div>
                       )}
                     </td>
                     <td className="!text-right">

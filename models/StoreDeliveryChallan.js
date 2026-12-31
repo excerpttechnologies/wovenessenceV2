@@ -146,6 +146,7 @@ const StoreDeliveryChallanSchema = new mongoose.Schema(
        stock allocation written by lib/storeStock.js (`stockMoves`). The shape
        is enforced by lib/storeSell.js + the API, not by Mongoose. */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
+    reservationHistory: { type: [mongoose.Schema.Types.Mixed], default: undefined },
 
     createdBy: { type: String, default: '' },
     updatedBy: { type: String, default: '' },

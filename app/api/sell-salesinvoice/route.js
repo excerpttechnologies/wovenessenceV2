@@ -14,6 +14,7 @@ import { salesInvoiceRounding } from '@/lib/gstzen/salesInvoiceRounding';
 import { startGstzenAfterPosting } from '@/lib/autoEinvoice';
 import { withTransaction } from '@/lib/inventory';
 import { r2 } from '@/lib/storeSell';
+import { ChallanStockError, challanStockResponse, guardInvoiceBarcodes } from '@/lib/deliveryChallanReservations';
 
 /* header fields AND the totals rows - the totals card holds real stored
    numbers (taxable value, round off, net value, the editable discounts).
@@ -116,6 +117,12 @@ export async function POST(req) {
   if (body.finYear) doc.finYear = body.finYear;
 
   if (Array.isArray(body.data?.items)) doc.items = body.data.items;
+  try {
+    await guardInvoiceBarcodes(doc.items || [], doc);
+  } catch (err) {
+    if (err instanceof ChallanStockError) return challanStockResponse(err);
+    throw err;
+  }
   /* The form does not offer it yet, but the API accepts the same attribution
      rule the till uses, so an integration can tag a sales invoice too. */
   doc.salesChannel = normaliseSalesChannel(body.data?.salesChannel);
@@ -150,6 +157,7 @@ export async function POST(req) {
           deliveryChallanNo: challans.map(challan => challan.deliveryChallanNo).filter(Boolean).join(', '),
           items: doc.items?.length ? doc.items : challans.flatMap(challan => challan.items || []),
         };
+        await guardInvoiceBarcodes(invoice.items, doc, dbSession);
         const [created] = await SalesInvoice.create([{
           ...invoice, ...salesInvoiceRounding(invoice)?.fields,
         }], { session: dbSession });
@@ -160,7 +168,19 @@ export async function POST(req) {
       startGstzenAfterPosting('sales', posted._id);
       return json({ ok: true, id: String(posted._id) });
     } catch (error) {
+      if (error instanceof ChallanStockError) return challanStockResponse(error);
       return json({ error: error.message }, 409);
+    }
+  }
+  if (sourceIds.length) {
+    const upstream = await Upstream.find({
+      _id: { $in: sourceIds.filter(isValidObjectId) }, businessId: doc.businessId, locationId: doc.locationId,
+    }).select('items').lean();
+    try {
+      await guardInvoiceBarcodes(upstream.flatMap(challan => challan.items || []), doc);
+    } catch (err) {
+      if (err instanceof ChallanStockError) return challanStockResponse(err);
+      throw err;
     }
   }
   const created = await SalesInvoice.create({ ...doc, ...queue, ...salesInvoiceRounding(doc)?.fields });

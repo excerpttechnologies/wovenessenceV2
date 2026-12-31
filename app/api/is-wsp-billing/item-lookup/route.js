@@ -2,6 +2,7 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
+import { barcodeLocked, challanStockResponse, otherReservation } from '@/lib/deliveryChallanReservations';
 import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import { escapeRegex } from '@/lib/validate';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
@@ -70,7 +71,7 @@ export async function GET(req) {
       ...baseFilter,
       $or: [{ barcodeNo: rx }, { itemCode: rx }, { supplierDescription: rx }],
     })
-      .select('barcodeNo barcodeGenerated itemCode supplierDescription qtyNum uom uomType wspPrice wsp hsn')
+      .select('barcodeNo barcodeGenerated itemCode supplierDescription qtyNum uom uomType wspPrice wsp hsn dcReservation.dcId dcReservation.dcNo')
       .sort({ createdAt: -1 })
       .limit(20)
       .lean();
@@ -84,7 +85,8 @@ export async function GET(req) {
         barcodeNo: code,
         itemCode: d.itemCode || '',
         description: d.supplierDescription || '',
-        qty: Number(d.qtyNum) || 0,
+        qty: d.dcReservation?.dcId ? 0 : Number(d.qtyNum) || 0,
+        reservedAgainst: d.dcReservation?.dcNo || null,
         uom: d.uom || d.uomType || '',
         wspRate: barcodeWspRate(d),
       });
@@ -113,6 +115,8 @@ export async function GET(req) {
   }
 
   if (!rows.length) return json({ found: null });
+  const locked = otherReservation(rows);
+  if (locked) return challanStockResponse(barcodeLocked(locked));
 
   const first = rows[0];
   const availableQty = Math.round(

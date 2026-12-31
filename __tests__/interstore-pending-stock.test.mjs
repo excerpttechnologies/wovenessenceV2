@@ -20,12 +20,18 @@ test('posting moves metres out of warehouse, acceptance credits the destination 
   const source = { _id: oid(), barcodeNo: 'TEST1', status: 'IN_STOCK', qtyNum: 4.75 };
   const invoice = { _id: oid(), businessId: oid(), locationId: oid(), toBusinessId: oid(), toLocationId: oid(), stockReceiptDeferred: true };
   const challan = { _id: oid(), locationId: invoice.locationId, toLocationId: invoice.toLocationId, stockPointId: oid(), toStockPointId: oid() };
+  Object.assign(source, { dcReservation: { dcId: challan._id, barcodeKey: 'TEST1', qty: 2.25 } });
   const line = { barcodeNo: 'TEST1', uom: 'MTR', qty: 2.25, challanId: challan._id };
   const session = {};
   const ledger = [];
   let destination;
   t.mock.method(BarcodeLabel, 'find', () => query([source]));
   t.mock.method(BarcodeLabel.collection, 'insertOne', async row => { destination = row; });
+  t.mock.method(BarcodeLabel.collection, 'updateMany', async () => {
+    delete source.dcReservation;
+    return { modifiedCount: 1 };
+  });
+  t.mock.method(StoreDeliveryChallan, 'updateOne', async () => ({ matchedCount: 1 }));
   t.mock.method(BarcodeLabel.collection, 'updateOne', async (filter, change, options) => {
     assert.equal(options.session, session);
     const row = String(filter._id) === String(source._id) ? source : destination;
@@ -41,6 +47,7 @@ test('posting moves metres out of warehouse, acceptance credits the destination 
   assert.equal(destination.qtyNum, 2.25);
   assert.equal(destination.status, 'IN_TRANSIT');
   assert.equal(destination.currentLocationId, null);
+  assert.equal(destination.dcReservation, undefined);
   assert.deepEqual(ledger.map(move => move.qty), [-2.25]);
 
   await settleStoreReceipt({ invoice, challan, session });

@@ -174,11 +174,12 @@ export async function GET(req) {
       const at = String(r.currentLocationId || r.locationId || '');
       if (wantBiz && String(r.businessId || '') !== wantBiz) continue;
       if (wantLoc && at && at !== wantLoc) continue;
-      const qty = r.status === BARCODE_STATUS.IN_STOCK
+      const qty = r.status === BARCODE_STATUS.IN_STOCK && !r.dcReservation?.dcId
         ? (Number(r.qtyNum ?? r.qty ?? 1) || 1)
         : 0;
       let g = groups.get(key);
       if (!g) { g = { rep: null, avail: 0 }; groups.set(key, g); }
+      if (r.dcReservation?.dcId) g.dcNo = r.dcReservation.dcNo;
       g.avail += qty;
       /* the representative row carries the item's display fields; prefer a
          row that actually holds stock so the picture/price come from live
@@ -186,7 +187,7 @@ export async function GET(req) {
       if (!g.rep || (qty > 0 && !(Number(g.rep._qty) > 0))) { g.rep = r; g.rep._qty = qty; }
     }
 
-    const all = [...groups.values()].filter((g) => g.rep && g.avail > 0);
+    const all = [...groups.values()].filter((g) => g.rep && (g.avail > 0 || g.dcNo));
     const total = all.length;
     const slice = all.slice((page - 1) * perPage, page * perPage);
 
@@ -209,8 +210,9 @@ export async function GET(req) {
           uom: r.uom || '',
           hsn: r.hsn || '',
           gst: Number(String(r.gst || '').match(/[\d.]+/)?.[0] || 0),
-          quantity: g.avail,
-          availableQty: g.avail,
+          quantity: g.dcNo ? 0 : g.avail,
+          availableQty: g.dcNo ? 0 : g.avail,
+          ...(g.dcNo ? { reservationStatus: 'Locked', reservedAgainst: g.dcNo } : {}),
           rsp: Number(r.retailPrice) || 0,
           ...(canSeeCostAndSupplier ? {
             cp: Number(r.finalNet || r.purRate) || 0,

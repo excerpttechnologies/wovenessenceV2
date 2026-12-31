@@ -78,7 +78,7 @@ export default function StoreDeliveryChallanEditPage({ params }) {
     try {
       const qs = new URLSearchParams({
         business: doc.businessId, location: doc.locationId,
-        stockPoint: doc.stockPointId || '', barcode: code,
+        stockPoint: stockPointId || doc.stockPointId || '', barcode: code, dcId: doc._id,
       });
       const r = await fetch('/api/is-delivery-challan/item-lookup?' + qs, { cache: 'no-store' });
       const d = await r.json();
@@ -191,6 +191,9 @@ export default function StoreDeliveryChallanEditPage({ params }) {
     <div className="card">
       <div className="card-head">
         <span className="card-title">Edit Delivery Challan {doc.dcNo || ''}</span>
+        {doc.reservationStatus && <span className={'pill pill-' + (doc.status === 'invoiced' ? 'green' : 'amber')}>
+          {doc.reservationStatus}
+        </span>}
         <span className="flex-1" />
         <button
           type="button"

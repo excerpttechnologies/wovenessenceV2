@@ -15,6 +15,7 @@ import { listStoreDocs } from '@/lib/storeDocList';
 import { storeDisplayLines, storeInvoiceForDisplay } from '@/lib/storeDocumentView';
 import { resolveLineGst } from '@/lib/storeGst';
 import { withTransaction } from '@/lib/inventory';
+import { ChallanStockError, challanStockResponse, validateChallanReservations } from '@/lib/deliveryChallanReservations';
 import { postStoreInvoiceLine } from '@/lib/storeStock';
 import { createPurchaseInvoiceFromInvoice } from '@/lib/interStoreWorkflow';
 import { postStoreSharingJournal, priceStoreStock, sharedStoreInvoiceLine, storeCustomerPricing } from '@/lib/storeProfitSharing';
@@ -83,7 +84,9 @@ export async function POST(req) {
 
   const data = body.data || {};
   if ((data.intent && !['draft','post'].includes(data.intent)) || data.status) return json({ error: 'Invalid invoice action.' }, 422);
-  const challanIds = [...new Set((Array.isArray(data.deliveryChallanIds) ? data.deliveryChallanIds : []).filter(isValidObjectId).map(String))];
+  const requestedChallans = Array.isArray(data.deliveryChallanIds) ? data.deliveryChallanIds : [];
+  const challanIds = [...new Set(requestedChallans.filter(isValidObjectId).map(String))];
+  if (challanIds.length !== requestedChallans.length) return json({ error: 'Select each valid Delivery Challan only once.' }, 422);
 
   if (!isValidObjectId(body.business)) return json({ error: 'Select a business in the top bar first.' }, 422);
   if (!isValidObjectId(body.location)) return json({ error: 'Select the selling store.' }, 422);
@@ -301,6 +304,7 @@ export async function POST(req) {
 
   if (posting) {
     if (lines.length !== data.lines.length) return json({ error: 'Some selected DC lines are no longer eligible.' }, 409);
+    if (billedChallans.length !== challans.length) return json({ error: 'Each selected Delivery Challan must have a line eligible for invoicing.' }, 409);
     invoice._id = new Types.ObjectId();
     invoice.postingKey = data.postingKey;
     invoice.stockReceiptDeferred = true;
@@ -319,6 +323,12 @@ export async function POST(req) {
           businessId: invoice.businessId, sharePct,
         });
         for (const challan of billedChallans) {
+          const current = await StoreDeliveryChallan.findOne({ _id: challan._id,
+            postingStage: 'invoice', status: { $in: [DC_STATUS.PENDING, DC_STATUS.PARTIAL] },
+            ...(challan.updatedAt ? { updatedAt: challan.updatedAt } : {}),
+          }).session(dbSession).lean();
+          if (!current) throw new Error('The challan changed. Re-import it before posting.');
+          await validateChallanReservations(current, dbSession);
           const sourcePoint = await StockPoint.exists({ _id: challan.stockPointId, businessId: challan.businessId, locationId: challan.locationId }).session(dbSession);
           const destinationPoint = await StockPoint.exists({ _id: challan.toStockPointId, businessId: destination.businessId, locationId: challan.toLocationId }).session(dbSession);
           if (!sourcePoint || !destinationPoint) throw new Error('Check the source and destination stock points on the challan.');
@@ -389,6 +399,7 @@ export async function POST(req) {
     } catch (err) {
       const existing = await StoreSalesInvoice.findOne(keyScope).lean();
       if (existing) return retryResponse(existing);
+      if (err instanceof ChallanStockError) return challanStockResponse(err);
       return json({ error: err.message || 'Invoice posting failed.' }, 409);
     }
     return json({ ok: true, id: String(invoice._id), invoiceNo: invoice.invoiceNo });

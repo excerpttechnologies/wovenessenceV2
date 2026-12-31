@@ -8,6 +8,7 @@ import { groupBusinessIds, businessOfLocation, storeMenuProfile } from '@/lib/st
 import { nextSeriesNumber } from '@/lib/docnumber';
 import { applyStoreTotals, GST_MODE, r2 } from '@/lib/storeSell';
 import { returnStoreStock, StoreStockError } from '@/lib/storeStock';
+import { ChallanStockError, challanStockResponse } from '@/lib/deliveryChallanReservations';
 import { postStoreShareAdjustment } from '@/lib/storeProfitSharing';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse, getSessionLocationAccess } from '@/lib/locationAccess';
@@ -613,6 +614,7 @@ export async function POST(req) {
       );
     }
     await StoreSalesReturn.findByIdAndDelete(created._id);
+    if (err instanceof ChallanStockError) return challanStockResponse(err);
     if (err instanceof StoreStockError) return json({ error: err.message }, err.status);
     throw err;
   }

@@ -198,6 +198,7 @@ import CompanyLocation from '@/models/CompanyLocation';
 import { gstModeForLocations, resolveLineGst } from '@/lib/storeGst';
 import { GST_MODE } from '@/lib/storeSell';
 import { challanSourceFilter } from '@/lib/icBarcodeLookup';
+import { barcodeLocked, challanStockResponse } from '@/lib/deliveryChallanReservations';
 
 /* /api/ic-delivery-challan/item-lookup?code=<item code>&business=&location=&finYear=
    &stockPoint=&toBusiness=
@@ -378,6 +379,11 @@ export async function GET(req) {
     return json({
       error: 'No stock of "' + code + '" at this business / location. Receive it here first.',
     }, 404);
+  }
+
+  if (barcodeRow.dcReservation?.dcId
+    && (!scope.locationId || String(barcodeRow.currentLocationId || barcodeRow.locationId) === String(scope.locationId))) {
+    return challanStockResponse(barcodeLocked(barcodeRow));
   }
 
   /* The barcode row is the authority on WHICH item this is - what was typed

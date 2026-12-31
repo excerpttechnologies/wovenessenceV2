@@ -9,6 +9,7 @@ import StoreDebitNote from '@/models/StoreDebitNote';
 import StoreSalesReturn from '@/models/StoreSalesReturn';
 import PurchaseInvoice from '@/models/PurchaseInvoice';
 import { withTransaction } from '@/lib/inventory';
+import { ChallanStockError, challanStockResponse, syncChallanReservations } from '@/lib/deliveryChallanReservations';
 import { reverseStoreInvoiceLine } from '@/lib/storeStock';
 import { reverseStoreSharingJournal } from '@/lib/storeProfitSharing';
 import { storeDisplayLines, storeDocumentParties, storeInvoiceAcknowledgement, storeInvoiceForDisplay } from '@/lib/storeDocumentView';
@@ -156,6 +157,7 @@ export async function DELETE(req, { params }) {
           _id: removed._id, businessId: removed.businessId, locationId: removed.locationId,
           postingKey: removed.postingKey, invoice: removed.toObject(), reversedBy: session.name || session.email,
         }], { session: dbSession });
+        const reopened = new Map();
         for (const line of removed.items) {
           await reverseStoreInvoiceLine(removed, line, dbSession, session);
           const dc = await StoreDeliveryChallan.findOneAndUpdate({
@@ -170,9 +172,14 @@ export async function DELETE(req, { params }) {
             salesInvoiceId: survivor?._id || null,
             status: stillBilled ? DC_STATUS.PARTIAL : DC_STATUS.PENDING,
           } }, { session: dbSession });
+          reopened.set(String(dc._id), dc);
+        }
+        for (const dc of reopened.values()) {
+          await syncChallanReservations(dc, { session: dbSession, user: session, event: 'invoice reversed' });
         }
       });
     } catch (err) {
+      if (err instanceof ChallanStockError) return challanStockResponse(err);
       return json({ error: err.message }, 409);
     }
     return json({ ok: true });

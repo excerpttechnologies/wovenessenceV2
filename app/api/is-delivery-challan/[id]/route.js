@@ -21,6 +21,8 @@ import { deriveReceivingStatus, deriveInvoiceStatus } from '@/lib/interStoreWork
 import CompanyLocation from '@/models/CompanyLocation';
 import { assertDocumentLocationAccess, getSessionLocationAccess, resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { loadInvoiceParties } from '@/lib/gstzen/invoiceMapper';
+import { withTransaction } from '@/lib/inventory';
+import { ChallanStockError, challanStockResponse, releaseChallanReservations, requireReservationTransaction, syncChallanReservations } from '@/lib/deliveryChallanReservations';
 
 /* /api/is-delivery-challan/<id> - read one, edit its header, delete one. */
 
@@ -102,6 +104,9 @@ export async function GET(req, { params }) {
   }
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
+  doc.reservationStatus = doc.status === DC_STATUS.INVOICED ? 'Completed / Transferred'
+    : doc.reservationHistory?.length && [DC_STATUS.PENDING, DC_STATUS.PARTIAL].includes(doc.status)
+      ? 'Reserved · Pending Sales Invoice' : null;
   const query = new URL(req.url).searchParams;
   if (query.get('invoicePreview') === '1') {
     const sourceDenied = await assertDocumentLocationAccess(session, doc, { locationKeys: ['locationId'] });
@@ -260,10 +265,17 @@ export async function PUT(req, { params }) {
       businessId: existing.businessId, locationId: existing.locationId,
       stockPoint: String(patch.stockPointId || existing.stockPointId),
     });
-    const { built, errors: lineErrors } = await buildChallanLines({
-      items: body.data.items, sourceFilter: source,
-      businessId: existing.businessId, keepById,
-    });
+    let builtLines;
+    try {
+      builtLines = await buildChallanLines({
+        items: body.data.items, sourceFilter: source,
+        businessId: existing.businessId, keepById, dcId: existing._id,
+      });
+    } catch (err) {
+      if (err instanceof ChallanStockError) return challanStockResponse(err);
+      throw err;
+    }
+    const { built, errors: lineErrors } = builtLines;
     if (Object.keys(lineErrors).length) return json({ errors: lineErrors }, 422);
     const totals = applyStoreTotals(built, {
       mode: existing.gstMode,
@@ -292,7 +304,23 @@ export async function PUT(req, { params }) {
     Object.assign(patch, stored);
   }
 
-  const result = await StoreDeliveryChallan.updateOne({ _id: existing._id, salesInvoiceId: null, receivedAt: null, status: { $ne: 'cancelled' }, ...(existing.updatedAt ? { updatedAt: existing.updatedAt } : {}) }, { $set: patch });
+  const guard = { _id: existing._id, salesInvoiceId: null, receivedAt: null,
+    status: linesEditable ? DC_STATUS.PENDING : { $ne: DC_STATUS.CANCELLED }, ...(existing.updatedAt ? { updatedAt: existing.updatedAt } : {}) };
+  let result;
+  try {
+    if (linesEditable) result = await withTransaction(async (dbSession) => {
+      requireReservationTransaction(dbSession);
+      const updated = await StoreDeliveryChallan.updateOne(guard, { $set: patch }, { session: dbSession });
+      if (updated.matchedCount) await syncChallanReservations({ ...existing, ...patch }, {
+        session: dbSession, user: session, event: 'edited',
+      });
+      return updated;
+    });
+    else result = await StoreDeliveryChallan.updateOne(guard, { $set: patch });
+  } catch (err) {
+    if (err instanceof ChallanStockError) return challanStockResponse(err);
+    throw err;
+  }
   if (!result.matchedCount) return json({ error: 'This challan can no longer be edited.' }, 409);
   return json({ ok: true, id });
 }
@@ -340,10 +368,22 @@ export async function DELETE(req, { params }) {
   }
 
   if (existing.postingStage === 'invoice') {
-    const result = await StoreDeliveryChallan.updateOne(
-      { _id: id, salesInvoiceId: null, status: 'pending_invoice' },
-      { $set: { status: 'cancelled', updatedBy: session.name || session.email || '' } }
-    );
+    let result;
+    try {
+      result = await withTransaction(async (dbSession) => {
+        requireReservationTransaction(dbSession);
+        const updated = await StoreDeliveryChallan.updateOne(
+          { _id: id, salesInvoiceId: null, status: DC_STATUS.PENDING },
+          { $set: { status: DC_STATUS.CANCELLED, updatedBy: session.name || session.email || '' } },
+          { session: dbSession },
+        );
+        if (updated.modifiedCount) await releaseChallanReservations(existing._id, { session: dbSession, user: session });
+        return updated;
+      });
+    } catch (err) {
+      if (err instanceof ChallanStockError) return challanStockResponse(err);
+      throw err;
+    }
     return result.modifiedCount || existing.status === 'cancelled'
       ? json({ ok: true }) : json({ error: 'This challan changed. Reload it before cancelling.' }, 409);
   }

@@ -15,6 +15,7 @@ import {
   getValidFilterKeys,
 } from '@/lib/ecommerceFilterMaster';
 import { BarcodeLabel, BARCODE_STATUS } from '@/lib/barcodeLabel';
+import { unreservedStock } from '@/lib/deliveryChallanReservations';
 import { getStorefrontCatalog, findCatalogGroup } from '@/lib/ecommerceCatalog';
 import {
   parseFilterSelections,
@@ -283,6 +284,7 @@ export async function GET(req) {
   const barcodeRows = pageItemIds.length
     ? await BarcodeLabel.find({
       status: BARCODE_STATUS.IN_STOCK,
+      ...unreservedStock,
       $or: [
         { itemId: { $in: pageObjectIds }, currentBusinessId: new Types.ObjectId(businessId) },
         { itemId: { $in: pageObjectIds }, currentBusinessId: null, businessId: String(businessId) },

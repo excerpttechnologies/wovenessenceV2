@@ -19,6 +19,8 @@ import { cashierChallanDocument } from '@/lib/cashierData';
 import { listStoreDocs } from '@/lib/storeDocList';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { uomBucketOf } from '@/lib/barcodeUnits';
+import { withTransaction } from '@/lib/inventory';
+import { ChallanStockError, challanStockResponse, requireReservationTransaction, syncChallanReservations } from '@/lib/deliveryChallanReservations';
 
 /* New Inter Store DCs are non-posting until invoiced. */
 const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delivery challans' };
@@ -260,9 +262,14 @@ export async function POST(req) {
 
   /* Same builder the edit route uses - one validation/pricing path for
      lines whether the challan is being created or updated. */
-  const { built, errors: lineErrors } = await buildChallanLines({
-    items, sourceFilter, businessId: body.business,
-  });
+  let builtLines;
+  try {
+    builtLines = await buildChallanLines({ items, sourceFilter, businessId: body.business });
+  } catch (err) {
+    if (err instanceof ChallanStockError) return challanStockResponse(err);
+    throw err;
+  }
+  const { built, errors: lineErrors } = builtLines;
   if (Object.keys(lineErrors).length) return json({ errors: lineErrors }, 422);
 
   const totals = applyStoreTotals(built, {
@@ -316,7 +323,19 @@ export async function POST(req) {
     pad: 4,
   });
 
-  const created = await StoreDeliveryChallan.create(doc);
+  let created;
+  try {
+    if (isReturnDc) created = await StoreDeliveryChallan.create(doc);
+    else created = await withTransaction(async (dbSession) => {
+      requireReservationTransaction(dbSession);
+      const [saved] = await StoreDeliveryChallan.create([doc], { session: dbSession });
+      await syncChallanReservations(saved, { session: dbSession, user: session });
+      return saved;
+    });
+  } catch (err) {
+    if (err instanceof ChallanStockError) return challanStockResponse(err);
+    throw err;
+  }
 
   return json({ ok: true, id: String(created._id), dcNo: created.dcNo });
 }

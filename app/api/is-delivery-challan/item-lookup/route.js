@@ -9,6 +9,10 @@ import { challanSourceFilter } from '@/lib/icBarcodeLookup';
 import { escapeRegex } from '@/lib/validate';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { uomTypeOf } from '@/lib/barcodeUnits';
+import StoreDeliveryChallan, { DC_STATUS } from '@/models/StoreDeliveryChallan';
+import { isValidObjectId } from 'mongoose';
+import { barcodeLocked, otherReservation } from '@/lib/deliveryChallanReservations';
+import { blockedInterStoreStock } from '@/lib/interStoreStockAvailability';
 
 /* Available source stock and pricing for the non-tax challan form. */
 const SCREEN = { screen: SCREENS.IS_DELIVERY_CHALLAN, label: 'inter store delivery challans' };
@@ -47,6 +51,17 @@ export async function GET(req) {
     actions: [PERM.READ, PERM.CREATE], businessId: business,
   });
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
+  let ownDc = null;
+  const dcId = sp.get('dcId');
+  if (isValidObjectId(dcId)) {
+    const editDenied = await screenDenialAnyAction({
+      session, screens: [SCREEN.screen], label: SCREEN.label,
+      actions: [PERM.UPDATE], businessId: business,
+    });
+    if (!editDenied) ownDc = await StoreDeliveryChallan.exists({
+      _id: dcId, businessId: business, locationId: location, postingStage: 'invoice', status: DC_STATUS.PENDING,
+    });
+  }
 
   const rx = new RegExp('^\\s*' + escapeRegex(barcode) + '\\s*$', 'i');
 
@@ -59,14 +74,35 @@ export async function GET(req) {
     rows = await BarcodeLabel.find({ ...filter, itemCode: rx }).sort({ createdAt: 1, _id: 1 }).lean();
     if (cashier) rows = rows.filter(row => cashierBarcode(row.barcodeNo));
     const codes = [...new Set(rows.map(r => r.barcodeNo || r.barcodeGenerated))];
-    if (codes.length > 1) return json({ error: 'Choose a barcode: ' + codes.join(', '), choices: codes }, 409);
+    if (codes.length > 1) {
+      const choices = codes.map(code => {
+        const locked = otherReservation(rows.filter(row => (row.barcodeNo || row.barcodeGenerated) === code), ownDc?._id);
+        return { barcodeNo: code, available: !locked, dcNo: locked?.dcReservation?.dcNo || null };
+      });
+      const labels = choices.map(({ barcodeNo, dcNo }) => dcNo ? barcodeNo + ' (Locked · ' + dcNo + ')' : barcodeNo);
+      return json({ error: 'Choose a barcode: ' + labels.join(', '), choices: codes, stockChoices: choices }, 409);
+    }
   }
+  const locked = otherReservation(rows, ownDc?._id);
+  if (locked) {
+    const physicalQty = rows.reduce((sum, row) => sum + (Number(row.qtyNum) || 0), 0);
+    const reservedQty = rows.reduce((sum, row) => sum + (row.dcReservation?.qty || 0), 0);
+    const conflict = barcodeLocked(locked);
+    return json({
+      error: conflict.message, code: conflict.code, barcodeNo: conflict.barcodeNo, dcNo: conflict.dcNo,
+      reservationStatus: 'Locked', physicalQty, reservedQty, unreservedQty: Math.max(0, physicalQty - reservedQty),
+      availableQty: 0,
+    }, 409);
+  }
+  const blocked = await blockedInterStoreStock(rows);
+  rows = rows.filter(row => !blocked.has(String(row._id)));
   if (!rows.length) return json({ found: null });
 
   const first = rows[0];
   const availableQty = Math.round(
     rows.reduce((a, r) => a + (Number(r.qtyNum) || 0), 0) * 100
   ) / 100;
+  const reservedQty = Math.round(rows.reduce((sum, row) => sum + (row.dcReservation?.qty || 0), 0) * 100) / 100;
 
   const hsn = String(first.hsn || first.hsnCode || '').trim();
   const metadata = await storeLineMetadata(cashier ? { ...first, supplierDescription: '' } : first);
@@ -80,5 +116,10 @@ export async function GET(req) {
     availableQty,
     ...(!cashier ? { unitRate: barcodeRate(first), gstPct: 0 } : {}),
   };
-  return json({ found: cashier ? cashierChallanStockChoice(found) : found });
+  return json({ found: {
+    ...(cashier ? cashierChallanStockChoice(found) : found),
+    reservationStatus: first.dcReservation?.dcId ? 'Reserved' : 'Available',
+    physicalQty: availableQty, reservedQty, unreservedQty: availableQty - reservedQty,
+    reservedAgainst: first.dcReservation?.dcNo || null,
+  } });
 }
