@@ -5103,11 +5103,19 @@ function emptyRow(id) {
 }
 
 function isDateActive(row, date = new Date()) {
-  const effectiveDate = row?.effectiveDate ? new Date(row.effectiveDate) : null;
-  const expiryDate = row?.expiryDate ? new Date(row.expiryDate) : null;
-  const validEffective = !effectiveDate || (Number.isFinite(effectiveDate.getTime()) && effectiveDate <= date);
-  const validExpiry = !expiryDate || (Number.isFinite(expiryDate.getTime()) && expiryDate >= date);
-  return validEffective && validExpiry;
+  const toIstDay = (d) => new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(d);
+  const toSettingDay = (v) => {
+    const d = v ? new Date(v) : null;
+    return d && Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : "";
+  };
+  const today = toIstDay(date instanceof Date && Number.isFinite(date.getTime()) ? date : new Date());
+  const from = toSettingDay(row?.effectiveDate);
+  const to = toSettingDay(row?.expiryDate);
+  if (from && today < from) return false;
+  if (to && today > to) return false;
+  return true;
 }
 
 function buildBarcodePlan({ uom, uniqueBarcode, qtyOrCuts, totalMtr, cutRows = [] }) {
