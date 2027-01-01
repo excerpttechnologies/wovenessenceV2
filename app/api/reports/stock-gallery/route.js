@@ -1512,6 +1512,7 @@ export async function GET(req) {
 
   /* ------------------------------------------------------------- scope --- */
   const noImageOnly = !stockImageReport && sp.get('noImage') === '1';
+  const hasImageOnly = !stockImageReport && !noImageOnly;
   const includeZeroStock = !stockImageReport && sp.get('zeroStock') === '1';
   const barcodeQuery = !stockImageReport && sp.get('units') !== '1' ? s(sp.get('barcodeNo')) : '';
   const grcNoQuery = !stockImageReport ? s(sp.get('grcNo')) : '';
@@ -1845,7 +1846,7 @@ export async function GET(req) {
 
   const isExport = sp.get('export') === '1';
   const galleryPhotos = !stockImageReport && !isExport;
-  const needPhotoCheck = galleryPhotos || noImageOnly;
+  const needPhotoCheck = galleryPhotos || noImageOnly || hasImageOnly;
   const EXPORT_CAP = 20000;
   const EXPORT_PAGE_MAX = 20000;
   const allowed = perPage;
@@ -1932,7 +1933,7 @@ export async function GET(req) {
           hasLabelPhoto: { $max: '$_hasGalleryPhoto' },
           galleryBarcodes: { $addToSet: '$barcodeGenerated' },
         } : {}),
-        ...(noImageOnly ? { galleryUnitNumbers: { $addToSet: '$barcodeNo' } } : {}),
+        ...(noImageOnly || hasImageOnly ? { galleryUnitNumbers: { $addToSet: '$barcodeNo' } } : {}),
         ...(!stockImageReport || noImageOnly ? {
           businessIds: { $addToSet: BUSINESS_KEY },
           locationIds: { $addToSet: EFFECTIVE_LOCATION },
@@ -1962,34 +1963,40 @@ export async function GET(req) {
       },
     },
     ...(exprs.length ? [{ $match: { $expr: exprs.length === 1 ? exprs[0] : { $and: exprs } } }] : []),
-    ...(noImageOnly ? [
-      { $match: { hasLabelPhoto: { $ne: true } } },
+    ...(noImageOnly || hasImageOnly ? [
+      ...(noImageOnly ? [{ $match: { hasLabelPhoto: { $ne: true } } }] : []),
       {
         $set: {
           _piLookupKeys: {
-            $reduce: {
-              input: { $setUnion: ['$galleryBarcodes', '$galleryUnitNumbers'] },
-              initialValue: [],
-              in: {
-                $let: {
-                  vars: {
-                    raw: { $trim: { input: { $convert: { input: { $ifNull: ['$$this', ''] }, to: 'string', onError: '', onNull: '' } } } },
-                  },
+            $cond: [
+              { $eq: ['$hasLabelPhoto', true] },
+              [],
+              {
+                $reduce: {
+                  input: { $setUnion: ['$galleryBarcodes', '$galleryUnitNumbers'] },
+                  initialValue: [],
                   in: {
-                    $cond: [
-                      { $eq: ['$$raw', ''] },
-                      '$$value',
-                      {
-                        $setUnion: [
+                    $let: {
+                      vars: {
+                        raw: { $trim: { input: { $convert: { input: { $ifNull: ['$$this', ''] }, to: 'string', onError: '', onNull: '' } } } },
+                      },
+                      in: {
+                        $cond: [
+                          { $eq: ['$$raw', ''] },
                           '$$value',
-                          ['$$raw', { $replaceAll: { input: '$$raw', find: ' ', replacement: '' } }],
+                          {
+                            $setUnion: [
+                              '$$value',
+                              ['$$raw', { $replaceAll: { input: '$$raw', find: ' ', replacement: '' } }],
+                            ],
+                          },
                         ],
                       },
-                    ],
+                    },
                   },
                 },
               },
-            },
+            ],
           },
         },
       },
@@ -1998,11 +2005,12 @@ export async function GET(req) {
           from: 'productImage',
           localField: '_piLookupKeys',
           foreignField: 'barcodeGenerated',
-          let: { cardBizIds: '$businessIds', cardLocIds: '$locationIds' },
+          let: { hasLbl: '$hasLabelPhoto', cardBizIds: '$businessIds', cardLocIds: '$locationIds' },
           pipeline: [
             {
               $match: {
                 $and: [
+                  { $expr: { $ne: ['$$hasLbl', true] } },
                   {
                     $expr: { $or: [hasPhotoReference('$imageUrl'), hasPhotoReference('$filePath')] },
                   },
@@ -2029,7 +2037,9 @@ export async function GET(req) {
           as: '_piMatch',
         },
       },
-      { $match: { '_piMatch.0': { $exists: false } } },
+      { $match: noImageOnly
+        ? { '_piMatch.0': { $exists: false } }
+        : { $or: [{ hasLabelPhoto: true }, { '_piMatch.0': { $exists: true } }] } },
     ] : []),
     {
       $facet: {
