@@ -548,28 +548,17 @@ export async function POST(req) {
   const actor = session.name || session.email || '';
   const billDate = new Date(data.invoiceDate);
 
-  // Reserve existing document number sequences (unchanged!)
-  const dcNo = await nextSeriesNumber(StoreDeliveryChallan, 'dcNo', 'ISDC/', {
-    scope: { businessId, locationId, finYear },
-    pad: 4,
-  });
   const hasDocSetup = await DocSetup.exists({
     documentType: 'Inter Store Sales Invoice',
     $or: [{ businessId }, { companyId: businessId }],
     ...(finYear ? { finYear } : {}),
     status: { $ne: false },
   });
-  const invoiceNo = hasDocSetup
-    ? await nextDocNumber(StoreSalesInvoice, 'invoiceNo', 'Inter Store Sales Invoice', {
-      businessId, locationId, finYear,
-    })
-    : await nextSeriesNumber(StoreSalesInvoice, 'invoiceNo', 'ISSI/', {
-      scope: { businessId, locationId, finYear },
-      pad: 4,
-    });
 
   const dcId = new Types.ObjectId();
   const invoiceId = new Types.ObjectId();
+  let dcNo = '';
+  let invoiceNo = '';
   let finalNetValue = dcTotals.netValue;
 
   try {
@@ -580,6 +569,20 @@ export async function POST(req) {
       if (await StoreInvoiceReversal.exists(keyScope).session(dbSession)) {
         throw new Error('This WSP bill was reversed. Start a new bill.');
       }
+
+      // Allocate inside the transaction so rolled-back bills never burn ISDC/ or invoice numbers
+      dcNo = await nextSeriesNumber(StoreDeliveryChallan, 'dcNo', 'ISDC/', {
+        scope: { businessId, locationId, finYear },
+        pad: 4,
+      }, dbSession);
+      invoiceNo = hasDocSetup
+        ? await nextDocNumber(StoreSalesInvoice, 'invoiceNo', 'Inter Store Sales Invoice', {
+          businessId, locationId, finYear,
+        }, dbSession)
+        : await nextSeriesNumber(StoreSalesInvoice, 'invoiceNo', 'ISSI/', {
+          scope: { businessId, locationId, finYear },
+          pad: 4,
+        }, dbSession);
 
       // 1. Auto-create linked Delivery Challan addressed to the CUSTOMER
       const dcDoc = {

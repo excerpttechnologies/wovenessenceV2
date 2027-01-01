@@ -317,17 +317,23 @@ export async function POST(req) {
     createdBy: session.name || session.email || '',
   };
 
-  /* ISDC/0001 - atomic, one series per store per financial year */
-  doc.dcNo = await nextSeriesNumber(StoreDeliveryChallan, 'dcNo', 'ISDC/', {
-    scope: { businessId: body.business, locationId: body.location, finYear: body.finYear || '' },
-    pad: 4,
-  });
-
+  /* ISDC/0001 - atomic, one series per store per financial year.
+     Allocated inside the transaction for transfer DCs so a failed create or
+     reservation rollback never burns a DC number. */
   let created;
   try {
-    if (isReturnDc) created = await StoreDeliveryChallan.create(doc);
-    else created = await withTransaction(async (dbSession) => {
+    if (isReturnDc) {
+      doc.dcNo = await nextSeriesNumber(StoreDeliveryChallan, 'dcNo', 'ISDC/', {
+        scope: { businessId: body.business, locationId: body.location, finYear: body.finYear || '' },
+        pad: 4,
+      });
+      created = await StoreDeliveryChallan.create(doc);
+    } else created = await withTransaction(async (dbSession) => {
       requireReservationTransaction(dbSession);
+      doc.dcNo = await nextSeriesNumber(StoreDeliveryChallan, 'dcNo', 'ISDC/', {
+        scope: { businessId: body.business, locationId: body.location, finYear: body.finYear || '' },
+        pad: 4,
+      }, dbSession);
       const [saved] = await StoreDeliveryChallan.create([doc], { session: dbSession });
       await syncChallanReservations(saved, { session: dbSession, user: session });
       return saved;

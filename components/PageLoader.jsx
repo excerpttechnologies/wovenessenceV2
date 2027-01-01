@@ -124,7 +124,7 @@ function installFetchWatcher() {
 export default function PageLoader() {
   const pathname = usePathname();
   const [navLoading, setNavLoading] = useState(false);
-  const [apiLoading, setApiLoading] = useState(false);
+  // const [apiLoading, setApiLoading] = useState(false); // API circle off (01-01-2027)
   const navTimer = useRef(null);
 
   /* New page opened: hide the navigation circle. */
@@ -163,32 +163,35 @@ export default function PageLoader() {
     };
   }, []);
 
-  /* Slow /api/ requests: show only if still busy after SHOW_DELAY. */
-  useEffect(() => {
-    installFetchWatcher();
-    let showTimer = null;
-    const onBusy = (busy) => {
-      if (busy) {
-        if (!showTimer) {
-          showTimer = setTimeout(() => {
-            showTimer = null;
-            setApiLoading(pending.size > 0);
-          }, SHOW_DELAY);
-        }
-      } else {
-        if (showTimer) clearTimeout(showTimer);
-        showTimer = null;
-        setApiLoading(false);
-      }
-    };
-    listeners.add(onBusy);
-    return () => {
-      listeners.delete(onBusy);
-      if (showTimer) clearTimeout(showTimer);
-    };
-  }, []);
+  /* PAGE-LOAD ONLY (01-01-2027): the circle no longer waits on API responses -
+     it shows once while a page opens (link click above + app/loading.js).
+     The API watcher below is switched off; uncomment to bring it back. */
+  // /* Slow /api/ requests: show only if still busy after SHOW_DELAY. */
+  // useEffect(() => {
+  //   installFetchWatcher();
+  //   let showTimer = null;
+  //   const onBusy = (busy) => {
+  //     if (busy) {
+  //       if (!showTimer) {
+  //         showTimer = setTimeout(() => {
+  //           showTimer = null;
+  //           setApiLoading(pending.size > 0);
+  //         }, SHOW_DELAY);
+  //       }
+  //     } else {
+  //       if (showTimer) clearTimeout(showTimer);
+  //       showTimer = null;
+  //       setApiLoading(false);
+  //     }
+  //   };
+  //   listeners.add(onBusy);
+  //   return () => {
+  //     listeners.delete(onBusy);
+  //     if (showTimer) clearTimeout(showTimer);
+  //   };
+  // }, []);
 
   if (navLoading) return <Spinner />;
-  if (apiLoading) return <Spinner passThrough />;
+  // if (apiLoading) return <Spinner passThrough />; // API circle off (01-01-2027)
   return null;
 }
