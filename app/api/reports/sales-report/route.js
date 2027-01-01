@@ -322,10 +322,16 @@ function amountOf(line, qty) {
   return Math.abs(num(line.rate ?? line.rsp ?? line.price ?? line.Rate) * qty);
 }
 
-function taxOf(line) {
+function taxOf(line, qty = 0) {
   const tax = lineTax(line)
     || num(line.taxAmount ?? line['Tax Amount'] ?? line.gstAmount ?? line['GST Amount']);
-  return Math.abs(tax);
+  if (tax) return Math.abs(tax);
+  const gstRate = num(line.gst ?? line.gstPct ?? line.gstRate ?? line.taxPct ?? line.taxRate);
+  if (gstRate > 0) {
+    const lineTotal = amountOf(line, qty || qtyOf(line));
+    if (lineTotal > 0) return (lineTotal * gstRate) / (100 + gstRate);
+  }
+  return 0;
 }
 
 function barcodeOf(line) {
@@ -592,51 +598,11 @@ export async function GET(req) {
     ...(businessValues.length ? { businessId: { $in: businessValues } } : {}),
     $or: barcodeOr,
   };
-  const shouldFindBarcodeRows = barcodeOr.length && (businessValues.length || scope.access?.unrestricted);
   const barcodeRows = barcodeOr.length && (businessValues.length || scope.access?.unrestricted)
     ? await BarcodeLabel.find(barcodeFilter)
       .select('businessId finYear locationId currentLocationId itemCode itemId itemName barcodeNo oldBarcode grcNo sourceBarcodeId supplierId supplierDescription finalNet purRate hsrPurPrice')
       .lean()
     : [];
-  // TEMP DEBUG - remove after diagnosis
-  const tempDebugBarcodeNo = '4A4143';
-  const tempDebugBusinessId = '6a8c2b88c67379ce90586ece';
-  const tempDebugRequest = businessIds.some((id) => text(id) === tempDebugBusinessId);
-  const tempDebugItemIds = new Set(entries
-    .filter(({ document, line }) => (
-      text(document.businessId) === tempDebugBusinessId
-      && barcodeKey(barcodeOf(line)) === barcodeKey(tempDebugBarcodeNo)
-    ))
-    .map(({ line }) => itemIdOf(line))
-    .filter(Boolean));
-  if (tempDebugRequest) {
-    console.info('[TEMP DEBUG sales-report barcode lookup]', JSON.stringify({
-      queryExecuted: Boolean(shouldFindBarcodeRows),
-      filter: barcodeFilter,
-      targetBarcodeIncluded: barcodes.some((barcode) => barcodeKey(barcode) === barcodeKey(tempDebugBarcodeNo)),
-      targetItemIds: [...tempDebugItemIds],
-      returnedTargetRecords: barcodeRows
-        .filter((row) => (
-          text(row.businessId) === tempDebugBusinessId
-          && (
-            barcodeKey(row.barcodeNo) === barcodeKey(tempDebugBarcodeNo)
-            || barcodeKey(row.oldBarcode) === barcodeKey(tempDebugBarcodeNo)
-            || tempDebugItemIds.has(text(row.itemId))
-          )
-        ))
-        .map((row) => ({
-          _id: text(row._id),
-          businessId: text(row.businessId),
-          finYear: text(row.finYear),
-          locationId: text(row.locationId),
-          currentLocationId: text(row.currentLocationId),
-          barcodeNo: text(row.barcodeNo),
-          oldBarcode: text(row.oldBarcode),
-          itemId: text(row.itemId),
-          grcNo: text(row.grcNo),
-        })),
-    }));
-  }
   const barcodeRowsById = new Map(barcodeRows.map((row) => [idKey(row._id), row]));
   const fetchedSourceBarcodeIds = new Set();
   let sourceBarcodeIdsToFetch = [...new Set(
@@ -804,6 +770,59 @@ export async function GET(req) {
     return (sameFinYear.length ? sameFinYear : businessCandidates)[0] || null;
   };
 
+  /* Fallback for inter-company transferred barcodes whose destination
+     barcodeLabel copy was deleted after sale (e.g. transferred from Warehouse
+     via icDeliveryChallan). Follow TRANSFER_IN -> paired TRANSFER_OUT lineage
+     to recover the exact origin barcodeLabel cost, supplier, and GRC. */
+  const unresolvedTransferInMovements = [];
+  entries.forEach(({ document, line }) => {
+    if (resolveBarcode(document, line)) return;
+    const number = barcodeKey(barcodeOf(line));
+    if (!number) return;
+    const rows = movementByNumber.get(number) || [];
+    rows.forEach((movement) => {
+      if (
+        text(movement.businessId) === text(document.businessId)
+        && movement.type === MOVEMENT_TYPES.TRANSFER_IN
+        && text(movement.refNo)
+      ) {
+        unresolvedTransferInMovements.push(movement);
+      }
+    });
+  });
+  if (unresolvedTransferInMovements.length) {
+    const refNos = [...new Set(unresolvedTransferInMovements.map((m) => text(m.refNo)).filter(Boolean))];
+    const transferBarcodes = [...new Set(unresolvedTransferInMovements.map((m) => text(m.barcodeNo)).filter(Boolean))];
+    const transferOutRows = await StockMovement.find({
+      type: MOVEMENT_TYPES.TRANSFER_OUT,
+      refNo: { $in: refNos },
+      barcodeNo: { $in: transferBarcodes },
+      barcodeId: { $ne: null },
+    })
+      .select('barcodeNo barcodeId refNo refModel')
+      .lean();
+    const originBarcodeIds = [...new Set(
+      transferOutRows
+        .map((m) => text(m.barcodeId))
+        .filter((id) => isValidObjectId(id) && !barcodeRowsById.has(idKey(id)))
+    )];
+    if (originBarcodeIds.length) {
+      const originRows = await BarcodeLabel.find({
+        _id: { $in: idVariants(originBarcodeIds) },
+      })
+        .select('businessId finYear locationId currentLocationId itemCode itemId itemName barcodeNo oldBarcode grcNo sourceBarcodeId supplierId supplierDescription finalNet purRate hsrPurPrice')
+        .lean();
+      originRows.forEach((barcode) => {
+        barcodeRows.push(barcode);
+        barcodeRowsById.set(idKey(barcode._id), barcode);
+        addToMap(barcodeByNumber, barcodeKey(barcode.barcodeNo), barcode);
+        addToMap(barcodeByOldNumber, barcodeKey(barcode.oldBarcode), barcode);
+        addToMap(barcodeByItemId, text(barcode.itemId), barcode);
+        if (isValidObjectId(text(barcode.itemId))) itemIds.add(text(barcode.itemId));
+      });
+    }
+  }
+
   const resolvedEntries = entries.map((entry) => {
     const barcode = resolveBarcode(entry.document, entry.line);
     const stockMovement = barcode ? null : resolveMovement(entry.document, entry.line);
@@ -847,29 +866,12 @@ export async function GET(req) {
     const sign = isReturn ? -1 : 1;
     const qty = qtyOf(line) * sign;
     const saleAmount = amountOf(line, Math.abs(qty)) * sign;
-    const saleTax = taxOf(line) * sign;
+    const saleTax = taxOf(line, Math.abs(qty)) * sign;
     const unitCost = costOf(barcode);
     const totalCost = unitCost === null ? null : r2(unitCost * qty);
     const itemCode = text(lineItemCode(line) || barcode?.itemCode || stockMovement?.itemCode || item?.itemCode);
     const itemName = text(item?.name || barcode?.itemName || stockMovement?.itemName || lineItemName(line)) || 'Unknown item';
     const resolvedGrcNumber = grcNo || 'Missing GRC';
-    // TEMP DEBUG - remove after diagnosis
-    if (
-      businessId === '6a8c2b88c67379ce90586ece'
-      && barcodeKey(barcodeOf(line)) === barcodeKey('4A4143')
-    ) {
-      console.info('[TEMP DEBUG sales-report GRC decision]', JSON.stringify({
-        businessId,
-        barcodeNo: barcodeOf(line),
-        lineGrcNo: text(line.grcNo),
-        grcNoAtDecision: grcNo,
-        missingGrc: !grcNo,
-        barcodeLabelMatchReached: Boolean(barcode),
-        barcodeLabelId: barcode ? text(barcode._id) : null,
-        barcodeLabelGrcNo: barcode ? text(barcode.grcNo) : null,
-        resolvedGrcNumber,
-      }));
-    }
     const supplierName = supplier
       ? text(supplier.businessName || [supplier.firstName, supplier.lastName].filter(Boolean).join(' '))
       : 'Missing Supplier';
