@@ -127,13 +127,6 @@ export async function POST(req) {
      rule the till uses, so an integration can tag a sales invoice too. */
   doc.salesChannel = normaliseSalesChannel(body.data?.salesChannel);
 
-  /* document number from the Doc Setup master */
-  if (!doc.salesInvoiceNo) {
-    doc.salesInvoiceNo = await nextDocNumber(SalesInvoice, 'salesInvoiceNo', "Sales Invoice", {
-      businessId: doc.businessId, locationId: doc.locationId, finYear: doc.finYear,
-    });
-  }
-
   /* stamp the upstream document so it stops appearing as unconverted */
   const sourceIds = Array.isArray(body.data?.sourceIds)
     ? body.data.sourceIds
@@ -158,6 +151,11 @@ export async function POST(req) {
           items: doc.items?.length ? doc.items : challans.flatMap(challan => challan.items || []),
         };
         await guardInvoiceBarcodes(invoice.items, doc, dbSession);
+        if (!invoice.salesInvoiceNo) {
+          invoice.salesInvoiceNo = await nextDocNumber(SalesInvoice, 'salesInvoiceNo', "Sales Invoice", {
+            businessId: doc.businessId, locationId: doc.locationId, finYear: doc.finYear,
+          }, dbSession);
+        }
         const [created] = await SalesInvoice.create([{
           ...invoice, ...salesInvoiceRounding(invoice)?.fields,
         }], { session: dbSession });
@@ -182,6 +180,12 @@ export async function POST(req) {
       if (err instanceof ChallanStockError) return challanStockResponse(err);
       throw err;
     }
+  }
+  /* document number from the Doc Setup master */
+  if (!doc.salesInvoiceNo) {
+    doc.salesInvoiceNo = await nextDocNumber(SalesInvoice, 'salesInvoiceNo', "Sales Invoice", {
+      businessId: doc.businessId, locationId: doc.locationId, finYear: doc.finYear,
+    });
   }
   const created = await SalesInvoice.create({ ...doc, ...queue, ...salesInvoiceRounding(doc)?.fields });
 

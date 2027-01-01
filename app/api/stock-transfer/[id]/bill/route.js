@@ -88,7 +88,7 @@ export const POST = handler(async (req, { params }) => {
     fresh.billingNo = await nextSeriesNumber(StockTransfer, 'billingNo', 'STB/' + yy + '/', {
       scope: { businessId: fresh.businessId, finYear: fresh.finYear },
       pad: 4,
-    });
+    }, dbSession);
     fresh.billingId = fresh._id;        // the transfer is its own billing document
     fresh.billedAt = new Date();
 

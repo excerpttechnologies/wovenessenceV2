@@ -2060,7 +2060,7 @@ export const POST = handler(async (req) => {
     if (!doc.invoiceNo) {
       doc.invoiceNo = await nextDocNumber(PosInvoice, 'invoiceNo', 'POS', {
         businessId: doc.businessId, locationId: doc.locationId, finYear: doc.finYear,
-      });
+      }, dbSession);
       /* POS INVOICE NUMBERS READ "POS0070". With no prefix set for POS on the
          Doc Setup master the series is bare digits, so "POS" goes in front -
          the running number is the same counter as before, so numbering

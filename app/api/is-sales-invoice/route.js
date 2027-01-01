@@ -293,14 +293,16 @@ export async function POST(req) {
     ...(body.finYear ? { finYear: body.finYear } : {}),
     status: { $ne: false },
   });
-  invoice.invoiceNo = hasDocSetup
-    ? await nextDocNumber(StoreSalesInvoice, 'invoiceNo', 'Inter Store Sales Invoice', {
-      businessId: body.business, locationId: body.location, finYear: body.finYear || '',
-    })
-    : await nextSeriesNumber(StoreSalesInvoice, 'invoiceNo', 'ISSI/', {
-      scope: { businessId: body.business, locationId: body.location, finYear: body.finYear || '' },
-      pad: 4,
-    });
+  const allocateInvoiceNo = (dbSession = null) => (
+    hasDocSetup
+      ? nextDocNumber(StoreSalesInvoice, 'invoiceNo', 'Inter Store Sales Invoice', {
+        businessId: body.business, locationId: body.location, finYear: body.finYear || '',
+      }, dbSession)
+      : nextSeriesNumber(StoreSalesInvoice, 'invoiceNo', 'ISSI/', {
+        scope: { businessId: body.business, locationId: body.location, finYear: body.finYear || '' },
+        pad: 4,
+      }, dbSession)
+  );
 
   if (posting) {
     if (lines.length !== data.lines.length) return json({ error: 'Some selected DC lines are no longer eligible.' }, 409);
@@ -333,6 +335,9 @@ export async function POST(req) {
           const destinationPoint = await StockPoint.exists({ _id: challan.toStockPointId, businessId: destination.businessId, locationId: challan.toLocationId }).session(dbSession);
           if (!sourcePoint || !destinationPoint) throw new Error('Check the source and destination stock points on the challan.');
         }
+        // Allocate inside the transaction AFTER all challan & reservation checks pass
+        // so failed posts never burn an invoice number.
+        invoice.invoiceNo = await allocateInvoiceNo(dbSession);
         for (const claim of claims) {
           const challan = challans.find(c => String(c._id) === claim.challanId);
           const updated = await StoreDeliveryChallan.findOneAndUpdate({
@@ -405,6 +410,7 @@ export async function POST(req) {
     return json({ ok: true, id: String(invoice._id), invoiceNo: invoice.invoiceNo });
   }
 
+  if (!invoice.invoiceNo) invoice.invoiceNo = await allocateInvoiceNo();
   const payable = finalPayableRounding(invoice.netValue);
   invoice.payableRounding = payable.adjustment;
   invoice.netValue = payable.payableAmount;
