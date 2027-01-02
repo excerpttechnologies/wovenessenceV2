@@ -13040,9 +13040,10 @@ export async function GET(req) {
     if (entry.kind === 'Customer') {
       /* Active global customers across all companies and all 4 branches. */
       filter.status = { $nin: ['Inactive', 'inactive'] };
+    } else if (['item', 'item-code', 'product/group', 'product/group-parent'].includes(ref)) {
+      /* Product Groups and Items are shared catalog data visible identically across all roles/branches. */
     } else if (['Supplier', 'Agent'].includes(entry.kind)
-      || ref.startsWith('contact-type')
-      || ['item', 'item-code', 'product/group', 'product/group-parent'].includes(ref)) {
+      || ref.startsWith('contact-type')) {
       const contactBiz = globalContactBusinessFilter(access);
       if (contactBiz) filter.businessId = contactBiz;
     } else {

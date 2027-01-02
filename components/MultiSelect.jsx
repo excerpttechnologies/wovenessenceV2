@@ -72,7 +72,7 @@ export default function MultiSelect({
   };
 
   return (
-    <div className={`relative ${open ? 'z-50' : 'z-auto'}`} ref={box}>
+    <div className={`relative w-full min-w-0 ${open ? 'z-50' : 'z-auto'}`} ref={box}>
       <div
         className={
           'ms-control '
@@ -82,9 +82,9 @@ export default function MultiSelect({
         onMouseDown={handleControlMouseDown}
       >
         {mode === 'multi' && selected.map((s) => (
-          <span key={s.value} className="ms-chip">
-            {s.label}
-            <button data-ms-btn="1" type="button" onClick={(e) => { e.stopPropagation(); drop(s.value); }}>
+          <span key={s.value} className="ms-chip" title={String(s.label ?? '')}>
+            <span className="truncate">{s.label}</span>
+            <button data-ms-btn="1" type="button" className="shrink-0" onClick={(e) => { e.stopPropagation(); drop(s.value); }}>
               <Icon name="x" size={11} />
             </button>
           </span>
@@ -176,10 +176,12 @@ export default function MultiSelect({
                 }
                 onClick={() => pick(o)}
               >
-                <div className="flex items-center gap-2 min-w-0 flex-1">
-                  {o.addCustomer && <Icon name="plus" size={14} />}
-                  <span className="truncate">{o.label}</span>
-                  {o.sub && <span className="block text-[11.5px] text-inkmuted">{o.sub}</span>}
+                <div className="flex items-start gap-2 min-w-0 flex-1" title={String(o.label ?? '')}>
+                  {o.addCustomer && <Icon name="plus" size={14} className="mt-0.5 shrink-0" />}
+                  <div className="min-w-0 flex-1">
+                    <span className="block whitespace-normal break-words leading-snug">{o.label}</span>
+                    {o.sub && <span className="block whitespace-normal break-words text-[11.5px] text-inkmuted">{o.sub}</span>}
+                  </div>
                 </div>
                 {isSelected && mode === 'single' && (
                   <Icon name="check" size={14} className="text-brand flex-shrink-0" />

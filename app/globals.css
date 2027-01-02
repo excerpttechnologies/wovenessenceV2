@@ -859,14 +859,14 @@ select {
 
   /* ------------------------------------------------------- multiselect --- */
   .ms-control {
-    @apply flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border
+    @apply flex min-h-9 w-full min-w-0 flex-wrap items-center gap-1.5 rounded-lg border
            border-line bg-white p-1 px-1.5 cursor-text transition-colors
            hover:border-linestrong focus-within:border-brand
            focus-within:ring-2 focus-within:ring-brand/20;
   }
   .ms-control-single { flex-wrap: nowrap; }
   .ms-chip {
-    @apply inline-flex items-center gap-1.5 rounded-full bg-pillgrey px-[9px] py-[3px]
+    @apply inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full bg-pillgrey px-[9px] py-[3px]
            text-[12.5px] font-semibold text-[#3d4a61];
   }
   .ms-input { @apply h-[26px] min-w-[60px] flex-1 border-0 text-[13px] outline-none; }
@@ -878,7 +878,7 @@ select {
     opacity: 0;
   }
   .ms-menu {
-    @apply absolute left-0 top-[calc(100%+3px)] z-[70] max-h-60 min-w-full overflow-y-auto
+    @apply absolute left-0 top-[calc(100%+3px)] z-[70] max-h-60 w-full max-w-full overflow-x-hidden overflow-y-auto
            rounded-md border border-linestrong bg-white shadow-pop;
   }
   .ms-opt { @apply cursor-pointer px-[11px] py-2 text-[13px] hover:bg-[#eef4fd]; }
