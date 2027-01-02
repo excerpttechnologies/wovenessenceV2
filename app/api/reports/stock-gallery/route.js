@@ -1416,6 +1416,7 @@ export async function GET(req) {
   let scope;
   let effectiveBizIds = [];
   let effectiveLocIds = [];
+  let combineBranches = false;
   if (stockImageReport) {
     scope = await requireReportScope(session, sp, { allowAllLocations: true });
     if (!scope.ok) return scope.response;
@@ -1472,6 +1473,9 @@ export async function GET(req) {
       return json({ error: 'Your account has no authorized locations in the selected company.', code: 'WRONG_LOCATION' }, 403);
     }
 
+    combineBranches = !requestedBizIds.length
+      && (!access.isRestricted || effectiveBizIds.length > 1 || effectiveLocIds.length > 1);
+
     scope = {
       ok: true,
       access,
@@ -1508,6 +1512,7 @@ export async function GET(req) {
 
   /* ------------------------------------------------------------- scope --- */
   const noImageOnly = !stockImageReport && sp.get('noImage') === '1';
+  const hasImageOnly = !stockImageReport && !noImageOnly;
   const includeZeroStock = !stockImageReport && sp.get('zeroStock') === '1';
   const barcodeQuery = !stockImageReport && sp.get('units') !== '1' ? s(sp.get('barcodeNo')) : '';
   const grcNoQuery = !stockImageReport ? s(sp.get('grcNo')) : '';
@@ -1687,8 +1692,9 @@ export async function GET(req) {
     const barcodeNo = s(sp.get('barcodeNo'));
     const stockRowId = s(sp.get('stockRowId'));
     const stockUom = s(sp.get('stockUom'));
+    const combinedUnits = !stockImageReport && sp.get('combined') === '1';
     if (!stockImageReport
-      && ((!barcodeNo && !isValidObjectId(stockRowId)) || !sp.has('stockLocationId') || !stockUom)) {
+      && ((!barcodeNo && !isValidObjectId(stockRowId)) || (!combinedUnits && !sp.has('stockLocationId')) || !stockUom)) {
       return json({ error: 'Barcode, location, and unit are required.' }, 422);
     }
     if (stockImageReport && !code && !isValidObjectId(itemId)) {
@@ -1731,7 +1737,7 @@ export async function GET(req) {
     if (!stockImageReport && stockUom) {
       unitClauses.push({ $expr: { $eq: [UNIT_KEY, stockUom.toUpperCase()] } });
     }
-    if (!stockImageReport && sp.has('stockLocationId')) {
+    if (!stockImageReport && !combinedUnits && sp.has('stockLocationId')) {
       const locationId = s(sp.get('stockLocationId'));
       if (locationId) {
         const locationClause = barcodeLocationFilter([locationId]);
@@ -1788,8 +1794,7 @@ export async function GET(req) {
           itemCode: s(u.itemCode),
           itemName: s(u.itemName),
           qty,
-          ...(stockImageReport || canViewPurchasePricing ? { cost, value: qty * cost } : {}),
-          rsp: num(u.retailPrice),
+          ...(stockImageReport || canViewPurchasePricing ? { cost, value: qty * cost, rsp: num(u.retailPrice) } : {}),
           age: age === null || age === undefined
             ? null
             : (stockImageReport ? age : Math.max(0, Math.round(num(age)))),
@@ -1841,7 +1846,7 @@ export async function GET(req) {
 
   const isExport = sp.get('export') === '1';
   const galleryPhotos = !stockImageReport && !isExport;
-  const needPhotoCheck = galleryPhotos || noImageOnly;
+  const needPhotoCheck = galleryPhotos || noImageOnly || hasImageOnly;
   const EXPORT_CAP = 20000;
   const EXPORT_PAGE_MAX = 20000;
   const allowed = perPage;
@@ -1890,12 +1895,17 @@ export async function GET(req) {
             item: { $ifNull: ['$itemId', CODE_EXPR] },
             uom: { $ifNull: ['$uomType', 'PC'] },
           }
-          : {
+          : (combineBranches
+            ? {
+              barcode: BARCODE_KEY,
+              unit: UNIT_KEY,
+            }
+            : {
               business: BUSINESS_KEY,
-            location: EFFECTIVE_LOCATION,
-            barcode: BARCODE_KEY,
-            unit: UNIT_KEY,
-          },
+              location: EFFECTIVE_LOCATION,
+              barcode: BARCODE_KEY,
+              unit: UNIT_KEY,
+            }),
         itemCode: { $first: '$itemCode' },
         itemName: { $first: '$itemName' },
         uomType: { $first: '$uomType' },
@@ -1923,13 +1933,18 @@ export async function GET(req) {
           hasLabelPhoto: { $max: '$_hasGalleryPhoto' },
           galleryBarcodes: { $addToSet: '$barcodeGenerated' },
         } : {}),
-        ...(noImageOnly ? { galleryUnitNumbers: { $addToSet: '$barcodeNo' } } : {}),
+        ...(noImageOnly || hasImageOnly ? { galleryUnitNumbers: { $addToSet: '$barcodeNo' } } : {}),
+        ...(!stockImageReport || noImageOnly ? {
+          businessIds: { $addToSet: BUSINESS_KEY },
+          locationIds: { $addToSet: EFFECTIVE_LOCATION },
+        } : {}),
         ...(galleryPhotos ? {
           galleryPhoto: { $top: {
             sortBy: { _hasGalleryPhoto: -1, updatedAt: -1, _id: 1 },
             output: {
               imageUrl: '$imageUrl', filePath: '$filePath', itemId: '$itemId', itemCode: '$itemCode',
               barcodeNo: '$barcodeNo', barcodeGenerated: '$barcodeGenerated',
+              businessId: BUSINESS_KEY, locationId: EFFECTIVE_LOCATION,
             },
           } },
           galleryItemIds: { $addToSet: '$itemId' },
@@ -1948,34 +1963,40 @@ export async function GET(req) {
       },
     },
     ...(exprs.length ? [{ $match: { $expr: exprs.length === 1 ? exprs[0] : { $and: exprs } } }] : []),
-    ...(noImageOnly ? [
-      { $match: { hasLabelPhoto: { $ne: true } } },
+    ...(noImageOnly || hasImageOnly ? [
+      ...(noImageOnly ? [{ $match: { hasLabelPhoto: { $ne: true } } }] : []),
       {
         $set: {
           _piLookupKeys: {
-            $reduce: {
-              input: { $setUnion: ['$galleryBarcodes', '$galleryUnitNumbers'] },
-              initialValue: [],
-              in: {
-                $let: {
-                  vars: {
-                    raw: { $trim: { input: { $convert: { input: { $ifNull: ['$$this', ''] }, to: 'string', onError: '', onNull: '' } } } },
-                  },
+            $cond: [
+              { $eq: ['$hasLabelPhoto', true] },
+              [],
+              {
+                $reduce: {
+                  input: { $setUnion: ['$galleryBarcodes', '$galleryUnitNumbers'] },
+                  initialValue: [],
                   in: {
-                    $cond: [
-                      { $eq: ['$$raw', ''] },
-                      '$$value',
-                      {
-                        $setUnion: [
+                    $let: {
+                      vars: {
+                        raw: { $trim: { input: { $convert: { input: { $ifNull: ['$$this', ''] }, to: 'string', onError: '', onNull: '' } } } },
+                      },
+                      in: {
+                        $cond: [
+                          { $eq: ['$$raw', ''] },
                           '$$value',
-                          ['$$raw', { $replaceAll: { input: '$$raw', find: ' ', replacement: '' } }],
+                          {
+                            $setUnion: [
+                              '$$value',
+                              ['$$raw', { $replaceAll: { input: '$$raw', find: ' ', replacement: '' } }],
+                            ],
+                          },
                         ],
                       },
-                    ],
+                    },
                   },
                 },
               },
-            },
+            ],
           },
         },
       },
@@ -1984,11 +2005,12 @@ export async function GET(req) {
           from: 'productImage',
           localField: '_piLookupKeys',
           foreignField: 'barcodeGenerated',
-          let: { cardBiz: '$_id.business', cardLoc: '$_id.location' },
+          let: { hasLbl: '$hasLabelPhoto', cardBizIds: '$businessIds', cardLocIds: '$locationIds' },
           pipeline: [
             {
               $match: {
                 $and: [
+                  { $expr: { $ne: ['$$hasLbl', true] } },
                   {
                     $expr: { $or: [hasPhotoReference('$imageUrl'), hasPhotoReference('$filePath')] },
                   },
@@ -1997,11 +2019,11 @@ export async function GET(req) {
                       $and: [
                         { $or: [
                           { $eq: [{ $convert: { input: { $ifNull: ['$businessId', ''] }, to: 'string', onError: '', onNull: '' } }, ''] },
-                          { $eq: [{ $convert: { input: { $ifNull: ['$businessId', ''] }, to: 'string', onError: '', onNull: '' } }, '$$cardBiz'] },
+                          { $in: [{ $convert: { input: { $ifNull: ['$businessId', ''] }, to: 'string', onError: '', onNull: '' } }, { $ifNull: ['$$cardBizIds', []] }] },
                         ] },
                         { $or: [
                           { $eq: [{ $convert: { input: { $ifNull: ['$locationId', ''] }, to: 'string', onError: '', onNull: '' } }, ''] },
-                          { $eq: [{ $convert: { input: { $ifNull: ['$locationId', ''] }, to: 'string', onError: '', onNull: '' } }, '$$cardLoc'] },
+                          { $in: [{ $convert: { input: { $ifNull: ['$locationId', ''] }, to: 'string', onError: '', onNull: '' } }, { $ifNull: ['$$cardLocIds', []] }] },
                         ] },
                       ],
                     },
@@ -2015,7 +2037,9 @@ export async function GET(req) {
           as: '_piMatch',
         },
       },
-      { $match: { '_piMatch.0': { $exists: false } } },
+      { $match: noImageOnly
+        ? { '_piMatch.0': { $exists: false } }
+        : { $or: [{ hasLabelPhoto: true }, { '_piMatch.0': { $exists: true } }] } },
     ] : []),
     {
       $facet: {
@@ -2125,7 +2149,8 @@ export async function GET(req) {
   const cardLocationIds = stockImageReport
     ? []
     : [...new Set(raw
-      .map((row) => s(row.locationId))
+      .flatMap((row) => (combineBranches ? (row.locationIds || []) : [row.locationId]))
+      .map((id) => s(id))
       .filter(isValidObjectId))];
   const cardLocations = cardLocationIds.length
     ? await CompanyLocation.find({ _id: { $in: cardLocationIds } }).select('name').lean()
@@ -2152,15 +2177,23 @@ export async function GET(req) {
     const qoh = r2(r.qoh);
     const value = r2(r.value);
     const rowBarcodeImage = stockImageReport && !isExport ? imageUrl(s(r.image) || s(r.filePath), s(r.barcodeNo)) : '';
-    const rawImageCandidates = galleryImages?.(r) || [];
+    const imageRow = combineBranches ? { ...r, combined: true } : r;
+    const rawImageCandidates = galleryImages?.(imageRow) || [];
     const imageCandidates = cashier ? rawImageCandidates.map(cashierImage).filter(Boolean) : rawImageCandidates;
     const age = r.age === null || r.age === undefined ? null : Math.max(0, Math.round(r.age));
     const showPricing = stockImageReport || canViewPurchasePricing;
     const rawOffer = num(r.offerPrice);
+    const rowBizIds = [...new Set((r.businessIds || []).map(s).filter(Boolean))];
+    const rowLocIds = [...new Set((combineBranches ? (r.locationIds || []) : [r.locationId]).map(s))];
+    const resolvedLocationNames = rowLocIds
+      .map((id) => (id ? (cardLocationNames.get(id) || id) : 'Unassigned'))
+      .filter(Boolean);
     return {
       cardKey: stockImageReport
         ? ''
-        : [s(r._id?.business), s(r._id?.location), cashier ? s(r.stockRowId) : s(r._id?.barcode), s(r._id?.unit)].join('|'),
+        : (combineBranches
+          ? [s(r._id?.barcode), s(r._id?.unit)].join('|')
+          : [s(r._id?.business), s(r._id?.location), cashier ? s(r.stockRowId) : s(r._id?.barcode), s(r._id?.unit)].join('|')),
       itemId: item ? String(item._id) : '',
       itemCode: s(item?.itemCode) || s(r.itemCode) || '',
       /* Item Master name wins: barcodeLabel.itemName is unreliable on legacy
@@ -2175,12 +2208,12 @@ export async function GET(req) {
         supplierCode: supplierList.map((supplier) => supplier.code).filter(Boolean).join(', '),
         purchaseRate: qoh > 0 ? r2(value / qoh) : r2(r.rate),
         stockValue: value,
+        rsp: r2(r.rsp),
       } : {}),
       qoh,
       uom: stockImageReport ? (s(r.uomType) || 'PC') : (s(r.uom) || s(r.uomType) || 'PC'),
-      rsp: r2(r.rsp),
       ...(!stockImageReport ? {
-        offerPrice: rawOffer > 0 ? r2(rawOffer) : 0,
+        ...(showPricing ? { offerPrice: rawOffer > 0 ? r2(rawOffer) : 0 } : {}),
         printDescription: s(r.printDescription),
         ageCategory: ageCategoryOf(age),
         grcNo: s(r.grcNo) || cardGrcNumbers.get(s(r.grcId)) || '',
@@ -2191,11 +2224,20 @@ export async function GET(req) {
       barcodeNo: visibleBarcode(r.barcodeNo),
       barcodeValue: cashier ? visibleBarcode(r.barcodeNo) : (s(r.barcodeGenerated) || s(r.barcodeNo)),
       stockRowId: s(r.stockRowId),
-      businessId: stockImageReport ? '' : s(r._id?.business),
-      locationId: stockImageReport ? '' : s(r.locationId),
+      combined: combineBranches,
+      businessId: stockImageReport
+        ? ''
+        : (combineBranches ? (rowBizIds.length === 1 ? rowBizIds[0] : '') : s(r._id?.business)),
+      locationId: stockImageReport
+        ? ''
+        : (combineBranches
+          ? (rowLocIds.filter(Boolean).length === 1 ? rowLocIds.filter(Boolean)[0] : '')
+          : s(r.locationId)),
       locationName: stockImageReport
         ? ''
-        : (cardLocationNames.get(s(r.locationId)) || (s(r.locationId) ? s(r.locationId) : 'Unassigned')),
+        : (combineBranches
+          ? (resolvedLocationNames.join(', ') || 'Unassigned')
+          : (cardLocationNames.get(s(r.locationId)) || (s(r.locationId) ? s(r.locationId) : 'Unassigned'))),
       ...(galleryPhotos ? { imageCandidates } : {}),
       imageUrl: !stockImageReport ? (imageCandidates[0] || '')
         : productImageByBarcode.get(s(r.barcodeGenerated).toLowerCase())
@@ -2215,9 +2257,10 @@ export async function GET(req) {
         supplierCode: card.supplierCode,
         purchaseRate: card.purchaseRate,
         stockValue: card.stockValue,
+        rsp: card.rsp,
       } : {}),
       ...(!stockImageReport ? {
-        offerPrice: card.offerPrice,
+        ...(canViewPurchasePricing ? { offerPrice: card.offerPrice } : {}),
         printDescription: card.printDescription,
         ageCategory: card.ageCategory,
         grcNo: card.grcNo,
@@ -2226,7 +2269,6 @@ export async function GET(req) {
       } : {}),
       qoh: card.qoh,
       uom: card.uom,
-      rsp: card.rsp,
       age: card.age,
       barcodeNo: card.barcodeNo,
       locationName: card.locationName,
