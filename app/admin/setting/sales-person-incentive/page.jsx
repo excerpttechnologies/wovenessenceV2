@@ -610,7 +610,7 @@ function emptyFilters() {
 }
 
 export default function SalesPersonIncentivePage() {
-  const [tab, setTab] = useState('slabs');
+  const [tab, setTab] = useState('set');
   const { businesses } = useScope();
   const [filters, setFilters] = useState(emptyFilters);
   const [applied, setApplied] = useState(null);
@@ -783,7 +783,7 @@ export default function SalesPersonIncentivePage() {
       </div>
 
       <div className="mb-3 flex gap-1 border-b border-line">
-        {[['slabs', 'Stock Age Slabs'], ['set', 'Barcode Incentives'], ['report', 'Incentive Sales Report']].map(([key, label]) => (
+        {[ ['set', 'Barcode Incentives'], ['report', 'Incentive Sales Report']].map(([key, label]) => (
           <button key={key} type="button" onClick={() => setTab(key)}
             className={'-mb-px border-b-2 px-4 py-2 text-[13px] font-semibold ' + (tab === key ? 'border-[#16a34a] text-[#16a34a]' : 'border-transparent text-inkmuted hover:text-ink')}>
             {label}
