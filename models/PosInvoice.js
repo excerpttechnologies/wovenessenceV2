@@ -221,6 +221,7 @@ const PosInvoiceSchema = new mongoose.Schema(
 
     /* line items are free-form per document type */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
+    incentiveSnapshots: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
   },
   { timestamps: true }
 );

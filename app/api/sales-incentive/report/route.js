@@ -247,69 +247,51 @@ import dbConnect from '@/lib/db';
 import { requireSession } from '@/lib/session';
 import { ACTIONS as PERM } from '@/lib/screenPermission';
 import { incentiveScope } from '@/lib/salesIncentiveScope';
-import { scopeFilter, dateRange, linesOf, lineNet, lineQty, r2 } from '@/lib/reports';
+import { scopeFilter, linesOf, r2 } from '@/lib/reports';
 import { barcodeKey } from '@/lib/barcodeValue';
+import { istDateRange, istDateString } from '@/lib/stockAge';
+import { activePosTransaction } from '@/lib/posFinancials';
+import { incentiveBarcode, incentiveId, incentiveQty, originalIncentiveQty, reverseIncentiveSnapshots } from '@/lib/salesIncentiveCalculation';
+import { loadLegacyIncentiveRules, originalIncentiveSnapshots } from '@/lib/salesIncentiveBilling';
 import Business from '@/models/Business';
 import CompanyLocation from '@/models/CompanyLocation';
 import SalesPerson from '@/models/SalesPerson';
-import SalesIncentive from '@/models/SalesIncentive';
 import PosInvoice from '@/models/PosInvoice';
 import PosReturn from '@/models/PosReturn';
-
-/* GET /api/sales-incentive/report - Incentive Sales Report tab (26-12-2026).
-   Which sales person sold incentive items, and the incentive they earned.
-   Read-only.
-
-   A POS sale line earns the incentive when its barcode has one in
-   Masters -> Sales Person Incentive AND either the till flagged it
-   (line.incentive saved on the bill) or the bill is dated on/after the day
-   the incentive was set. Amount type = Rs. x qty, percent = line net x %.
-   A POS return of such a line deducts the same incentive from the original
-   sales person. Sales person = line.salesPerson, else the bill's
-   salesPersonId. */
 
 export const runtime = 'nodejs';
 
 const json = (d, st = 200) => Response.json(d, { status: st });
 const s = (v) => String(v ?? '').trim();
-const idOf = (v) => s(v?._id ?? v);
+const idOf = incentiveId;
 const isReturnLine = (line) => line?.isReturn === true || line?.isReturn === 1 || String(line?.isReturn).toLowerCase() === 'true';
-const lineBarcode = (line) => s(line?.barcodeNo || line?.barcode);
-const amountOf = (line) => Math.abs(lineNet({ ...line, isReturn: false }));
-const qtyOf = (line) => Math.abs(lineQty({ ...line, isReturn: false }));
-const dayStart = (value) => {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return null;
-  d.setHours(0, 0, 0, 0);
-  return d;
-};
-const isoDay = (value) => {
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
-};
 
-/* the line's taxable amount (before GST): the bill's net amount includes GST,
-   so take it out the same way the invoice does (tax = net - net / (1 + gst%))
-   (user, 31-12-2026) */
-const taxableOf = (line, net) => {
-  const gst = Number(String(line?.gst ?? '').replace('%', '').trim()) || 0;
-  return gst > 0 ? net / (1 + gst / 100) : net;
-};
-
-function incentiveFor(rule, line, net, qty) {
-  if (rule) {
-    // return rule.type === 'percent'
-    //   ? { value: r2((net * rule.amount) / 100), rate: `${rule.amount}%` }
-    //   : { value: r2(rule.amount * qty), rate: `Rs. ${rule.amount}` };
-    /* percent: on the taxable amount, before CGST / SGST / IGST (user, 31-12-2026);
-       a fixed Rs. incentive is unchanged */
-    return rule.type === 'percent'
-      ? { value: r2((taxableOf(line, net) * rule.amount) / 100), rate: `${rule.amount}%` }
-      : { value: r2(rule.amount * qty), rate: `Rs. ${rule.amount}` };
-  }
-  /* incentive removed since the sale: use what the till saved (Rs.) */
-  const saved = Number(line?.incentive) || 0;
-  return { value: r2(saved * qty), rate: `Rs. ${saved}` };
+function reportRow(snapshot, doc, kind) {
+  const sign = kind === 'Return' ? -1 : 1;
+  return {
+    kind,
+    date: istDateString(doc.date || doc.createdAt),
+    billNo: s(doc.returnNo || doc.invoiceNo),
+    originalBillNo: s(doc.parentInvoice) || (kind === 'Sale' ? s(doc.invoiceNo) : ''),
+    billKey: String(doc._id),
+    businessId: idOf(doc.businessId),
+    locationId: idOf(doc.locationId),
+    personKey: snapshot.salesPersonId,
+    barcodeNo: snapshot.barcode,
+    itemName: snapshot.description,
+    stockDate: snapshot.stockDate,
+    saleDate: snapshot.saleDate,
+    stockAge: snapshot.stockAge,
+    slab: snapshot.slab,
+    percentage: snapshot.percentage,
+    issue: snapshot.issue,
+    qty: sign * snapshot.qty,
+    netAmount: sign * snapshot.netAmount,
+    taxableAmount: sign * snapshot.eligibleAmount,
+    rate: snapshot.percentage !== null ? `${snapshot.percentage}%`
+      : snapshot.fixedAmount !== null ? `Rs. ${snapshot.fixedAmount}` : '',
+    incentive: snapshot.amount === null ? null : sign * snapshot.amount,
+  };
 }
 
 export async function GET(req) {
@@ -320,105 +302,67 @@ export async function GET(req) {
 
   const scoped = await incentiveScope(session, sp.get('business'), sp.get('location'), PERM.READ);
   if (scoped.response) return scoped.response;
-  const { scope, isAll, bizMatch } = scoped;
+  const { scope, isAll } = scoped;
 
   const fromDate = s(sp.get('fromDate'));
   const toDate = s(sp.get('toDate'));
-  if (!fromDate || !toDate || Number.isNaN(Date.parse(fromDate)) || Number.isNaN(Date.parse(toDate))) {
+  const validDay = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && istDateString(date) === date;
+  if (!validDay(fromDate) || !validDay(toDate)) {
     return json({ error: 'Valid Date From and Date To are required.' }, 400);
   }
   if (fromDate > toDate) return json({ error: 'Date From must not be after Date To.' }, 400);
   const personFilter = s(sp.get('salesPerson'));
 
-  /* incentive rules by company + barcode (the same barcode number can exist
-     in two companies with different incentives) */
-  const rules = await SalesIncentive.find(bizMatch ? { businessId: bizMatch } : {})
-    .select('businessId barcodeNo amount type createdAt').lean();
-  const ruleByKey = new Map();
-  rules.forEach((rule) => {
-    const key = barcodeKey(rule.barcodeNo);
-    if (key) ruleByKey.set(`${idOf(rule.businessId)}|${key}`, { amount: Number(rule.amount) || 0, type: rule.type === 'percent' ? 'percent' : 'amount', since: dayStart(rule.createdAt) });
-  });
-
   const base = scopeFilter({ ...scope, finYear: '' });
-  const range = dateRange(new URLSearchParams({ fromDate, toDate }), 'date');
+  const { start, end } = istDateRange(fromDate, toDate);
+  const bounds = { $gte: start, $lte: end };
+  const filter = { ...base, ...activePosTransaction, $or: [{ date: bounds }, { date: null, createdAt: bounds }] };
+  const saleFields = 'businessId locationId date originalDate createdAt invoiceNo salesPersonId items +incentiveSnapshots';
   const [bills, returns] = await Promise.all([
-    PosInvoice.find({ ...base, ...range }).select('businessId locationId date invoiceNo salesPersonId items').lean(),
-    PosReturn.find({ ...base, ...range }).select('businessId locationId date returnNo invoiceNo parentInvoiceId items').lean(),
+    PosInvoice.find(filter).select(saleFields).lean(),
+    PosReturn.find(filter).select('businessId locationId date createdAt returnNo invoiceNo parentInvoice parentInvoiceId items +incentiveSnapshots').lean(),
   ]);
 
-  const rows = [];
-  /* sales */
-  const qualifies = (line, bill) => {
-    const key = barcodeKey(lineBarcode(line));
-    if (!key) return null;
-    const rule = ruleByKey.get(`${idOf(bill.businessId)}|${key}`) || null;
-    if (Number(line?.incentive) > 0) return { rule };
-    if (rule && rule.since && dayStart(bill.date) >= rule.since) return { rule };
-    return null;
-  };
-  bills.forEach((bill) => {
-    linesOf(bill).forEach((line) => {
-      if (!line || isReturnLine(line)) return;
-      const hit = qualifies(line, bill);
-      if (!hit) return;
-      const net = amountOf(line);
-      const qty = qtyOf(line);
-      const { value, rate } = incentiveFor(hit.rule, line, net, qty);
-      rows.push({
-        kind: 'Sale',
-        date: isoDay(bill.date),
-        billNo: s(bill.invoiceNo),
-        businessId: idOf(bill.businessId),
-        locationId: idOf(bill.locationId),
-        personKey: idOf(line.salesPerson) || idOf(bill.salesPersonId),
-        billKey: String(bill._id),
-        barcodeNo: lineBarcode(line),
-        itemName: s(line.description || line.printDescription || line.itemName || line.name),
-        qty,
-        netAmount: r2(net),
-        taxableAmount: r2(taxableOf(line, net)), // before GST, shown beside Net Amount (31-12-2026)
-        rate,
-        incentive: value,
-      });
-    });
-  });
+  const legacyReturns = returns.filter((ret) => !ret.incentiveSnapshots);
+  const parentIds = [...new Set(legacyReturns.map((ret) => idOf(ret.parentInvoiceId)).filter(isValidObjectId))];
+  const [parents, priorCredits] = parentIds.length ? await Promise.all([
+    PosInvoice.find({ _id: { $in: parentIds } }).select(saleFields).lean(),
+    PosReturn.find({ parentInvoiceId: { $in: parentIds }, ...activePosTransaction })
+      .select('parentInvoiceId createdAt items').sort({ createdAt: 1, _id: 1 }).lean(),
+  ]) : [[], []];
+  const parentById = new Map(parents.map((bill) => [idOf(bill._id), bill]));
+  const rules = await loadLegacyIncentiveRules([...bills, ...parents].filter((bill) => !bill.incentiveSnapshots));
+  const reportable = (snap) => snap.amount > 0 || snap.issue || snap.slab;
+  const rows = bills.flatMap((bill) => originalIncentiveSnapshots(bill, rules).filter(reportable)
+    .map((snapshot) => reportRow(snapshot, bill, 'Sale')));
+  for (const ret of returns.filter((entry) => entry.incentiveSnapshots)) {
+    rows.push(...ret.incentiveSnapshots.filter(reportable).map((snapshot) => reportRow(snapshot, ret, 'Return')));
+  }
 
-  /* returns of incentive lines: deduct from the original sales person */
-  const parentIds = [...new Set(returns.map((ret) => idOf(ret.parentInvoiceId)).filter(isValidObjectId))];
-  const parents = parentIds.length
-    ? await PosInvoice.find({ _id: { $in: parentIds } }).select('businessId date salesPersonId items').lean()
-    : [];
-  const parentById = new Map(parents.map((bill) => [String(bill._id), bill]));
-  returns.forEach((ret) => {
-    const parent = parentById.get(idOf(ret.parentInvoiceId));
-    linesOf(ret).forEach((line) => {
-      const key = barcodeKey(lineBarcode(line));
-      if (!key) return;
-      const soldLine = parent ? linesOf(parent).find((l) => !isReturnLine(l) && barcodeKey(lineBarcode(l)) === key) : null;
-      const hit = soldLine && parent ? qualifies(soldLine, parent) : null;
-      if (!hit) return;
-      const net = amountOf(line);
-      const qty = qtyOf(line);
-      const { value, rate } = incentiveFor(hit.rule, soldLine, net, qty);
-      rows.push({
-        kind: 'Return',
-        date: isoDay(ret.date),
-        billNo: s(ret.returnNo || ret.invoiceNo),
-        businessId: idOf(ret.businessId),
-        locationId: idOf(ret.locationId),
-        personKey: idOf(line.salesPerson) || idOf(soldLine.salesPerson) || idOf(parent.salesPersonId),
-        billKey: '',
-        barcodeNo: lineBarcode(line),
-        itemName: s(line.description || line.itemName),
-        qty: -qty,
-        netAmount: -r2(net),
-        taxableAmount: -r2(taxableOf(soldLine, net)), // before GST (31-12-2026)
-        rate,
-        incentive: -value,
-      });
-    });
-  });
+  // For old credits, replay the original invoice's return quantities in creation
+  // order so the report date filter cannot change a partial reversal's rounding.
+  const requestedCredits = new Map(legacyReturns.map((credit) => [idOf(credit._id), credit]));
+  const returnedByKey = new Map();
+  for (const credit of priorCredits) {
+    const parentId = idOf(credit.parentInvoiceId);
+    const ret = requestedCredits.get(idOf(credit._id));
+    const parent = parentById.get(parentId);
+    for (const line of linesOf(credit)) {
+      const barcode = incentiveBarcode(line);
+      const key = barcodeKey(barcode);
+      const qty = incentiveQty(line);
+      const progressKey = `${parentId}|${key}`;
+      const previous = returnedByKey.get(progressKey) || 0;
+      returnedByKey.set(progressKey, Math.round((previous + qty) * 1000) / 1000);
+      if (!ret || !parent || !key || idOf(parent.businessId) !== idOf(ret.businessId)) continue;
+      const original = originalIncentiveSnapshots(parent, rules);
+      const soldQty = linesOf(parent).filter((sold) => sold && !isReturnLine(sold) && barcodeKey(incentiveBarcode(sold)) === key)
+        .reduce((total, sold) => total + incentiveQty(sold), 0);
+      const incentiveQtyAtSale = originalIncentiveQty(parent, original, barcode, soldQty);
+      rows.push(...reverseIncentiveSnapshots(original, barcode, incentiveQtyAtSale, qty, previous)
+        .filter(reportable).map((snapshot) => reportRow(snapshot, ret, 'Return')));
+    }
+  }
 
   const filtered = personFilter
     ? rows.filter((row) => (personFilter === 'none' ? !row.personKey : row.personKey === personFilter))
@@ -427,7 +371,7 @@ export async function GET(req) {
   /* names */
   const personIds = [...new Set(filtered.map((r) => r.personKey).filter(isValidObjectId))];
   const locIds = [...new Set(filtered.map((r) => r.locationId).filter(isValidObjectId))];
-  const bizIds = isAll ? [...new Set(filtered.map((r) => r.businessId).filter(isValidObjectId))] : [];
+  const bizIds = [...new Set(filtered.map((r) => r.businessId).filter(isValidObjectId))];
   const [people, locations, companies] = await Promise.all([
     personIds.length ? SalesPerson.find({ _id: { $in: personIds } }).select('_id name spCode').lean() : [],
     locIds.length ? CompanyLocation.find({ _id: { $in: locIds } }).select('_id name').lean() : [],
@@ -441,6 +385,7 @@ export async function GET(req) {
   /* summary per sales person */
   const byPerson = new Map();
   filtered.forEach((row) => {
+    if (row.incentive === null || (row.issue && row.incentive === 0)) return;
     const key = row.personKey || '';
     const entry = byPerson.get(key) || { personKey: key, salesPerson: nameOf(key), bills: new Set(), qty: 0, saleValue: 0, incentive: 0, returned: 0 };
     if (row.kind === 'Sale') {
@@ -472,7 +417,7 @@ export async function GET(req) {
       kind: row.kind,
       date: row.date,
       billNo: row.billNo,
-      company: isAll ? (bizName.get(row.businessId) || '') : undefined,
+      company: bizName.get(row.businessId) || '',
       location: locName.get(row.locationId) || '',
       salesPerson: nameOf(row.personKey),
       barcodeNo: row.barcodeNo,
@@ -480,6 +425,13 @@ export async function GET(req) {
       qty: row.qty,
       netAmount: row.netAmount,
       taxableAmount: row.taxableAmount,
+      stockDate: row.stockDate,
+      stockAge: row.stockAge,
+      saleDate: row.saleDate,
+      originalBillNo: row.originalBillNo,
+      slab: row.slab,
+      percentage: row.percentage,
+      issue: row.issue,
       rate: row.rate,
       incentive: row.incentive,
     }));

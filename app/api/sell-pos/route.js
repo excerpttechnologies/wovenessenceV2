@@ -1211,6 +1211,7 @@ import { originalPosInvoiceFilter } from '@/lib/posReturnScope';
 import { cashierHasBranchHistory, cashierHistoryOwnershipFilter, posHistoryDateBounds, posHistoryInvoiceSearch } from '@/lib/posHistory';
 import { istDateRange, istDateString } from '@/lib/stockAge';
 import { executePosReturnInTransaction } from '@/lib/posReturn';
+import { snapshotIncentiveSale } from '@/lib/salesIncentiveBilling';
 import { round2, roundRupee } from '@/lib/posRounding';
 import { posLinePricing } from '@/lib/posPricing';
 import { assertCashierSalePrice, cashierBarcodeSalePricing, priceCashierSaleLines } from '@/lib/posPricingServer';
@@ -2047,6 +2048,7 @@ export const POST = handler(async (req) => {
      master without a barcode still bills, but cannot decrement a specific
      unit - there is nothing physical to decrement. */
   const codes = [...new Set(saleLines.map((l) => String(l.barcodeNo || '').trim()).filter(Boolean))];
+  const incentiveIssuedAt = new Date();
 
   const created = await withTransaction(async (dbSession) => {
     if ((existingCredit || returnLines.length) && !dbSession) {
@@ -2169,6 +2171,8 @@ export const POST = handler(async (req) => {
        second code for a unit already on the bill (another spelling of it,
        its old barcode) has none left, and is refused rather than billed twice. */
     const unitOf = unitsByCode(codes, units);
+    const incentiveUnits = new Map(unitOf);
+    for (const unit of units) incentiveUnits.set(barcodeKey(unit.barcodeNo || unit.barcodeGenerated), unit);
     const missing = codes.filter((c, i) =>
       !unitOf.has(barcodeKey(c)) || codes.findIndex((d) => sameBarcode(d, c)) < i);
     if (missing.length) {
@@ -2301,6 +2305,7 @@ export const POST = handler(async (req) => {
        refused rather than selling stock that is not there. */
     const toSell = [...units];
     const qtyByUnit = new Map();
+    const incentiveAllocations = new Map();
     if (units.length) {
       const asked = new Map();
       saleLines.forEach((l) => {
@@ -2314,6 +2319,9 @@ export const POST = handler(async (req) => {
         if (!(need > 0)) continue;
         const have = inHandQty(unit);
         qtyByUnit.set(String(unit._id), Math.min(need, have));
+        const primary = { unit, qty: Math.min(need, have) };
+        const allocated = [primary];
+        incentiveAllocations.set(String(unit._id), allocated);
         need = Math.round((need - have) * 1000) / 1000;
         if (need <= 0.0005) continue;
 
@@ -2330,6 +2338,7 @@ export const POST = handler(async (req) => {
           taken.add(String(row._id));
           toSell.push(row);
           qtyByUnit.set(String(row._id), take);
+          allocated.push({ unit: row, qty: take });
           need = Math.round((need - take) * 1000) / 1000;
         }
         if (need > 0.0005) {
@@ -2339,9 +2348,18 @@ export const POST = handler(async (req) => {
              mutating opening stock, keeping StockMovement & sales[] exact. */
           const currentTake = Number(qtyByUnit.get(String(unit._id)) || 0);
           qtyByUnit.set(String(unit._id), Math.round((currentTake + need) * 1000) / 1000);
+          primary.qty = qtyByUnit.get(String(unit._id));
         }
       }
 
+    }
+
+    const incentiveBill = { ...doc, salesPersonId: body.data?.salesPerson };
+    const incentiveSnapshots = await snapshotIncentiveSale(incentiveBill, saleLines, incentiveUnits, incentiveAllocations, incentiveIssuedAt, dbSession);
+    await PosInvoice.updateOne({ _id: invoice._id }, { $set: { incentiveSnapshots } }, { session: dbSession || undefined });
+    invoice.set('incentiveSnapshots', incentiveSnapshots);
+
+    if (units.length) {
       await sellUnits({
         units: toSell, invoice, locationId: doc.locationId, user: session, session: dbSession, qtyByUnit, allowNegativeStock: true,
       });

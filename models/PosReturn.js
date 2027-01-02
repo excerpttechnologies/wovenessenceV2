@@ -178,6 +178,7 @@ const PosReturnSchema = new mongoose.Schema(
 
     /* line items: one per barcode returned */
     items: { type: mongoose.Schema.Types.Mixed, default: [] },
+    incentiveSnapshots: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
   },
   { timestamps: true }
 );

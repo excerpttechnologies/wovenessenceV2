@@ -597,39 +597,21 @@ import MultiSelect from '@/components/MultiSelect';
 import { useOptions } from '@/components/useOptions';
 import { useScope } from '@/components/ScopeContext';
 import IncentiveReport from './IncentiveReport';
-
-/* Masters -> Sales Person Incentive (user, 26-12-2026)
-   Filter in-stock barcodes by Stock Date (from - to, the barcodeLabel
-   stockDate field; was Stock Age in days until 31-12-2026), tick barcodes and set an incentive amount on them. When
-   such a barcode is billed in the POS, the line shows a blinking
-   "Incentive" label so the sales person knows. API: /api/sales-incentive. */
+import StockAgeSlabs from './StockAgeSlabs';
+import { ageBound } from '@/lib/salesIncentiveAge';
 
 const PER_PAGE = 100;
-/* Company filter value for All Companies (26-12-2026); the API gets 'all'. */
-export const ALL_COMPANIES = '__all__';
-
-// function emptyFilters() {
-//   return { businessId: '', locationId: '', ageFrom: '', ageTo: '', q: '', onlyIncentive: false };
-// }
-
-/* Stock Date From / To replace Stock Age (user, 31-12-2026); To starts at today */
-const pad2 = (n) => String(n).padStart(2, '0');
-const ymdLocal = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const ALL_COMPANIES = '__all__';
 /* yyyy-mm-dd -> dd-mm-yyyy for the table */
 const dmy = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v).split('-').reverse().join('-') : '-');
 
 function emptyFilters() {
-  // return { businessId: '', locationId: '', stockFrom: '', stockTo: ymdLocal(new Date()), q: '', onlyIncentive: false };
-  /* Created Date From / To (barcodeLabel.createdAt) replace Stock Date (user, 01-01-2027); both start at today */
-  // return { businessId: '', locationId: '', createdFrom: ymdLocal(new Date()), createdTo: ymdLocal(new Date()), q: '', onlyIncentive: false };
-  /* Company starts at All Companies (user, 01-01-2027) */
-  return { businessId: ALL_COMPANIES, locationId: '', createdFrom: ymdLocal(new Date()), createdTo: ymdLocal(new Date()), q: '', onlyIncentive: false };
+  return { businessId: ALL_COMPANIES, locationId: '', ageFrom: '', ageTo: '', q: '', onlyIncentive: false };
 }
 
 export default function SalesPersonIncentivePage() {
-  /* tabs (26-12-2026): Set Incentive | Incentive Sales Report */
-  const [tab, setTab] = useState('set');
-  const { business, businesses } = useScope();
+  const [tab, setTab] = useState('slabs');
+  const { businesses } = useScope();
   const [filters, setFilters] = useState(emptyFilters);
   const [applied, setApplied] = useState(null);
   const [page, setPage] = useState(1);
@@ -644,11 +626,6 @@ export default function SalesPersonIncentivePage() {
   const [notice, setNotice] = useState('');
   const allCompanies = filters.businessId === ALL_COMPANIES;
   const locationOptions = useOptions('companylocations', '', Boolean(filters.businessId) && !allCompanies, { business: allCompanies ? '' : (filters.businessId || '') });
-
-  /* no longer copies the top-bar company - the filter starts at All Companies (01-01-2027)
-  useEffect(() => {
-    if (business) setFilters((c) => (c.businessId ? c : { ...c, businessId: business }));
-  }, [business]); */
 
   const set = (key) => (e) => setFilters((c) => ({ ...c, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
 
@@ -717,12 +694,8 @@ export default function SalesPersonIncentivePage() {
       const sp = new URLSearchParams({
         business: params.businessId === ALL_COMPANIES ? 'all' : params.businessId,
         location: params.businessId === ALL_COMPANIES ? '' : (params.locationId || ''),
-        // ageFrom: params.ageFrom,
-        // ageTo: params.ageTo,
-        // stockFrom: params.stockFrom || '',
-        // stockTo: params.stockTo || '',
-        createdFrom: params.createdFrom || '',
-        createdTo: params.createdTo || '',
+        ageFrom: params.ageFrom,
+        ageTo: params.ageTo,
         q: params.q,
         onlyIncentive: params.onlyIncentive ? '1' : '',
         page: String(pageNo),
@@ -748,22 +721,14 @@ export default function SalesPersonIncentivePage() {
     e?.preventDefault();
     setNotice('');
     if (!filters.businessId) { setError('Select a company.'); return; }
-    // const from = filters.ageFrom === '' ? null : Number(filters.ageFrom);
-    // const to = filters.ageTo === '' ? null : Number(filters.ageTo);
-    // if ((from !== null && (!Number.isFinite(from) || from < 0)) || (to !== null && (!Number.isFinite(to) || to < 0))) {
-    //   setError('Stock age must be 0 or more days.');
-    //   return;
-    // }
-    // if (from !== null && to !== null && from > to) {
-    //   setError('Stock Age From must be less than or equal to Stock Age To.');
-    //   return;
-    // }
-    // if (filters.stockFrom && filters.stockTo && filters.stockFrom > filters.stockTo) {
-    //   setError('Stock Date From must not be after Stock Date To.');
-    //   return;
-    // }
-    if (filters.createdFrom && filters.createdTo && filters.createdFrom > filters.createdTo) {
-      setError('Created Date From must not be after Created Date To.');
+    const from = ageBound(filters.ageFrom);
+    const to = ageBound(filters.ageTo);
+    if (Number.isNaN(from) || Number.isNaN(to)) {
+      setError('Stock ages must be whole numbers of zero or more.');
+      return;
+    }
+    if (to !== null && to < (from ?? 0)) {
+      setError('Stock Age To must be at least Stock Age From.');
       return;
     }
     setPicked([]);
@@ -794,7 +759,8 @@ export default function SalesPersonIncentivePage() {
       const res = await fetch('/api/sales-incentive', {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ business: (applied?.businessId || filters.businessId) === ALL_COMPANIES ? 'all' : (applied?.businessId || filters.businessId), labelIds: picked, amount: Number(amount), type: incentiveType }),
+        body: JSON.stringify({ business: applied.businessId === ALL_COMPANIES ? 'all' : applied.businessId,
+          location: applied.locationId, labelIds: picked, amount: Number(amount), type: incentiveType }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error || `Could not save (server error ${res.status}).`);
@@ -814,14 +780,10 @@ export default function SalesPersonIncentivePage() {
         <h2 className="flex items-center gap-2 text-[17px] font-bold text-ink">
           <Icon name="star" size={18} /> Sales Person Incentive
         </h2>
-        <p className="text-[13px] text-inkmuted">
-          Find in-stock barcodes by stock date, tick them and set an incentive. The POS shows a blinking Incentive label when they are billed.
-        </p>
       </div>
 
-      {/* Tabs (26-12-2026) */}
       <div className="mb-3 flex gap-1 border-b border-line">
-        {[['set', 'Set Incentive'], ['report', 'Incentive Sales Report']].map(([key, label]) => (
+        {[['slabs', 'Stock Age Slabs'], ['set', 'Barcode Incentives'], ['report', 'Incentive Sales Report']].map(([key, label]) => (
           <button key={key} type="button" onClick={() => setTab(key)}
             className={'-mb-px border-b-2 px-4 py-2 text-[13px] font-semibold ' + (tab === key ? 'border-[#16a34a] text-[#16a34a]' : 'border-transparent text-inkmuted hover:text-ink')}>
             {label}
@@ -829,6 +791,7 @@ export default function SalesPersonIncentivePage() {
         ))}
       </div>
 
+      {tab === 'slabs' && <StockAgeSlabs />}
       {tab === 'report' && <IncentiveReport />}
 
       {tab === 'set' && (<>
@@ -850,31 +813,13 @@ export default function SalesPersonIncentivePage() {
                 onChange={(value) => setFilters((c) => ({ ...c, locationId: value || '' }))}
                 placeholder="All Locations" loading={locationOptions.loading} error={locationOptions.error} />
             </div>
-            {/* Stock Age From / To (days) replaced by Stock Date From / To (user, 31-12-2026):
             <label className="block text-[13px] text-ink">
-              <span className="mb-1 block">Stock Age From (days)</span>
-              <input type="number" min="0" className="f-input" placeholder="e.g. 180" value={filters.ageFrom} onChange={set('ageFrom')} />
+              <span className="mb-1 block">Stock Age From (Days)</span>
+              <input type="number" min="0" step="1" className="f-input" value={filters.ageFrom} onChange={set('ageFrom')} />
             </label>
             <label className="block text-[13px] text-ink">
-              <span className="mb-1 block">Stock Age To (days)</span>
-              <input type="number" min="0" className="f-input" placeholder="e.g. 365" value={filters.ageTo} onChange={set('ageTo')} />
-            </label> */}
-            {/* Stock Date From / To replaced by Created Date From / To (user, 01-01-2027):
-            <label className="block text-[13px] text-ink">
-              <span className="mb-1 block">Stock Date From</span>
-              <input type="date" className="f-input" value={filters.stockFrom} onChange={set('stockFrom')} />
-            </label>
-            <label className="block text-[13px] text-ink">
-              <span className="mb-1 block">Stock Date To</span>
-              <input type="date" className="f-input" value={filters.stockTo} onChange={set('stockTo')} />
-            </label> */}
-            <label className="block text-[13px] text-ink">
-              <span className="mb-1 block">Created Date From</span>
-              <input type="date" className="f-input" value={filters.createdFrom} onChange={set('createdFrom')} />
-            </label>
-            <label className="block text-[13px] text-ink">
-              <span className="mb-1 block">Created Date To</span>
-              <input type="date" className="f-input" value={filters.createdTo} onChange={set('createdTo')} />
+              <span className="mb-1 block">Stock Age To (Days)</span>
+              <input type="number" min="0" step="1" placeholder="No maximum" className="f-input" value={filters.ageTo} onChange={set('ageTo')} />
             </label>
             <label className="block text-[13px] text-ink">
               <span className="mb-1 block">Barcode / Item</span>
@@ -951,8 +896,7 @@ export default function SalesPersonIncentivePage() {
                     <th className="py-2">Description</th>
                     <th className="py-2">Location</th>
                     <th className="py-2 text-right">RSP</th>
-                    <th className="py-2 text-right">Stock Date</th>
-                    <th className="py-2 text-right">Created Date</th>
+                    <th className="py-2 text-right">Original Stock Ageing Date</th>
                     <th className="py-2 text-right">Stock Age (days)</th>
                     <th className="py-2 text-right">Incentive</th>
                   </tr>
@@ -968,8 +912,7 @@ export default function SalesPersonIncentivePage() {
                       <td className="py-1.5">{row.location || '-'}</td>
                       <td className="py-1.5 text-right">{row.rsp == null ? '-' : Number(row.rsp).toFixed(2)}</td>
                       <td className="py-1.5 text-right">{dmy(row.stockDate)}</td>
-                      <td className="py-1.5 text-right">{dmy(row.createdDate)}</td>
-                      <td className="py-1.5 text-right">{row.stockAge == null ? '-' : row.stockAge}</td>
+                      <td className="py-1.5 text-right">{row.stockAge ?? <span className="text-amber-700">Check ageing date</span>}</td>
                       <td className="py-1.5 text-right">
                         {row.incentive > 0
                           ? <span className="rounded border border-green-200 bg-green-50 px-2 py-0.5 font-semibold text-green-700">{row.incentiveType === 'percent' ? `${Number(row.incentive)}%` : `Rs. ${Number(row.incentive).toFixed(2)}`}</span>

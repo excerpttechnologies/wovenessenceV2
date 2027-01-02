@@ -247,6 +247,9 @@ import { screenDenial, screenDenialAny, screenDenialAnyAction, SCREENS, ACTIONS 
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { PENDING_DC_STOCK } from '@/lib/interStoreStockAvailability';
 import SalesIncentive from '@/models/SalesIncentive';
+import { loadSaleIncentiveScheme } from '@/lib/salesIncentiveBilling';
+import { loadIncentiveStockDates } from '@/lib/salesIncentiveStock';
+import { matchingStockAgeSlab, stockAgeAtSale } from '@/lib/salesIncentiveAge';
 
 const NON_POS_SCAN_SCREENS = [
   SCREENS.GRC,
@@ -405,13 +408,22 @@ export const POST = handler(async (req) => {
 
   void session;
   const fullUnit = shape(unit);
-  /* Sales Person Incentive (26-12-2026): only for a SELL scan, add the
-     incentive set on this barcode in Masters, so the till can flag it.
-     Add-only - if the lookup fails the scan answers exactly as before. */
+  // The till's indicator is a preview. Checkout calculates and saves the rate.
   let incentive = 0;
   if (intent === 'SELL' && unit?._id && isValidObjectId(String(unit._id))) {
-    const row = await SalesIncentive.findOne({ barcodeLabelId: unit._id }).select('amount').lean().catch(() => null);
-    incentive = Number(row?.amount) > 0 ? Number(row.amount) : 0;
+    try {
+      const date = new Date();
+      const businessId = scope.businessId || business || unit.businessId;
+      const locationId = scope.locationId || location || unit.currentLocationId || unit.locationId;
+      const scheme = await loadSaleIncentiveScheme({ businessId, locationId, date }, date);
+      const dates = scheme ? await loadIncentiveStockDates([unit]) : null;
+      const age = dates ? stockAgeAtSale(dates.get(String(unit._id)), date).stockAge : null;
+      const slab = matchingStockAgeSlab(scheme?.stockAgeSlabs, age);
+      const legacy = slab ? null : await SalesIncentive.findOne({ barcodeLabelId: unit._id, businessId }).select('amount').lean();
+      incentive = slab?.incentivePercentage ?? Number(legacy?.amount || 0);
+    } catch {
+      // An unavailable incentive preview does not prevent a barcode scan.
+    }
   }
   const withIncentive = (value) => (incentive > 0 ? { ...value, incentive } : value);
   if (cashier) {
