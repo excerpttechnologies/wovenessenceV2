@@ -971,8 +971,17 @@ export async function GET(req) {
     if (value && !isValidObjectId(value)) return json({ error: `${label} selection is invalid.` }, 422);
   }
   const ageRange = text(sp.get('age'));
-  const ageRanges = { '0-30': [0, 30], '31-60': [31, 60], '61-90': [61, 90], '91+': [91, Infinity] };
+  const ageRanges = {
+    '0-30': [0, 30],
+    '31-60': [31, 60],
+    '61-90': [61, 90],
+    '91-180': [91, 180],
+    '181-366': [181, 366],
+    '367+': [367, Infinity],
+    '91+': [91, Infinity],
+  };
   if (ageRange && !ageRanges[ageRange]) return json({ error: 'Select a valid age range.' }, 422);
+  const designNo = text(sp.get('designNo'));
   const sellQtyText = text(sp.get('sellQty'));
   const sellQty = sellQtyText ? Number(sellQtyText) : null;
   if (sellQty !== null && (!Number.isFinite(sellQty) || sellQty < 0)) {
@@ -1266,6 +1275,7 @@ export async function GET(req) {
     matchesRange(row.qoh, qohRange)
     && matchesRange(row.rsp, rspRange)
     && matchesRange(row.purchaseRate, rateRange)
+    && (!designNo || keyOf(row.designNo).includes(keyOf(designNo)))
     && (!sellQtyText || row.saleQty === sellQty)
     && (!ageRange || (row.age !== null && row.age >= ageRanges[ageRange][0] && row.age <= ageRanges[ageRange][1]))
   ));

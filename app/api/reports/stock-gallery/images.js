@@ -45,28 +45,31 @@ export function stockGalleryImageResolver(items, photos) {
   return (row) => {
     const source = row.galleryPhoto;
     if (!source) return [];
-    const business = text(row._id?.business);
-    const location = text(row._id?.location);
+    const combined = Boolean(row.combined);
+    const business = text(row._id?.business) || text(source.businessId);
+    const location = text(row._id?.location) || text(source.locationId);
+    const bizSet = new Set([...(row.businessIds || []), business].map(text).filter(Boolean));
+    const locSet = new Set([...(row.locationIds || []), location].map(text).filter(Boolean));
     const codes = new Set((row.galleryItemCodes || []).map(itemCodeKey).filter(Boolean));
     const ids = new Set((row.galleryItemIds || []).map(text).filter(Boolean));
     const values = new Set((row.galleryBarcodes || []).map(barcodeImageKey).filter(Boolean));
-    if (codes.size > 1 || ids.size > 1 || values.size > 1) return [];
+    if (!combined && (codes.size > 1 || ids.size > 1 || values.size > 1)) return [];
 
     const code = itemCodeKey(source.itemCode) || [...codes][0] || '';
     const itemId = text(source.itemId) || [...ids][0] || '';
     const linked = byId.get(itemId);
-    const item = linked && (!linked.businessId || text(linked.businessId) === business)
+    const item = linked && (!linked.businessId || text(linked.businessId) === business || (combined && bizSet.has(text(linked.businessId))))
       && (!code || !linked.itemCode || itemCodeKey(linked.itemCode) === code)
       ? linked : !linked && business && code ? byScopeCode.get(business + '|' + code) : null;
     const productCode = code || itemCodeKey(item?.itemCode);
 
-    const keys = new Set([source.barcodeGenerated || [...values][0], source.barcodeNo].map(barcodeImageKey).filter(Boolean));
+    const keys = new Set([source.barcodeGenerated || [...values][0], source.barcodeNo, ...(combined ? values : [])].map(barcodeImageKey).filter(Boolean));
     let barcodeAsset = [];
     for (const key of keys) {
       const photo = (byBarcode.get(key) || []).find(candidate =>
-        (!candidate.businessId || text(candidate.businessId) === business)
-        && (!candidate.locationId || text(candidate.locationId) === location)
-        && (!candidate.itemCode || !productCode || itemCodeKey(candidate.itemCode) === productCode)
+        (!candidate.businessId || (combined ? bizSet.has(text(candidate.businessId)) : text(candidate.businessId) === business))
+        && (!candidate.locationId || (combined ? locSet.has(text(candidate.locationId)) : text(candidate.locationId) === location))
+        && (!candidate.itemCode || !productCode || itemCodeKey(candidate.itemCode) === productCode || (combined && codes.has(itemCodeKey(candidate.itemCode))))
         && (imageReference(candidate.imageUrl) || imageReference(candidate.filePath)));
       if (photo) {
         barcodeAsset = [photo.imageUrl, photo.filePath];

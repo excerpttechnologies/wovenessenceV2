@@ -2176,7 +2176,7 @@
 
 
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from './Icon';
 import MultiSelect from './MultiSelect';
 import NumberedPager from './NumberedPager';
@@ -2364,6 +2364,143 @@ function ReportField({ label, children, compact = false, title = '' }) {
   );
 }
 
+/** Reusable multi-select dropdown with checkboxes (used by Business Company and Card Fields). */
+function CheckboxDropdown({
+  options = [],
+  value = [],
+  loading = false,
+  placeholder = 'Select...',
+  formatSummary = null,
+  selectAllMode = false,
+  alignRight = false,
+  buttonWidthClass = 'w-full',
+  onChange,
+}) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef(null);
+
+  useEffect(() => {
+    const closeOutside = (e) => {
+      if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', closeOutside);
+    return () => document.removeEventListener('mousedown', closeOutside);
+  }, []);
+
+  const selectedIds = Array.isArray(value) ? value.map(String).filter(Boolean) : [];
+  const selectedSet = new Set(selectedIds);
+  const selectedLabels = options
+    .filter((o) => selectedSet.has(String(o.value)))
+    .map((o) => o.label);
+  const displayText = loading
+    ? 'Loading...'
+    : formatSummary
+      ? formatSummary(selectedLabels, selectedIds.length, options.length)
+      : (selectedLabels.length ? selectedLabels.join(', ') : placeholder);
+
+  const allSelected = options.length > 0 && selectedIds.length === options.length;
+
+  const toggleOption = (id) => {
+    const key = String(id);
+    const next = selectedSet.has(key)
+      ? selectedIds.filter((v) => v !== key)
+      : [...selectedIds, key];
+    onChange(next);
+  };
+
+  return (
+    <div ref={boxRef} className={`relative ${open ? 'z-50' : 'z-auto'}`}>
+      <button
+        type="button"
+        disabled={loading}
+        title={displayText}
+        onClick={() => setOpen((cur) => !cur)}
+        className={`f-input flex !h-[30px] ${buttonWidthClass} items-center justify-between gap-2 bg-white !px-2 !py-0.5 text-left !text-[12px] disabled:cursor-not-allowed disabled:bg-[#f2f4f8]`}
+      >
+        <span className={`truncate ${selectedLabels.length || formatSummary ? 'text-ink' : 'text-inkmuted'}`}>
+          {displayText}
+        </span>
+        <Icon name={open ? 'chevU' : 'chevD'} size={12} />
+      </button>
+      {open && (
+        <div
+          className={`absolute ${alignRight ? 'right-0' : 'left-0'} top-[calc(100%+4px)] z-[60] max-h-72 w-full min-w-[240px] overflow-auto rounded-md border border-linestrong bg-white py-1 shadow-pop`}
+        >
+          {selectAllMode ? (
+            <div className="flex items-center justify-between gap-2 border-b border-line px-2.5 py-1.5 text-[12px] font-medium text-ink">
+              <label className="flex cursor-pointer items-center gap-2 hover:text-brand">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={() => onChange(allSelected ? [] : options.map((o) => String(o.value)))}
+                  className="h-3.5 w-3.5 cursor-pointer accent-brand"
+                />
+                <span>Select All</span>
+              </label>
+              <button
+                type="button"
+                disabled={selectedIds.length === 0}
+                onClick={() => onChange([])}
+                className="text-[11.5px] font-semibold text-brand hover:underline disabled:cursor-not-allowed disabled:text-inkmuted disabled:no-underline"
+              >
+                Clear All
+              </button>
+            </div>
+          ) : (
+            <label className="flex cursor-pointer items-center gap-2 border-b border-line px-2.5 py-1.5 text-[12px] font-medium text-ink hover:bg-[#f4f7fb]">
+              <input
+                type="checkbox"
+                checked={selectedIds.length === 0}
+                onChange={() => onChange([])}
+                className="h-3.5 w-3.5 cursor-pointer accent-brand"
+              />
+              <span>{placeholder}</span>
+            </label>
+          )}
+          {options.map((b) => {
+            const checked = selectedSet.has(String(b.value));
+            return (
+              <label
+                key={b.value}
+                className="flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-[12px] text-ink hover:bg-[#f4f7fb]"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleOption(b.value)}
+                  className="h-3.5 w-3.5 cursor-pointer accent-brand"
+                />
+                <span className="truncate" title={b.label}>{b.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const LIBRARY_CARD_FIELD_OPTIONS = [
+  { value: 'group', label: 'Group Name' },
+  { value: 'ageBadge', label: 'Age Badge' },
+  { value: 'barcode', label: 'Barcode No.' },
+  { value: 'itemCode', label: 'Item Code' },
+  { value: 'itemName', label: 'Item Name' },
+  { value: 'qoh', label: 'Quantity (QOH)' },
+  { value: 'ageDays', label: 'Age (Days)' },
+  { value: 'rsp', label: 'RSP', pricingOnly: true },
+  { value: 'offer', label: 'Offer Price', pricingOnly: true },
+  { value: 'purchaseRate', label: 'Pur. Rate', pricingOnly: true },
+  { value: 'stockValue', label: 'Stock Val', pricingOnly: true },
+  { value: 'costPriceCode', label: 'Cost Price Code', pricingOnly: true },
+  { value: 'supplierCode', label: 'Sup. Code', pricingOnly: true },
+  { value: 'grcNo', label: 'GRC No.' },
+  { value: 'supplierDescription', label: 'Sup. Desc', superAdminOnly: true },
+  { value: 'locationName', label: 'Location' },
+  { value: 'printDescription', label: 'Print Desc' },
+  { value: 'stockUnits', label: 'View stock units' },
+];
+
 function money(value) {
   const n = Number(value);
   return new Intl.NumberFormat('en-IN', {
@@ -2390,15 +2527,15 @@ function GalleryCardPhoto({ card, onZoom, onHoverPreview }) {
   const showHover = (event) => {
     if (!isReady || !onHoverPreview) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    const popupW = Math.min(360, window.innerWidth - 24);
-    const popupH = Math.min(430, window.innerHeight - 24);
+    const popupW = Math.min(620, window.innerWidth - 32);
+    const popupH = Math.min(620, window.innerHeight - 32);
     const spaceRight = window.innerWidth - rect.right - 16;
     const left = spaceRight >= popupW
       ? rect.right + 12
       : rect.left - 16 >= popupW
         ? rect.left - popupW - 12
-        : Math.max(12, Math.min(rect.left, window.innerWidth - popupW - 12));
-    const top = Math.max(12, Math.min(rect.top, window.innerHeight - popupH - 12));
+        : Math.max(16, Math.min(rect.left + rect.width / 2 - popupW / 2, window.innerWidth - popupW - 16));
+    const top = Math.max(16, Math.min(rect.top - 40, window.innerHeight - popupH - 16));
     onHoverPreview({ card, src: source, label, left, top, width: popupW });
   };
 
@@ -2478,7 +2615,7 @@ function GalleryCardPhoto({ card, onZoom, onHoverPreview }) {
 
 function Card({
   card, onOpen, onZoom, onHoverPreview, showSupplier = false, compact = false,
-  canViewPurchasePricing = true, canViewSupplierDescription = false,
+  canViewPurchasePricing = true, canViewSupplierDescription = false, visibleFields = null,
 }) {
   const img = useImageWithFallback(compact ? '' : card.imageUrl);
   const showImage = !img.failed;
@@ -2489,6 +2626,25 @@ function Card({
   const ageBadge = AGE_BADGE_STYLES[ageCat] || 'bg-slate-50 text-slate-600 border-slate-200';
   const groupLabel = [safeText(card.groupName, ''), safeText(card.subGroupName, '')].filter(Boolean).join(' / ');
   const hasOffer = Number.isFinite(Number(card.offerPrice)) && Number(card.offerPrice) > 0;
+  const showFieldSet = compact && Array.isArray(visibleFields) ? new Set(visibleFields) : null;
+  const show = (key) => (showFieldSet ? showFieldSet.has(key) : true);
+  const showGroupRow = show('group') || (show('ageBadge') && Boolean(ageCat));
+  const showHeaderRow = show('barcode') || show('itemCode') || show('itemName');
+  const showQohRow = show('qoh') || show('ageDays');
+  const showDetailsList = (canViewPurchasePricing && (
+    show('rsp')
+    || (show('offer') && hasOffer)
+    || show('purchaseRate')
+    || show('stockValue')
+    || show('costPriceCode')
+    || show('supplierCode')
+  ))
+    || show('grcNo')
+    || (canViewSupplierDescription && show('supplierDescription'))
+    || show('locationName')
+    || show('printDescription');
+  const showUnitsButton = show('stockUnits');
+  const hasCompactBody = showGroupRow || showHeaderRow || showQohRow || showDetailsList || showUnitsButton;
   return (
     <article className={`min-w-0 overflow-hidden rounded-xl border border-line bg-white text-left shadow-sm transition hover:border-brand hover:shadow-md ${compact ? 'flex h-full flex-col' : ''}`}>
       {compact ? <GalleryCardPhoto key={JSON.stringify(card.imageCandidates || NO_PHOTOS)} card={card} onZoom={onZoom} onHoverPreview={onHoverPreview} /> : <button
@@ -2522,110 +2678,150 @@ function Card({
         ) : null}
       </button>}
 
-      {compact ? (
+      {compact ? (hasCompactBody ? (
         <div className="flex flex-1 flex-col gap-1 p-2">
-          <div className="flex items-start justify-between gap-1">
-            <span className="min-w-0 truncate text-[10.5px] font-semibold uppercase tracking-wide text-inkmuted" title={groupLabel}>
-              {groupLabel || '—'}
-            </span>
-            {ageCat ? (
-              <span className={`shrink-0 rounded border px-1.5 py-[1px] text-[10px] font-bold leading-tight ${ageBadge}`}>
-                {ageCat}
-              </span>
-            ) : null}
-          </div>
-
-          <div className="min-w-0">
-            <div className="flex items-center justify-between gap-1">
-              <span className="truncate font-mono text-[11px] font-bold text-ink" title={safeText(card.barcodeNo, '')}>
-                {safeText(card.barcodeNo)}
-              </span>
-              <span className="shrink-0 truncate text-[10.5px] font-bold text-brand" title={safeText(card.itemCode, '')}>
-                {safeText(card.itemCode)}
-              </span>
-            </div>
-            <p className="truncate text-[11px] font-medium text-ink" title={safeText(card.itemName, '')}>
-              {safeText(card.itemName || card.itemCode)}
-            </p>
-          </div>
-
-          <div className="flex items-center justify-between gap-1 rounded bg-[#f5f8fc] px-1.5 py-1 text-[11px]">
-            <span className="font-extrabold text-ink">
-              {formatCount(card.qoh)} <span className="text-[10px] font-bold">{safeText(card.uom, 'PC')}</span>
-            </span>
-            <span className="shrink-0 text-[10.5px] font-semibold text-inkmuted">
-              {ageDays === null ? '—' : `${ageDays} d`}
-            </span>
-          </div>
-
-          <dl className="space-y-[3px] border-t border-line pt-1 text-[10.5px] leading-tight">
-            <div className="flex items-center justify-between gap-1">
-              <dt className="shrink-0 text-inkmuted">RSP</dt>
-              <dd className="truncate text-right font-semibold text-ink">{money(card.rsp)}</dd>
-            </div>
-            {hasOffer ? (
-              <div className="flex items-center justify-between gap-1">
-                <dt className="shrink-0 text-emerald-700">Offer</dt>
-                <dd className="truncate text-right font-bold text-emerald-700">{money(card.offerPrice)}</dd>
-              </div>
-            ) : null}
-            {canViewPurchasePricing && (
-              <>
-                <div className="flex items-center justify-between gap-1">
-                  <dt className="shrink-0 text-inkmuted">Pur. Rate</dt>
-                  <dd className="truncate text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
-                </div>
-                <div className="flex items-center justify-between gap-1">
-                  <dt className="shrink-0 text-inkmuted">Stock Val</dt>
-                  <dd className="truncate text-right font-bold text-ink">{money(card.stockValue)}</dd>
-                </div>
-                <div className="flex items-center justify-between gap-1">
-                  <dt className="shrink-0 text-inkmuted">Cost Price Code</dt>
-                  <dd className="truncate text-right font-mono font-bold text-ink" title={safeText(card.costPriceCode, '')}>
-                    {safeText(card.costPriceCode)}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-1">
-                  <dt className="shrink-0 text-inkmuted">Sup. Code</dt>
-                  <dd className="truncate text-right font-medium text-ink" title={safeText(card.supplierCode, '')}>
-                    {safeText(card.supplierCode)}
-                  </dd>
-                </div>
-              </>
-            )}
-            <div className="flex items-center justify-between gap-1">
-              <dt className="shrink-0 text-inkmuted">GRC No.</dt>
-              <dd className="truncate text-right font-medium text-ink" title={safeText(card.grcNo, '')}>
-                {safeText(card.grcNo)}
-              </dd>
-            </div>
-            {canViewSupplierDescription && (
-              <div className="flex items-start justify-between gap-1">
-                <dt className="shrink-0 text-inkmuted">Sup. Desc</dt>
-                <dd className="min-w-0 truncate text-right text-ink" title={safeText(card.supplierDescription, '')}>
-                  {safeText(card.supplierDescription)}
-                </dd>
-              </div>
-            )}
-            <div className="flex items-center justify-between gap-1">
-              <dt className="shrink-0 text-inkmuted">Location</dt>
-              <dd className="min-w-0 truncate text-right font-medium text-ink" title={safeText(card.locationName, '')}>
-                {safeText(card.locationName)}
-              </dd>
-            </div>
+          {showGroupRow && (
             <div className="flex items-start justify-between gap-1">
-              <dt className="shrink-0 text-inkmuted">Print Desc</dt>
-              <dd className="min-w-0 truncate text-right text-ink" title={safeText(card.printDescription, '')}>
-                {safeText(card.printDescription)}
-              </dd>
+              {show('group') ? (
+                <span className="min-w-0 truncate text-[10.5px] font-semibold uppercase tracking-wide text-inkmuted" title={groupLabel}>
+                  {groupLabel || '—'}
+                </span>
+              ) : <span />}
+              {show('ageBadge') && ageCat ? (
+                <span className={`shrink-0 rounded border px-1.5 py-[1px] text-[10px] font-bold leading-tight ${ageBadge}`}>
+                  {ageCat}
+                </span>
+              ) : null}
             </div>
-          </dl>
+          )}
 
-          <button type="button" className="btn mt-auto w-full justify-center !px-2 !py-1 !text-[11px]" onClick={() => onOpen(card)}>
-            View stock units
-          </button>
+          {showHeaderRow && (
+            <div className="min-w-0">
+              {(show('barcode') || show('itemCode')) && (
+                <div className="flex items-center justify-between gap-1">
+                  {show('barcode') ? (
+                    <span className="truncate font-mono text-[11px] font-bold text-ink" title={safeText(card.barcodeNo, '')}>
+                      {safeText(card.barcodeNo)}
+                    </span>
+                  ) : <span />}
+                  {show('itemCode') ? (
+                    <span className="shrink-0 truncate text-[10.5px] font-bold text-brand" title={safeText(card.itemCode, '')}>
+                      {safeText(card.itemCode)}
+                    </span>
+                  ) : null}
+                </div>
+              )}
+              {show('itemName') && (
+                <p className="truncate text-[11px] font-medium text-ink" title={safeText(card.itemName, '')}>
+                  {safeText(card.itemName || card.itemCode)}
+                </p>
+              )}
+            </div>
+          )}
+
+          {showQohRow && (
+            <div className="flex items-center justify-between gap-1 rounded bg-[#f5f8fc] px-1.5 py-1 text-[11px]">
+              {show('qoh') ? (
+                <span className="font-extrabold text-ink">
+                  {formatCount(card.qoh)} <span className="text-[10px] font-bold">{safeText(card.uom, 'PC')}</span>
+                </span>
+              ) : <span />}
+              {show('ageDays') ? (
+                <span className="shrink-0 text-[10.5px] font-semibold text-inkmuted">
+                  {ageDays === null ? '—' : `${ageDays} d`}
+                </span>
+              ) : null}
+            </div>
+          )}
+
+          {showDetailsList && (
+            <dl className="space-y-[3px] border-t border-line pt-1 text-[10.5px] leading-tight">
+              {canViewPurchasePricing && (
+                <>
+                  {show('rsp') && (
+                    <div className="flex items-center justify-between gap-1">
+                      <dt className="shrink-0 text-inkmuted">RSP</dt>
+                      <dd className="truncate text-right font-semibold text-ink">{money(card.rsp)}</dd>
+                    </div>
+                  )}
+                  {show('offer') && hasOffer ? (
+                    <div className="flex items-center justify-between gap-1">
+                      <dt className="shrink-0 text-emerald-700">Offer</dt>
+                      <dd className="truncate text-right font-bold text-emerald-700">{money(card.offerPrice)}</dd>
+                    </div>
+                  ) : null}
+                  {show('purchaseRate') && (
+                    <div className="flex items-center justify-between gap-1">
+                      <dt className="shrink-0 text-inkmuted">Pur. Rate</dt>
+                      <dd className="truncate text-right font-semibold text-ink">{money(card.purchaseRate)}</dd>
+                    </div>
+                  )}
+                  {show('stockValue') && (
+                    <div className="flex items-center justify-between gap-1">
+                      <dt className="shrink-0 text-inkmuted">Stock Val</dt>
+                      <dd className="truncate text-right font-bold text-ink">{money(card.stockValue)}</dd>
+                    </div>
+                  )}
+                  {show('costPriceCode') && (
+                    <div className="flex items-center justify-between gap-1">
+                      <dt className="shrink-0 text-inkmuted">Cost Price Code</dt>
+                      <dd className="truncate text-right font-mono font-bold text-ink" title={safeText(card.costPriceCode, '')}>
+                        {safeText(card.costPriceCode)}
+                      </dd>
+                    </div>
+                  )}
+                  {show('supplierCode') && (
+                    <div className="flex items-center justify-between gap-1">
+                      <dt className="shrink-0 text-inkmuted">Sup. Code</dt>
+                      <dd className="truncate text-right font-medium text-ink" title={safeText(card.supplierCode, '')}>
+                        {safeText(card.supplierCode)}
+                      </dd>
+                    </div>
+                  )}
+                </>
+              )}
+              {show('grcNo') && (
+                <div className="flex items-center justify-between gap-1">
+                  <dt className="shrink-0 text-inkmuted">GRC No.</dt>
+                  <dd className="truncate text-right font-medium text-ink" title={safeText(card.grcNo, '')}>
+                    {safeText(card.grcNo)}
+                  </dd>
+                </div>
+              )}
+              {canViewSupplierDescription && show('supplierDescription') && (
+                <div className="flex items-start justify-between gap-1">
+                  <dt className="shrink-0 text-inkmuted">Sup. Desc</dt>
+                  <dd className="min-w-0 truncate text-right text-ink" title={safeText(card.supplierDescription, '')}>
+                    {safeText(card.supplierDescription)}
+                  </dd>
+                </div>
+              )}
+              {show('locationName') && (
+                <div className="flex items-center justify-between gap-1">
+                  <dt className="shrink-0 text-inkmuted">Location</dt>
+                  <dd className="min-w-0 truncate text-right font-medium text-ink" title={safeText(card.locationName, '')}>
+                    {safeText(card.locationName)}
+                  </dd>
+                </div>
+              )}
+              {show('printDescription') && (
+                <div className="flex items-start justify-between gap-1">
+                  <dt className="shrink-0 text-inkmuted">Print Desc</dt>
+                  <dd className="min-w-0 truncate text-right text-ink" title={safeText(card.printDescription, '')}>
+                    {safeText(card.printDescription)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
+
+          {showUnitsButton && (
+            <button type="button" className="btn mt-auto w-full justify-center !px-2 !py-1 !text-[11px]" onClick={() => onOpen(card)}>
+              View stock units
+            </button>
+          )}
         </div>
-      ) : (
+      ) : null) : (
         <div className="space-y-4 p-4 sm:p-5">
           <section>
             <div className="text-xs font-bold uppercase tracking-[0.12em] text-brand">
@@ -2790,20 +2986,30 @@ function Card({
 
 
 function UnitsDrawer({
-  card, business, location, finYear, allLocations, zeroStock = false, grcNo = '', stockImageReport, canViewPurchasePricing = true, onClose,
+  card, business, businessIds = [], location, finYear, allLocations, zeroStock = false, grcNo = '', stockImageReport, canViewPurchasePricing = true, onClose,
 }) {
   const [state, setState] = useState({ loading: true, units: [], note: '', error: '' });
   const showCost = stockImageReport || canViewPurchasePricing;
+  const bizKey = Array.isArray(businessIds) ? businessIds.filter(Boolean).join(',') : '';
 
   useEffect(() => {
     let off = false;
+    const isCombined = !stockImageReport && Boolean(card.combined);
     const q = new URLSearchParams({
       units: '1',
       itemCode: card.itemCode || '',
-      business: stockImageReport ? (business || '') : (card.businessId || business || ''),
       location: location || '',
       finYear: finYear || '',
     });
+    if (stockImageReport) {
+      q.set('business', business || '');
+    } else if (isCombined) {
+      q.set('combined', '1');
+      if (bizKey) q.set('businessIds', bizKey);
+      else q.set('allCompanies', '1');
+    } else {
+      q.set('business', card.businessId || business || '');
+    }
     if (allLocations) q.set('allLocations', '1');
     if (!stockImageReport && zeroStock) q.set('zeroStock', '1');
     if (!stockImageReport && String(grcNo || '').trim()) q.set('grcNo', String(grcNo).trim());
@@ -2813,7 +3019,7 @@ function UnitsDrawer({
     } else {
       if (card.barcodeNo) q.set('barcodeNo', card.barcodeNo);
       if (card.stockRowId) q.set('stockRowId', card.stockRowId);
-      q.set('stockLocationId', card.locationId || '');
+      if (!isCombined) q.set('stockLocationId', card.locationId || '');
       q.set('stockUom', card.uom || 'PC');
     }
     fetch('/api/reports/stock-gallery?' + q.toString(), { cache: 'no-store' })
@@ -2825,7 +3031,7 @@ function UnitsDrawer({
       })
       .catch(() => { if (!off) setState({ loading: false, units: [], note: '', error: 'Could not reach the server.' }); });
     return () => { off = true; };
-  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.businessId, card.locationId, card.uom, business, location, finYear, allLocations, zeroStock, grcNo, stockImageReport]);
+  }, [card.itemCode, card.itemId, card.barcodeNo, card.stockRowId, card.businessId, card.locationId, card.uom, card.combined, business, bizKey, location, finYear, allLocations, zeroStock, grcNo, stockImageReport]);
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
@@ -2861,7 +3067,7 @@ function UnitsDrawer({
                 <th className="text-right">Qty / UOM</th>
                 {showCost && <th className="text-right">Cost</th>}
                 {!stockImageReport && showCost && <th className="text-right">Value</th>}
-                <th className="text-right">RSP</th>
+                {showCost && <th className="text-right">RSP</th>}
                 <th className="text-right">Age</th>
                 {!stockImageReport && <th>Location</th>}
                 <th>Received</th>
@@ -2869,7 +3075,7 @@ function UnitsDrawer({
             </thead>
             <tbody>
               {state.units.length === 0 && (
-                <tr><td colSpan={stockImageReport ? 6 : (showCost ? 10 : 8)} className="dt-empty">No units in stock.</td></tr>
+                <tr><td colSpan={stockImageReport ? 6 : (showCost ? 10 : 7)} className="dt-empty">No units in stock.</td></tr>
               )}
               {state.units.map((u) => (
                 <tr key={u.id || `${u.barcodeNo}-${u.stockDate || ''}`}>
@@ -2879,7 +3085,7 @@ function UnitsDrawer({
                   <td className="text-right">{u.qty} {safeText(u.uom, 'PC')}</td>
                   {showCost && <td className="text-right">{Number(u.cost || 0).toFixed(2)}</td>}
                   {!stockImageReport && showCost && <td className="text-right">{Number(u.value || 0).toFixed(2)}</td>}
-                  <td className="text-right">{Number(u.rsp || 0).toFixed(2)}</td>
+                  {showCost && <td className="text-right">{Number(u.rsp || 0).toFixed(2)}</td>}
                   <td className="text-right">{u.age === null || u.age === undefined ? '-' : u.age}</td>
                   {!stockImageReport && <td>{u.locationName || u.locationId || 'Unassigned'}</td>}
                   <td>{u.stockDate ? String(u.stockDate).slice(0, 10) : '-'}</td>
@@ -2900,7 +3106,7 @@ function UnitsDrawer({
                       {state.units.reduce((total, unit) => total + Number(unit.value || 0), 0).toFixed(2)}
                     </td>
                   )}
-                  <td colSpan={4} />
+                  <td colSpan={showCost ? 4 : 3} />
                 </tr>
               </tfoot>
             )}
@@ -3179,7 +3385,20 @@ export default function StockGallery({ stockImageReport = false }) {
   const [preview, setPreview] = useState(null);
   const [hoverPreview, setHoverPreview] = useState(null);
   const [previewZoomed, setPreviewZoomed] = useState(false);
+  const [visibleCardFields, setVisibleCardFields] = useState([]);
   const [exporting, setExporting] = useState('');
+
+  const cardFieldOptions = useMemo(
+    () => LIBRARY_CARD_FIELD_OPTIONS.filter((opt) => (
+      (!opt.pricingOnly || canViewPurchasePricing)
+      && (!opt.superAdminOnly || canViewSupplierDescription)
+    )),
+    [canViewPurchasePricing, canViewSupplierDescription],
+  );
+  const activeCardFields = useMemo(() => {
+    const allowed = new Set(cardFieldOptions.map((o) => o.value));
+    return visibleCardFields.filter((k) => allowed.has(k));
+  }, [visibleCardFields, cardFieldOptions]);
 
   const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
 
@@ -3562,10 +3781,8 @@ export default function StockGallery({ stockImageReport = false }) {
       ...(canViewPurchasePricing ? [
         { h: 'Purchase Rate', get: (c) => Number(c.purchaseRate || 0).toFixed(2), num: true },
         { h: 'Cost Price Code', get: (c) => safeText(c.costPriceCode, '') },
-      ] : []),
-      { h: 'RSP', get: (c) => Number(c.rsp || 0).toFixed(2), num: true },
-      { h: 'Offer Price', get: (c) => (Number(c.offerPrice || 0) > 0 ? Number(c.offerPrice).toFixed(2) : ''), num: true },
-      ...(canViewPurchasePricing ? [
+        { h: 'RSP', get: (c) => Number(c.rsp || 0).toFixed(2), num: true },
+        { h: 'Offer Price', get: (c) => (Number(c.offerPrice || 0) > 0 ? Number(c.offerPrice).toFixed(2) : ''), num: true },
         { h: 'Stock Value', get: (c) => Number(c.stockValue || 0).toFixed(2), num: true },
       ] : []),
       { h: 'Age (days)', get: (c) => (c.age === null || c.age === undefined ? '' : c.age), num: true },
@@ -3754,8 +3971,7 @@ export default function StockGallery({ stockImageReport = false }) {
               {error && <div className="flash flash-err mb-2 !py-1.5 !text-[12px]">{error}</div>}
               <div className="grid grid-cols-1 gap-x-2 gap-y-1.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
                 <ReportField label="Business Company" compact>
-                  <MultiSelect
-                    mode="multi"
+                  <CheckboxDropdown
                     options={meta.businesses}
                     loading={!meta.loaded}
                     value={draft.businessIds}
@@ -4106,6 +4322,17 @@ export default function StockGallery({ stockImageReport = false }) {
         <div className="mb-2.5 flex flex-wrap items-center gap-2">
         <span className="text-[13px] font-semibold">Total Products {formatCount(total)}</span>
         <span className="flex-1" />
+        {!stockImageReport && (
+          <CheckboxDropdown
+            options={cardFieldOptions}
+            value={activeCardFields}
+            selectAllMode
+            alignRight
+            buttonWidthClass="w-[165px]"
+            formatSummary={(_labels, count) => `Card Fields (${count})`}
+            onChange={setVisibleCardFields}
+          />
+        )}
         <label className="flex items-center gap-2 text-[12px] text-inkmuted">
           Sort
           <select
@@ -4168,6 +4395,7 @@ export default function StockGallery({ stockImageReport = false }) {
               compact={!stockImageReport}
               canViewPurchasePricing={stockImageReport || canViewPurchasePricing}
               canViewSupplierDescription={!stockImageReport && canViewSupplierDescription}
+              visibleFields={!stockImageReport ? activeCardFields : null}
               onHoverPreview={setHoverPreview}
               onZoom={(card) => {
                 setHoverPreview(null);
@@ -4195,6 +4423,7 @@ export default function StockGallery({ stockImageReport = false }) {
         <UnitsDrawer
           card={open}
           business={stockImageReport ? business : (open.businessId || business)}
+          businessIds={stockImageReport ? [] : (Array.isArray(applied?.businessIds) ? applied.businessIds : [])}
           location={stockImageReport ? (applied?.location || location) : (Array.isArray(applied?.location) ? applied.location.join(',') : '')}
           finYear={finYear}
           allLocations={stockImageReport ? (!isLocationLocked && !applied?.location) : (!applied?.location?.length)}
@@ -4239,6 +4468,7 @@ export default function StockGallery({ stockImageReport = false }) {
               alignItems: 'center',
               justifyContent: 'center',
               padding: '8px',
+              height: 'min(560px, calc(100vh - 104px))',
             }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -4247,10 +4477,8 @@ export default function StockGallery({ stockImageReport = false }) {
               alt={hoverPreview.label}
               style={{
                 display: 'block',
-                maxWidth: '100%',
-                maxHeight: '340px',
-                width: 'auto',
-                height: 'auto',
+                width: '100%',
+                height: '100%',
                 objectFit: 'contain',
                 borderRadius: '6px',
               }}
@@ -4334,4 +4562,3 @@ export default function StockGallery({ stockImageReport = false }) {
     </>
   );
 }
-
