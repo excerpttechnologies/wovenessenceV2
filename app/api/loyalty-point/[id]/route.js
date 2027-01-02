@@ -9,7 +9,7 @@ import { screenDenial, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { validate } from '@/lib/validate';
 import { FIELDS } from '@/app/admin/setting/loyaltypoint/fields';
-import { normalizeSchemeRow, validateSchemeRules } from '@/lib/loyalty';
+import { normalizeSchemeRow, validateSchemeRules, validateLoyaltyApplicability } from '@/lib/loyalty';
 
 const LOYALTY_POINT = { screen: SCREENS.LOYALTY_POINT, label: 'loyalty point settings' };
 
@@ -70,7 +70,21 @@ export async function PUT(req, { params }) {
 
   const { errors, doc } = validate(FIELDS, body.data || {});
   validateSchemeRules(doc, errors);
+
+  const rawApp = body.data?.applicability && typeof body.data.applicability === 'object'
+    ? body.data.applicability
+    : body.data;
+  const appCheck = await validateLoyaltyApplicability({
+    businessIds: rawApp?.applicableBusinessIds ?? (existing.applicabilityConfigured ? existing.applicableBusinessIds : []),
+    locationIds: rawApp?.applicableLocationIds ?? (existing.applicabilityConfigured ? existing.applicableLocationIds : []),
+  });
+  if (!appCheck.ok) errors.applicability = appCheck.error;
+
   if (Object.keys(errors).length > 0) return json({ errors }, 422);
+
+  doc.applicableBusinessIds = appCheck.applicableBusinessIds;
+  doc.applicableLocationIds = appCheck.applicableLocationIds;
+  doc.applicabilityConfigured = true;
 
   const updated = await LoyaltyPoint.findByIdAndUpdate(
     id,

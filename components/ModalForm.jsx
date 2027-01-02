@@ -112,21 +112,29 @@ export default function ModalForm({ cfg, slug, onClose, onSaved, recordId = null
           </button>
         </div>
 
-        <div className="px-4 py-4">
+        <div className="max-h-[80vh] overflow-y-auto px-4 py-4">
           {loading && <div className="flash">Loading...</div>}
           {formError && <div className="flash flash-err">{formError}</div>}
           <div className={'grid gap-x-4 gap-y-3 ' + (cfg.modalWide ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-2')}>
             {(cfg.fields || []).filter((f) => !cfg.isFieldVisible || cfg.isFieldVisible(f, data)).map((f) => {
               const add = cfg.quickAdds?.[f.k];
               return (
-                <div key={f.k} className={(f.span === 'all' && !cfg.modalWide ? 'col-span-2 ' : '') + (add ? 'flex items-end gap-1.5' : '')}>
+                <div key={f.k} className={(f.span === 'all' ? (cfg.modalWide ? 'md:col-span-3 ' : 'col-span-2 ') : '') + (add ? 'flex items-end gap-1.5' : '')}>
                   {f.sectionTitle && (
                     <div className="mb-2 mt-1 border-t border-line pt-3 text-[12px] font-bold uppercase tracking-wide text-ink">
                       {f.sectionTitle}
                     </div>
                   )}
                   <div className={add ? 'min-w-0 flex-1' : ''}>
-                    <Field f={f} value={data[f.k]} error={errors[f.k]} onChange={set} />
+                    {f.render
+                      ? f.render({
+                        value: data[f.k],
+                        onChange: (v) => set(f.k, v),
+                        data,
+                        setData,
+                        error: errors[f.k],
+                      })
+                      : <Field f={f} value={data[f.k]} error={errors[f.k]} onChange={set} />}
                   </div>
                   {add && (
                     <button

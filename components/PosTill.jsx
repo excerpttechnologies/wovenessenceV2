@@ -22276,12 +22276,12 @@ function PosTillSession() {
   const [loyalty, setLoyalty] = useState(null);
   const [redeemPoints, setRedeemPoints] = useState(0);
 
-  /* Clear any applied redemption immediately on business/customer switch so
-     stale values from the previous customer can never leak while re-checking. */
+  /* Clear any applied redemption immediately on business/location/customer switch so
+     stale values from the previous location or customer can never leak while re-checking. */
   useEffect(() => {
     setRedeemPoints(0);
     setLoyalty(null);
-  }, [business, customer]);
+  }, [business, location, customer]);
 
   useEffect(() => {
     if (!business || !canReadCustomer) { setLoyalty(null); return undefined; }
@@ -22289,6 +22289,7 @@ function PosTillSession() {
     let off = false;
     const qs = new URLSearchParams({
       business,
+      location: location || '',
       customer: customer === 'walkin' ? '' : customer,
       amount: String(netAmount || 0),
     });
@@ -22303,7 +22304,7 @@ function PosTillSession() {
       .catch(() => { if (!off) setLoyalty(null); });
 
     return () => { off = true; };
-  }, [business, customer, netAmount, saleDate, canReadCustomer]);
+  }, [business, location, customer, netAmount, saleDate, canReadCustomer]);
 
   /* Eligible only when BOTH global loyalty is active AND the customer's
      Contact Type has loyaltyPointsApplicable enabled. */

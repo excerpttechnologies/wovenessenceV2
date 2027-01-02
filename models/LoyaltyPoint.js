@@ -38,6 +38,23 @@ const LoyaltyPointSchema = new mongoose.Schema(
     fromDate: { type: Date, default: null },
     toDate: { type: Date, default: null },
     loyaltyPointsApplicable: { type: String, default: "Yes" },
+    /* Explicit business & location applicability (02-01-2027).
+       Once applicabilityConfigured === true:
+         - Empty applicableLocationIds strictly means "applies NOWHERE".
+         - Eligibility checks exact locationId membership in applicableLocationIds,
+           so selecting a business never overrides a deselected location, and newly
+           added businesses/locations are never automatically eligible.
+       Legacy docs created before this change (applicabilityConfigured !== true)
+       preserve their existing businessId behaviour until migrated. */
+    applicableBusinessIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'business' }],
+      default: [],
+    },
+    applicableLocationIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'companyLocation' }],
+      default: [],
+    },
+    applicabilityConfigured: { type: Boolean, default: true },
   },
   { timestamps: true }
 );

@@ -1828,6 +1828,7 @@ export const POST = handler(async (req) => {
   const resolution = doc.customerId
     ? await resolveCustomerLoyalty({
         businessId: doc.businessId,
+        locationId: doc.locationId,
         customerId: doc.customerId,
         date: doc.date,
       })

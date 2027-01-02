@@ -43,6 +43,7 @@ export async function GET(req) {
   if (denied) return json({ error: denied.message, code: denied.code }, 403);
 
   const txDate = sp.get('date') || new Date();
+  const location = (sp.get('location') || sp.get('locationId') || '').trim();
   const customer = (sp.get('customer') || '').trim();
   const amount = Number(sp.get('amount') || 0);
 
@@ -59,6 +60,7 @@ export async function GET(req) {
 
   const resolution = await resolveCustomerLoyalty({
     businessId: sp.get('business'),
+    locationId: location,
     customerId: customer,
     date: txDate,
   });
