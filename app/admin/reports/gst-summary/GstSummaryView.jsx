@@ -36348,10 +36348,10 @@ export default function GstSummaryView() {
               title="GSTR-1 Excel in the official government template (GST Offline Tool) - one file per GSTIN">
               <Icon name="file" size={14} /> {allExporting ? 'Downloading…' : 'Download All Excel'}
             </button>
-            <button type="button" className="btn" onClick={exportAllJson} disabled={allExporting}
+            {/* <button type="button" className="btn" onClick={exportAllJson} disabled={allExporting}
               title="Download all 23 reports in one JSON file">
               <Icon name="file" size={14} /> {allExporting ? 'Downloading…' : 'Download All JSON'}
-            </button>
+            </button> */}
             <input type="email" className="f-input !w-[240px]" placeholder="Enter email address"
               value={emailTo} onChange={(e) => { setEmailTo(e.target.value); setEmailMsg(''); }}
               onKeyDown={(e) => { if (e.key === 'Enter') sendEmail(); }} />
