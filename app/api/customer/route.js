@@ -8,7 +8,7 @@
 
 // import ContactType from '@/models/ContactType';
 // import { nextContactId } from '@/lib/contactId';
-import { isContactTypeApplicable } from '@/lib/contactTypeApplicability';
+// import { isContactTypeApplicable } from '@/lib/contactTypeApplicability';
 
 // const FIELDS = TABS.flatMap((t) => (t.sections || []).flatMap((s) => [
 //   ...(s.fields || []),
