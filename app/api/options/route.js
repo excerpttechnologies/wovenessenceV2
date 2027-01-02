@@ -12384,6 +12384,7 @@ import { isCashierRole } from '@/lib/roles';
 import { cashierOptionAllowed } from '@/lib/cashierApi';
 import { getSessionLocationAccess, resolveAuthorizedScope } from '@/lib/locationAccess';
 import { contactTypeDisplayName, contactTypeOption, distinctContactTypeOptions } from '@/lib/contactTypeLabels';
+import { isContactTypeApplicable } from '@/lib/contactTypeApplicability';
 import {
   screenDenialAnyAction,
   effectivePermissions,
@@ -13189,17 +13190,20 @@ export async function GET(req) {
   }
 
   if (ref.startsWith('contact-type-') && entry.where?.contactType) {
-    const projection = 'name contactType status businessId loyaltySchemeId';
-    const rows = await Model.find({ ...filter, ...entry.where }).select(projection).lean();
-    const options = distinctContactTypeOptions(rows, {
-      businessId: sp.get('business') || '',
+    const projection = 'name contactType status businessId loyaltySchemeId applicableBusinessIds applicableLocationIds applicabilityConfigured';
+    const rawRows = await Model.find({ ...filter, ...entry.where }).select(projection).lean();
+    const reqBusiness = sp.get('business') || '';
+    const reqLocation = sp.get('location') || sp.get('locationId') || '';
+    const applicableRows = rawRows.filter((row) => isContactTypeApplicable(row, reqBusiness, reqLocation));
+    const options = distinctContactTypeOptions(applicableRows, {
+      businessId: reqBusiness,
       query: sp.get('q') || '',
     }).slice(0, 200);
     const selectedId = sp.get('selectedTypeId');
     if (selectedId && isValidObjectId(selectedId) && !options.some((option) => option.value === selectedId)) {
       // Older contacts can point at a duplicate, inactive, or wrong-kind type.
       // Resolve its label under the same access scope for display only.
-      const selected = rows.find((row) => String(row._id) === selectedId)
+      const selected = rawRows.find((row) => String(row._id) === selectedId)
         || await Model.findOne({ ...filter, _id: selectedId }).select(projection).lean();
       if (selected) options.push({ ...contactTypeOption(selected), selectionOnly: true });
     }

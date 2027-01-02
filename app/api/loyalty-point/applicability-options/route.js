@@ -21,13 +21,16 @@ export async function GET() {
   await dbConnect();
 
   let denied = null;
-  for (const action of [PERM.READ, PERM.CREATE, PERM.UPDATE]) {
-    denied = await screenDenial({
-      session,
-      screen: SCREENS.LOYALTY_POINT,
-      label: 'loyalty point settings',
-      action,
-    });
+  for (const screen of [SCREENS.LOYALTY_POINT, SCREENS.CONTACT_TYPE]) {
+    for (const action of [PERM.READ, PERM.CREATE, PERM.UPDATE]) {
+      denied = await screenDenial({
+        session,
+        screen,
+        label: screen === SCREENS.CONTACT_TYPE ? 'contact types' : 'loyalty point settings',
+        action,
+      });
+      if (!denied) break;
+    }
     if (!denied) break;
   }
   if (denied) return json({ error: denied.message, code: denied.code }, 403);

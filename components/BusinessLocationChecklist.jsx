@@ -31,10 +31,20 @@ function IndeterminateCheckbox({ checked, indeterminate, onChange, disabled, lab
   );
 }
 
-export default function BusinessLocationChecklist({ value, onChange, error, disabled = false }) {
+export default function BusinessLocationChecklist({
+  value,
+  onChange,
+  error,
+  disabled = false,
+  searchable = true,
+  showLocationPrefixes = false,
+  defaultPrefix = '',
+  helperText = 'If no business/location is selected, this configuration will not apply anywhere. Newly added businesses or locations are not automatically eligible.',
+}) {
   const [businesses, setBusinesses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState('');
+  const [search, setSearch] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -59,13 +69,25 @@ export default function BusinessLocationChecklist({ value, onChange, error, disa
   }, []);
 
   const selectedLocSet = new Set(Array.isArray(value?.applicableLocationIds) ? value.applicableLocationIds.map(String) : []);
+  const locationPrefixes = value?.locationPrefixes && typeof value.locationPrefixes === 'object' ? value.locationPrefixes : {};
   const allLocationIds = businesses.flatMap((b) => (b.locations || []).map((l) => l.id));
   const selectedCount = allLocationIds.filter((id) => selectedLocSet.has(id)).length;
   const totalCount = allLocationIds.length;
   const allChecked = totalCount > 0 && selectedCount === totalCount;
   const someChecked = selectedCount > 0 && selectedCount < totalCount;
 
-  function emit(nextLocSet) {
+  const q = search.trim().toLowerCase();
+  const visibleBusinesses = q
+    ? businesses
+      .map((biz) => {
+        const bizMatch = biz.name.toLowerCase().includes(q);
+        const locs = bizMatch ? (biz.locations || []) : (biz.locations || []).filter((l) => l.name.toLowerCase().includes(q));
+        return bizMatch || locs.length ? { ...biz, locations: locs } : null;
+      })
+      .filter(Boolean)
+    : businesses;
+
+  function emit(nextLocSet, nextPrefixes = locationPrefixes) {
     const nextLocIds = [...nextLocSet];
     const nextBizIds = [];
     for (const biz of businesses) {
@@ -74,11 +96,25 @@ export default function BusinessLocationChecklist({ value, onChange, error, disa
         nextBizIds.push(biz.id);
       }
     }
+    const cleanPrefixes = {};
+    for (const [k, v] of Object.entries(nextPrefixes || {})) {
+      if (nextLocSet.has(k) && String(v ?? '').trim()) {
+        cleanPrefixes[k] = String(v);
+      }
+    }
     onChange({
       applicableLocationIds: nextLocIds,
       applicableBusinessIds: nextBizIds,
       applicabilityConfigured: true,
+      ...(showLocationPrefixes ? { locationPrefixes: cleanPrefixes } : {}),
     });
+  }
+
+  function updatePrefix(locId, nextVal) {
+    const nextPrefixes = { ...locationPrefixes };
+    if (String(nextVal ?? '').trim()) nextPrefixes[locId] = nextVal;
+    else delete nextPrefixes[locId];
+    emit(selectedLocSet, nextPrefixes);
   }
 
   function toggleAll(checked) {
@@ -138,6 +174,16 @@ export default function BusinessLocationChecklist({ value, onChange, error, disa
               onChange={toggleAll}
               label={<span className="text-[13px] font-semibold text-ink">Select All</span>}
             />
+            {searchable && (
+              <input
+                type="search"
+                className="f-input !h-[28px] !w-[180px] text-[12px]"
+                placeholder="Search business/location…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                disabled={disabled}
+              />
+            )}
             <div className="flex items-center gap-2 text-[12px]">
               <button
                 type="button"
@@ -160,7 +206,9 @@ export default function BusinessLocationChecklist({ value, onChange, error, disa
           </div>
 
           <div className="max-h-[260px] divide-y divide-line overflow-y-auto px-3 py-1">
-            {businesses.map((biz) => {
+            {visibleBusinesses.length === 0 ? (
+              <div className="py-4 text-center text-[12.5px] text-inkmuted">No matching business or location.</div>
+            ) : visibleBusinesses.map((biz) => {
               const locs = biz.locations || [];
               const checkedCount = locs.filter((l) => selectedLocSet.has(l.id)).length;
               const bizAll = locs.length > 0 && checkedCount === locs.length;
@@ -188,21 +236,36 @@ export default function BusinessLocationChecklist({ value, onChange, error, disa
                   </div>
                   {locs.length > 0 && (
                     <div className="mt-1.5 grid grid-cols-1 gap-1.5 pl-6 sm:grid-cols-2">
-                      {locs.map((loc) => (
-                        <label
-                          key={loc.id}
-                          className={`inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-ink select-none ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
-                        >
-                          <input
-                            type="checkbox"
-                            className="h-3.5 w-3.5 accent-[#0c2340]"
-                            checked={selectedLocSet.has(loc.id)}
-                            disabled={disabled}
-                            onChange={(e) => toggleLocation(loc.id, e.target.checked)}
-                          />
-                          <span className="truncate" title={loc.name}>{loc.name}</span>
-                        </label>
-                      ))}
+                      {locs.map((loc) => {
+                        const isChecked = selectedLocSet.has(loc.id);
+                        return (
+                          <div key={loc.id} className="flex items-center justify-between gap-2">
+                            <label
+                              className={`inline-flex min-w-0 cursor-pointer items-center gap-2 text-[12.5px] text-ink select-none ${disabled ? 'opacity-60 cursor-not-allowed' : ''}`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="h-3.5 w-3.5 shrink-0 accent-[#0c2340]"
+                                checked={isChecked}
+                                disabled={disabled}
+                                onChange={(e) => toggleLocation(loc.id, e.target.checked)}
+                              />
+                              <span className="truncate" title={loc.name}>{loc.name}</span>
+                            </label>
+                            {showLocationPrefixes && isChecked && (
+                              <input
+                                type="text"
+                                className="f-input !h-[24px] !w-[76px] shrink-0 text-[11px]"
+                                placeholder={defaultPrefix || 'Prefix'}
+                                title={`Optional prefix override for ${loc.name}`}
+                                value={locationPrefixes[loc.id] || ''}
+                                disabled={disabled}
+                                onChange={(e) => updatePrefix(loc.id, e.target.value)}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -213,7 +276,7 @@ export default function BusinessLocationChecklist({ value, onChange, error, disa
       )}
 
       <p className="mt-1.5 text-[11.5px] text-inkmuted">
-        If no business/location is selected, this scheme will not apply anywhere. Newly added businesses or locations are not automatically eligible.
+        {helperText}
       </p>
       {error && <div className="mt-1 text-[12px] text-[#c0392b]">{error}</div>}
     </div>

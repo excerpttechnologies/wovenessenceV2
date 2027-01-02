@@ -8,6 +8,7 @@
 
 // import ContactType from '@/models/ContactType';
 // import { nextContactId } from '@/lib/contactId';
+import { isContactTypeApplicable } from '@/lib/contactTypeApplicability';
 
 // const FIELDS = TABS.flatMap((t) => (t.sections || []).flatMap((s) => [
 //   ...(s.fields || []),
@@ -97,7 +98,7 @@
 
 //   /* stamped here, never taken from the client */
 //   doc.contactKind = 'Customer';
-//   doc.contactId = await nextContactId(ContactType, doc.typeId);
+//   doc.contactId = await nextContactId(ContactType, doc.typeId, customerLocId);
 
 //   const created = await Customer.create(doc);
 //   return json({
@@ -138,6 +139,7 @@ import { TABS } from '@/app/admin/contact/customer/tabs';
 import ContactType from '@/models/ContactType';
 import { ROLES } from '@/models/User';
 import { nextContactId } from '@/lib/contactId';
+import { isContactTypeApplicable } from '@/lib/contactTypeApplicability';
 import { screenDenial, screenDenialAnyAction, SCREENS, ACTIONS as PERM } from '@/lib/screenPermission';
 import { resolveAuthorizedScope, scopeErrorResponse } from '@/lib/locationAccess';
 import { sortedPage } from '@/lib/listSort';
@@ -398,22 +400,34 @@ export async function POST(req) {
       || (body.business && isValidObjectId(body.business) ? String(body.business) : '');
     const posTypes = await ContactType.find({
       contactType: 'Customer',
+      status: { $nin: ['Inactive', 'inactive'] },
       name: { $regex: '^\\s*pos\\b', $options: 'i' },
-      ...(typeBusinessId ? { businessId: typeBusinessId } : {}),
-    }).select('_id name').lean();
-    /* "POS CUSTOMER" exactly, when the business has one, wins over any other
-       type that merely starts with POS. */
-    const posType = posTypes.find((t) => /^\s*pos\s*customer\s*$/i.test(String(t.name || '')))
-      || posTypes[0];
+    }).select('_id name businessId').lean();
+    /* Prefer exact "POS CUSTOMER" matching the current business, then global
+       (businessId: null), then any other shared POS CUSTOMER across branches. */
+    const rankPos = (t) => {
+      const exact = /^\s*pos\s*customer\s*$/i.test(String(t.name || '')) ? 0 : 1;
+      const owner = String(t.businessId || '');
+      const scopeRank = typeBusinessId && owner === typeBusinessId ? 0 : !owner ? 1 : 2;
+      return exact * 10 + scopeRank;
+    };
+    const posType = [...posTypes].sort((a, b) => rankPos(a) - rankPos(b) || String(a._id).localeCompare(String(b._id)))[0];
     if (posType) doc.typeId = posType._id;
   }
 
-  /* Whatever the role, a supplied type must be a real Customer contact type -
-     never trust the id the client sent. */
+  /* Whatever the role, a supplied type must be a real Customer contact type
+     applicable to this business/location - never trust the id the client sent. */
+  const customerBizId = doc.businessId || body.business || '';
+  const customerLocId = doc.createdLocationId || body.location || '';
   if (doc.typeId) {
-    const typeOk = await ContactType.exists({ _id: doc.typeId, contactType: 'Customer' });
-    if (!typeOk) {
+    const typeDoc = await ContactType.findOne({ _id: doc.typeId, contactType: 'Customer' })
+      .select('_id businessId applicableBusinessIds applicableLocationIds applicabilityConfigured')
+      .lean();
+    if (!typeDoc) {
       return json({ errors: { typeId: 'Select a valid customer type.' } }, 422);
+    }
+    if (!isContactTypeApplicable(typeDoc, customerBizId, customerLocId)) {
+      return json({ errors: { typeId: 'Selected customer type is not applicable for this business location.' } }, 422);
     }
   }
 
@@ -478,7 +492,7 @@ export async function POST(req) {
     }
   }
 
-  doc.contactId = await nextContactId(ContactType, doc.typeId);
+  doc.contactId = await nextContactId(ContactType, doc.typeId, customerLocId);
 
   const created = await Customer.create(doc);
   return json({
