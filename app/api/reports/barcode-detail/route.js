@@ -46,6 +46,21 @@ import { resolveBarcodePma } from '@/lib/barcodePma';
    origin corrections, and the existing append-only StockMovement rows for
    anything that touches stock or origin. */
 
+/* Per-unit ledger selection: when a batch/transferred barcode number has
+   multiple barcodeLabel rows (e.g. PA11766 across WH/JNR/RRN/HSR/Suvarna),
+   summing movements by barcodeNo mixes ALL rows together and triggers false
+   RECONCILIATION REQUIRED warnings. Always prefer movements tied to this exact
+   unit's barcodeId; fall back to barcodeNo-only rows ONLY when no barcodeId
+   movement exists AND no sibling barcodeLabel shares that barcodeNo. */
+function selectUnitLedgerMovements(movements, unitId, siblingCount = 1) {
+  if (!Array.isArray(movements) || !movements.length) return [];
+  const key = String(unitId || '');
+  const own = key ? movements.filter((m) => String(m?.barcodeId || '') === key) : [];
+  if (own.length > 0) return own;
+  if (siblingCount <= 1) return movements;
+  return [];
+}
+
 const json = (d, s = 200) => Response.json(d, { status: s });
 const str = (v) => String(v ?? '').trim();
 const sameText = (a, b) => String(a ?? '') === String(b ?? '');
@@ -211,11 +226,16 @@ export const PATCH = handler(async (req) => {
     const initialBarcodeNo = str(initial.barcodeNo) || str(initial.barcodeGenerated);
     if (initialBarcodeNo) statusMvOr.push({ barcodeNo: initialBarcodeNo });
     const statusMovements = statusMvOr.length
-      ? await StockMovement.find({ $or: statusMvOr }).select('qty').lean()
+      ? await StockMovement.find({ $or: statusMvOr }).select('qty barcodeId').lean()
       : [];
-    const statusLedgerBalance = round2(statusMovements.reduce((s, m) => s + (Number(m.qty) || 0), 0));
+    const statusOwnMovs = selectUnitLedgerMovements(statusMovements, initial._id, 2);
+    const statusSiblingCount = statusOwnMovs.length === 0 && statusMovements.length > 0 && initialBarcodeNo
+      ? await BarcodeLabel.countDocuments({ barcodeNo: initialBarcodeNo })
+      : 1;
+    const statusLedgerMovs = selectUnitLedgerMovements(statusMovements, initial._id, statusSiblingCount);
+    const statusLedgerBalance = round2(statusLedgerMovs.reduce((s, m) => s + (Number(m.qty) || 0), 0));
     const statusAvailableQty = inHandQty(initial);
-    const statusHasLedgerRows = statusMovements.length > 0;
+    const statusHasLedgerRows = statusLedgerMovs.length > 0;
     const statusBalanceMismatch = initial.status === BARCODE_STATUS.IN_STOCK && statusAvailableQty > 0
       && statusHasLedgerRows && Math.abs(statusLedgerBalance - statusAvailableQty) > 1e-6;
     const statusQtyMismatch = initial.status === BARCODE_STATUS.IN_STOCK && statusAvailableQty <= 0;
@@ -1246,11 +1266,17 @@ export async function GET(req) {
   }
 
   /* ---------------------------------------------- reconciliation ------- */
-  const receipts = round2(movements.reduce((s, m) => s + Math.max(0, Number(m.qty) || 0), 0));
-  const issues = round2(movements.reduce((s, m) => s + Math.max(0, -(Number(m.qty) || 0)), 0));
-  const ledgerBalance = round2(movements.reduce((s, m) => s + (Number(m.qty) || 0), 0));
+  const ledgerUnitOwnCheck = selectUnitLedgerMovements(movements, unit._id, 2);
+  const unitBarcodeKey = str(unit.barcodeNo) || code;
+  const unitSiblingCount = ledgerUnitOwnCheck.length === 0 && movements.length > 0 && unitBarcodeKey
+    ? await BarcodeLabel.countDocuments({ barcodeNo: unitBarcodeKey })
+    : 1;
+  const ledgerMovements = selectUnitLedgerMovements(movements, unit._id, unitSiblingCount);
+  const receipts = round2(ledgerMovements.reduce((s, m) => s + Math.max(0, Number(m.qty) || 0), 0));
+  const issues = round2(ledgerMovements.reduce((s, m) => s + Math.max(0, -(Number(m.qty) || 0)), 0));
+  const ledgerBalance = round2(ledgerMovements.reduce((s, m) => s + (Number(m.qty) || 0), 0));
   const availableQty = inHandQty(unit);
-  const hasLedgerRows = movements.length > 0;
+  const hasLedgerRows = ledgerMovements.length > 0;
   const balanceMismatch = unit.status === BARCODE_STATUS.IN_STOCK && availableQty > 0
     && hasLedgerRows && Math.abs(ledgerBalance - availableQty) > 1e-6;
   const statusMismatch = unit.status === BARCODE_STATUS.IN_STOCK && availableQty <= 0;
@@ -1303,8 +1329,8 @@ export async function GET(req) {
   if (balanceMismatch) {
     warnings.push({
       code: 'BALANCE_MISMATCH',
-      message: `Stored status is IN STOCK with available quantity ${availableQty}, but the movement ledger of ${movements.length} row(s) nets to ${ledgerBalance} (receipts ${receipts}, issues ${issues}).`,
-      evidence: movements.map((m) => String(m._id)),
+      message: `Stored status is IN STOCK with available quantity ${availableQty}, but the movement ledger of ${ledgerMovements.length} row(s) for this unit nets to ${ledgerBalance} (receipts ${receipts}, issues ${issues}).`,
+      evidence: ledgerMovements.map((m) => String(m._id)),
     });
   }
   if (statusMismatch) {

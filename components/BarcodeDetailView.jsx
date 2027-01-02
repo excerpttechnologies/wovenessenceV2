@@ -1270,15 +1270,22 @@ export default function BarcodeDetailView({ barcodeNo, onBack, onSearch }) {
                 <div className="min-w-0 px-3 py-2.5">
                   <div className="text-[11px] uppercase tracking-wide text-inkmuted">Status</div>
                   <div className="mt-0.5">
-                    {statusControls ? (
-                      <StatusDropdown
-                        key={d.unitId + '|' + (statusControls.selectedValue || '')}
-                        controls={statusControls}
-                        statusText={statusText}
-                        disabled={editing}
-                        busy={statusSaving}
-                        onPick={openStatusChange}
-                      />
+                    {statusControls?.canEdit ? (
+                      <>
+                        <StatusDropdown
+                          key={d.unitId + '|' + (statusControls.selectedValue || '')}
+                          controls={statusControls}
+                          statusText={statusText}
+                          disabled={false}
+                          busy={statusSaving}
+                          onPick={openStatusChange}
+                        />
+                        {editing && (
+                          <div className="mt-0.5 text-[10.5px] text-inkmuted">
+                            Status changes save separately with a mandatory reason.
+                          </div>
+                        )}
+                      </>
                     ) : (
                       <span className={'inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ' + statusTone(statusText)}>
                         {statusText}
