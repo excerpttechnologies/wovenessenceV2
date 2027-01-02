@@ -2527,8 +2527,16 @@ function GalleryCardPhoto({ card, onZoom, onHoverPreview }) {
   const showHover = (event) => {
     if (!isReady || !onHoverPreview) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    const popupW = Math.min(620, window.innerWidth - 32);
-    const popupH = Math.min(620, window.innerHeight - 32);
+    const imgEl = event.currentTarget.querySelector('img');
+    const natW = imgEl?.naturalWidth || rect.width || 620;
+    const natH = imgEl?.naturalHeight || rect.height || 560;
+    const maxW = Math.min(620, window.innerWidth - 32);
+    const maxImgH = Math.min(560, window.innerHeight - 104);
+    const scale = Math.min(maxW / natW, maxImgH / natH);
+    const imgW = Math.max(260, Math.min(maxW, Math.round(natW * scale)));
+    const imgH = Math.max(180, Math.min(maxImgH, Math.round(natH * scale)));
+    const popupW = imgW;
+    const popupH = imgH + 40;
     const spaceRight = window.innerWidth - rect.right - 16;
     const left = spaceRight >= popupW
       ? rect.right + 12
@@ -2536,7 +2544,7 @@ function GalleryCardPhoto({ card, onZoom, onHoverPreview }) {
         ? rect.left - popupW - 12
         : Math.max(16, Math.min(rect.left + rect.width / 2 - popupW / 2, window.innerWidth - popupW - 16));
     const top = Math.max(16, Math.min(rect.top - 40, window.innerHeight - popupH - 16));
-    onHoverPreview({ card, src: source, label, left, top, width: popupW });
+    onHoverPreview({ card, src: source, label, left, top, width: popupW, imgHeight: imgH });
   };
 
   return (
@@ -4328,8 +4336,8 @@ export default function StockGallery({ stockImageReport = false }) {
             value={activeCardFields}
             selectAllMode
             alignRight
-            buttonWidthClass="w-[165px]"
-            formatSummary={(_labels, count) => `Card Fields (${count})`}
+            buttonWidthClass="w-[190px]"
+            formatSummary={(_labels, count) => `Column Visibility (${count})`}
             onChange={setVisibleCardFields}
           />
         )}
@@ -4414,6 +4422,7 @@ export default function StockGallery({ stockImageReport = false }) {
           total={total}
           shown={shown}
           perPage={perPage}
+          perPageOptions={[12, 24, 48, 60, 96, 120]}
           onPage={(n) => setPage(n)}
           onPerPage={(n) => { setPerPage(n); setPage(1); }}
         />
@@ -4467,8 +4476,9 @@ export default function StockGallery({ stockImageReport = false }) {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: '8px',
-              height: 'min(560px, calc(100vh - 104px))',
+              padding: 0,
+              height: hoverPreview.imgHeight ? `${hoverPreview.imgHeight}px` : 'min(560px, calc(100vh - 104px))',
+              overflow: 'hidden',
             }}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -4479,8 +4489,8 @@ export default function StockGallery({ stockImageReport = false }) {
                 display: 'block',
                 width: '100%',
                 height: '100%',
-                objectFit: 'contain',
-                borderRadius: '6px',
+                objectFit: 'cover',
+                objectPosition: 'center',
               }}
             />
           </div>

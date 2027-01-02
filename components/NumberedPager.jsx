@@ -13,16 +13,19 @@ import Icon from './Icon';
 
 const PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
-export default function NumberedPager({ page, pages, total, shown, perPage, onPage, onPerPage }) {
+export default function NumberedPager({
+  page, pages, total, shown, perPage, onPage, onPerPage, perPageOptions = PER_PAGE_OPTIONS,
+}) {
   const from = total ? (page - 1) * perPage + 1 : 0;
   const to = total ? from + shown - 1 : 0;
   const start = Math.max(1, Math.min(page - 2, pages - 4));
   const end = Math.min(pages, start + 4);
   const nums = [];
   for (let n = start; n <= end; n += 1) nums.push(n);
-  const options = PER_PAGE_OPTIONS.includes(perPage)
-    ? PER_PAGE_OPTIONS
-    : [...PER_PAGE_OPTIONS, perPage].sort((a, b) => a - b);
+  const baseOptions = Array.isArray(perPageOptions) && perPageOptions.length ? perPageOptions : PER_PAGE_OPTIONS;
+  const options = baseOptions.includes(perPage)
+    ? baseOptions
+    : [...baseOptions, perPage].sort((a, b) => a - b);
   const go = (n) => { if (n >= 1 && n <= pages && n !== page) onPage(n); };
   const navBtn = "btn !px-2 !h-8 min-w-8 justify-center";
   return (
